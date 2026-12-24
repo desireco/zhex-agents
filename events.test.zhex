@@ -206,3 +206,22 @@ word test-live-emits-text-and-usage()
     check.true(text.index-of(reply.words, "Checking first.") >= 0, reply.words)
     check.true(list.any(seen, _has("Checking first.", _)), "text arrived")
     check.true(_has-prefix(seen, "usage:"), "usage arrived")
+
+word test-live-ends-commands-by-id()
+    let root = scratch() try
+    defer clean(root)
+    let seen: List<String> = []
+    let sink = _record(seen, _)
+    let command = zhex() + " run " + repo() try + "/testdata/scripted-agent.zhex"
+    let who = known.agent(command, known.Choice(events: sink)) try
+    let talk = executor.open(who, "", root) try
+    defer executor.close(talk)
+    let answer = executor.choose("allow_once", _)
+    let first = executor.say(talk, "script: tool-done, tool-fail", answer) try
+    check.equal(first.words, "Checking.\ndone")
+    let second = executor.say(talk, "Continue", answer) try
+    check.equal(second.words, "failed")
+    check.true(_has-prefix(seen, "start:run tests"), "the title was remembered")
+    check.true(list.contains(seen, "end:run tests|completed|all passed"), "the completed command ended")
+    check.true(_has-prefix(seen, "start:build"), "the second title started")
+    check.true(list.contains(seen, "end:build|failed|boom"), "the failed command ended")

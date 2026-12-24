@@ -14,7 +14,8 @@ type Meter = record
     cost: String = ""
     elapsed-ms: Int = 0
 
-## Everything the live part of the screen shows.
+## Everything the live part of the screen shows. `working-ms` is -1 when not
+## working, or the milliseconds spent on the present turn.
 type View = record
     cols: Int = 80
     rows: Int = 24
@@ -25,6 +26,7 @@ type View = record
     command: String = ""
     ask: Option<Ask> = Option.None
     meter: Meter = Meter()
+    working-ms: Int = -1
 
 ## Show control characters as harmless caret text. Newlines stay line breaks.
 word clean(input: String) -> String
@@ -43,66 +45,224 @@ word clean(input: String) -> String
             buffer.append(out, text.slice(input, i, i + 1))
     buffer.to-text-lossy(out)
 
-## Keep the beginning of text that fits width, with an ellipsis when cut.
-word clip(input: String, width: Int) -> String
-    if width <= 0
-        return ""
-    if text.length(input) <= width
-        return input
-    if width == 1
-        return "…"
-    text.slice(input, 0, width - 1) + "…"
+word _wide(code: Int) -> Bool
+    if code >= 0x1100 and code <= 0x115F
+        return true
+    if code >= 0x2329 and code <= 0x232A
+        return true
+    if code >= 0x2E80 and code <= 0xA4CF and code != 0x303F
+        return true
+    if code >= 0xAC00 and code <= 0xD7A3
+        return true
+    if code >= 0xF900 and code <= 0xFAFF
+        return true
+    if code >= 0xFE10 and code <= 0xFE19
+        return true
+    if code >= 0xFE30 and code <= 0xFE6F
+        return true
+    if code >= 0xFF00 and code <= 0xFF60
+        return true
+    if code >= 0xFFE0 and code <= 0xFFE6
+        return true
+    if code >= 0x1F300 and code <= 0x1FAFF
+        return true
+    if code >= 0x20000 and code <= 0x3FFFD
+        return true
+    false
 
-## Break text into lines no longer than width, keeping its line breaks.
-word wrap(input: String, width: Int) -> List<String>
-    let size = if width < 1
+## The number of terminal columns text takes. Wide characters take two.
+word width(input: String) -> Int
+    var total = 0
+    for i in range(0, text.length(input))
+        if _wide(text.code-at(input, i))
+            total = total + 2
+        else
+            total = total + 1
+    total
+
+## Keep the beginning of text that fits width, with an ellipsis when cut.
+word clip(input: String, limit: Int) -> String
+    if limit <= 0
+        return ""
+    if width(input) <= limit
+        return input
+    if limit == 1
+        return "…"
+    let target = limit - 1
+    let out = buffer.new()
+    var used = 0
+    for i in range(0, text.length(input))
+        let code = text.code-at(input, i)
+        let size = if _wide(code)
+            2
+        else
+            1
+        if used + size > target
+            break
+        buffer.append(out, text.slice(input, i, i + 1))
+        used = used + size
+    buffer.to-text-lossy(out) + "…"
+
+## Keep the end of text that fits width, with an ellipsis when cut.
+word clip-end(input: String, limit: Int) -> String
+    if limit <= 0
+        return ""
+    if width(input) <= limit
+        return input
+    if limit == 1
+        return "…"
+    let target = limit - 1
+    var start = text.length(input)
+    var used = 0
+    var i = text.length(input) - 1
+    while i >= 0
+        let code = text.code-at(input, i)
+        let size = if _wide(code)
+            2
+        else
+            1
+        if used + size > target
+            break
+        used = used + size
+        start = i
+        i = i - 1
+    "…" + text.slice(input, start)
+
+word _trim-end-spaces(input: String) -> String
+    var out = input
+    while text.ends-with(out, " ")
+        out = text.slice(out, 0, text.length(out) - 1)
+    out
+
+word _wrap-line(line: String, size: Int) -> List<String>
+    if text.trim(line) == ""
+        return [""]
+    if width(line) <= size
+        return [line]
+    let out: List<String> = []
+    let current = buffer.new()
+    var cur-w = 0
+    var cur-len = 0
+    var last-space = -1
+    var last-space-w = 0
+    for i in range(0, text.length(line))
+        let ch = text.slice(line, i, i + 1)
+        let code = text.code-at(line, i)
+        let cw = if _wide(code)
+            2
+        else
+            1
+        if cur-w + cw <= size
+            buffer.append(current, ch)
+            cur-w = cur-w + cw
+            cur-len = cur-len + 1
+            if ch == " "
+                last-space = cur-len - 1
+                last-space-w = cur-w
+        elif ch == " "
+            list.append(out, _trim-end-spaces(buffer.to-text-lossy(current)))
+            buffer.clear(current)
+            cur-w = 0
+            cur-len = 0
+            last-space = -1
+            last-space-w = 0
+        elif last-space >= 0
+            let whole = buffer.to-text-lossy(current)
+            let prefix = _trim-end-spaces(text.slice(whole, 0, last-space))
+            let tail = text.slice(whole, last-space + 1)
+            if prefix != ""
+                list.append(out, prefix)
+            buffer.clear(current)
+            buffer.append(current, tail)
+            cur-len = cur-len - last-space - 1
+            cur-w = cur-w - last-space-w
+            last-space = -1
+            last-space-w = 0
+            if cur-w + cw <= size
+                buffer.append(current, ch)
+                cur-w = cur-w + cw
+                cur-len = cur-len + 1
+            else
+                list.append(out, buffer.to-text-lossy(current))
+                buffer.clear(current)
+                buffer.append(current, ch)
+                cur-w = cw
+                cur-len = 1
+        else
+            if cur-len > 0
+                list.append(out, buffer.to-text-lossy(current))
+                buffer.clear(current)
+            buffer.append(current, ch)
+            cur-w = cw
+            cur-len = 1
+    let rest = _trim-end-spaces(buffer.to-text-lossy(current))
+    if rest != ""
+        list.append(out, rest)
+    if list.length(out) == 0
+        list.append(out, "")
+    out
+
+## Break text into lines no wider than width, at spaces when possible, and
+## keeping its line breaks.
+word wrap(input: String, limit: Int) -> List<String>
+    let size = if limit < 1
         1
     else
-        width
+        limit
     let out: List<String> = []
     for line in text.split(input, "\n")
         if line == ""
             list.append(out, "")
-            continue
-        var at = 0
-        while at < text.length(line)
-            var end = at + size
-            if end > text.length(line)
-                end = text.length(line)
-            list.append(out, text.slice(line, at, end))
-            at = end
+        else
+            list.append-all(out, _wrap-line(line, size))
     out
 
 ## Text on one line, with controls shown safely and cut to width.
-word one-line(input: String, width: Int) -> String
-    clip(text.replace(clean(input), "\n", " "), width)
+word one-line(input: String, limit: Int) -> String
+    clip(text.replace(clean(input), "\n", " "), limit)
+
+## The lines of a request shown whole in the scrollback, wrapped and prefixed.
+word request-lines(input: String, limit: Int) -> List<String>
+    let room = if limit > 2
+        limit - 2
+    else
+        1
+    let parts = wrap(clean(input), room)
+    let out: List<String> = []
+    for i in range(0, list.length(parts))
+        let prefix = if i == 0
+            "> "
+        else
+            "  "
+        list.append(out, clip(prefix + parts[i], limit))
+    out
 
 ## Take the finished lines from a streaming buffer and keep the unfinished
 ## tail, so only the tail stays in the live area.
-word drain(input: String, width: Int) -> (done: List<String>, tail: String)
+word drain(input: String, limit: Int) -> (done: List<String>, tail: String)
     let parts = text.split(clean(input), "\n")
     let done: List<String> = []
     for line in parts[:list.length(parts) - 1]
-        list.append-all(done, wrap(line, width))
-    let tail-parts = wrap(parts[-1], width)
+        list.append-all(done, wrap(line, limit))
+    let tail-parts = wrap(parts[-1], limit)
     if list.length(tail-parts) > 1
         list.append-all(done, tail-parts[:list.length(tail-parts) - 1])
     (done: done, tail: tail-parts[-1])
 
 ## One command line, with its status at the end and no output.
-word command-line(command: String, status: String, width: Int) -> String
+word command-line(command: String, status: String, limit: Int) -> String
     if status == ""
-        return clip("$ " + one-line(command, width), width)
-    let suffix = "  " + one-line(status, width)
-    if width > text.length(suffix) + 3
-        return clip("$ " + one-line(command, width - text.length(suffix)) + suffix, width)
-    clip("$ " + one-line(command, width), width)
+        return clip("$ " + one-line(command, limit), limit)
+    let suffix = "  " + one-line(status, limit)
+    if limit > width(suffix) + 3
+        return clip("$ " + one-line(command, limit - width(suffix)) + suffix, limit)
+    clip("$ " + one-line(command, limit), limit)
 
 ## The lines of a question and its numbered choices.
-word question-lines(ask: Ask, width: Int) -> List<String>
+word question-lines(ask: Ask, limit: Int) -> List<String>
     let out: List<String> = []
-    let words-width = if width > 2
-        width - 2
+    let words-width = if limit > 2
+        limit - 2
     else
         1
     let words = wrap(clean(ask.words), words-width)
@@ -111,38 +271,48 @@ word question-lines(ask: Ask, width: Int) -> List<String>
             "? "
         else
             "  "
-        list.append(out, clip(prefix + words[i], width))
+        list.append(out, clip(prefix + words[i], limit))
     for i in range(0, list.length(ask.choices))
         let prefix = "  " + (i + 1) + ". "
-        let room = if width > text.length(prefix)
-            width - text.length(prefix)
+        let room = if limit > width(prefix)
+            limit - width(prefix)
         else
             1
-        list.append(out, clip(prefix + one-line(ask.choices[i], room), width))
+        list.append(out, clip(prefix + one-line(ask.choices[i], room), limit))
     out
 
-## The meter line: conversation size, total tokens, cost and time.
-word meter-line(meter: Meter, width: Int, color: Bool) -> String
+## The meter line: conversation size, total tokens, cost and time. When
+## working-ms is not negative it starts with how long the turn has been working.
+word meter-line(meter: Meter, limit: Int, color: Bool, working-ms: Int = -1) -> String
     let cost = if meter.cost == ""
         "$0"
     else
         meter.cost
     let minutes = int.to-string(meter.elapsed-ms / 60_000) + "." + int.to-string((meter.elapsed-ms % 60_000) / 6000)
-    let shown = clip("context " + meter.context + " tokens | total " + meter.tokens + " tokens | cost " + cost + " | " + minutes + " min", width)
+    var shown = "context " + meter.context + " tokens | total " + meter.tokens + " tokens | cost " + cost + " | " + minutes + " min"
+    if working-ms >= 0
+        shown = "working " + (working-ms / 1000) + "s | " + shown
+    let clipped = clip(shown, limit)
     if color
-        "\x1b[2m" + shown + "\x1b[0m"
+        "\x1b[2m" + clipped + "\x1b[0m"
     else
-        shown
+        clipped
 
 word _fit(lines: List<String>, cap: Int) -> List<String>
     if list.length(lines) <= cap
         return lines
     list.slice(lines, list.length(lines) - cap, list.length(lines))
 
+word _input-line(view: View, limit: Int, prefix: String) -> String
+    let room = limit - width(prefix)
+    if room < 1
+        return clip(prefix, limit)
+    clip(prefix + clip-end(clean(view.input), room), limit)
+
 ## The lines in the live area: reply tail, waiting messages, running command,
 ## question, input and meter. It never grows taller than the window.
 word live-lines(view: View) -> List<String>
-    let width = if view.cols > 1
+    let line-width = if view.cols > 1
         view.cols - 1
     else
         1
@@ -156,14 +326,14 @@ word live-lines(view: View) -> List<String>
         1
     let lines: List<String> = []
     if view.reply != ""
-        list.append(lines, clip(one-line(view.reply, width), width))
+        list.append(lines, clip(one-line(view.reply, line-width), line-width))
     for message in view.waiting
-        list.append(lines, clip("waiting: " + one-line(message, width), width))
+        list.append(lines, clip("waiting: " + one-line(message, line-width), line-width))
     if view.command != ""
-        list.append(lines, clip("$ " + one-line(view.command, width), width))
+        list.append(lines, clip("$ " + one-line(view.command, line-width), line-width))
     match view.ask
         case Option.Some(ask)
-            list.append-all(lines, question-lines(ask, width))
+            list.append-all(lines, question-lines(ask, line-width))
         case Option.None
             pass
     let prefix = match view.ask
@@ -171,8 +341,8 @@ word live-lines(view: View) -> List<String>
             "answer> "
         case Option.None
             "> "
-    list.append(lines, clip(prefix + clean(view.input), width))
-    list.append(lines, meter-line(view.meter, width, view.color))
+    list.append(lines, _input-line(view, line-width, prefix))
+    list.append(lines, meter-line(view.meter, line-width, view.color, view.working-ms))
     _fit(lines, cap)
 
 ## Clear previous live lines and draw these lines, each ending a line.

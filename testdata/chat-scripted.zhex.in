@@ -1,7 +1,7 @@
 # A chat worker for tests. It wraps the scripted executor so replies stream
 # slowly, and answers a few words directly for the screen tests.
 
-use chat
+use chat-worker
 use executor
 use scripted
 
@@ -41,6 +41,14 @@ word _slow-say(talk: executor.Talk, events: (executor.Event) -> Unit, words: Str
         let picked = answer(executor.Question("allow outside?", ["yes", "no"], ["allow_once", "reject_once"]))
         let reply = _stream-reply(executor.Reply("answer: " + picked + "\ndone"), events) try
         return ok(reply)
+    if words == "ask-later"
+        duration.sleep(duration.from-milliseconds(300)) try
+        let picked = answer(executor.Question("allow outside?", ["yes", "no"], ["allow_once", "reject_once"]))
+        let reply = _stream-reply(executor.Reply("answer: " + picked + "\ndone"), events) try
+        return ok(reply)
+    if words == "think"
+        duration.sleep(duration.from-milliseconds(1300)) try
+        return ok(executor.Reply("thought"))
     if words == "crash"
         console.exit(3)
     if words == "command"
@@ -69,5 +77,5 @@ word _make(config: Json, events: (executor.Event) -> Unit) -> Result<executor.Ex
     ok(_slow(inner, events))
 
 word main()
-    chat.worker(_make(_, _)) catch problem
+    chat-worker.worker(_make(_, _)) catch problem
         console.fail(error.code(problem) + ": " + error.message(problem))
