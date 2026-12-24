@@ -1,0 +1,64 @@
+# An agent that follows a script: the instruction names what it does. It needs
+# no network and no account.
+
+use std/acp
+
+word on-new(conn: acp.Conn, params: Json) -> acp.Reply
+    acp.Reply.Ok(acp.new-session-result("scripted-1"))
+
+# Resuming replays old text, as real agents do. It must not reach the reply.
+word on-load(turn: acp.Turn, params: Json) -> acp.Reply
+    if turn.session-id != "scripted-1"
+        return acp.Reply.Failure(acp.resource-not-found, "no such session")
+    say(turn, "old text")
+    console.err("resumed")
+    acp.Reply.Ok(Json.Null)
+
+word on-prompt(turn: acp.Turn, params: Json) -> acp.Reply
+    let order = prompt-text(params) catch ""
+    if order == "crash"
+        console.exit(3)
+    elif order == "refuse"
+        return acp.Reply.Ok(acp.prompt-result("refusal"))
+    elif order == "ask"
+        say(turn, "answer: " + ask(turn))
+    elif order == "chatter"
+        for n in range(0, 40)
+            say(turn, "still going ")
+            duration.sleep(duration.from-milliseconds(50)) catch problem
+                console.err(error.message(problem))
+    elif order == "silent"
+        while true
+            let line = read-line("") catch
+                console.exit(0)
+    elif order == "long"
+        say(turn, text.repeat("a", 3000) + "END")
+    else
+        say(turn, "did: ")
+        say(turn, order)
+    acp.Reply.Ok(acp.prompt-result("end_turn"))
+
+word prompt-text(params: Json) -> String
+    json.text((json.list(params, "prompt") try)[0], "text") try
+
+word say(turn: acp.Turn, words: String) -> Unit
+    let chunk = Json.Object({"sessionUpdate": Json.Text("agent_message_chunk"), "content": acp.text-block(words)})
+    acp.emit-update(turn, chunk) catch problem
+        console.err(error.message(problem))
+
+word ask(turn: acp.Turn) -> String
+    let options = [acp.permission-option("yes", "Allow", "allow_once"), acp.permission-option("no", "Reject", "reject_once")]
+    let call = Json.Object({"toolCallId": Json.Text("t1"), "title": Json.Text("write a file")})
+    let outcome = acp.request-permission(turn, call, options) catch (acp.PermissionOutcome.Cancelled)
+    match outcome
+        case acp.PermissionOutcome.Selected(id)
+            id
+        case acp.PermissionOutcome.Cancelled
+            "cancelled"
+
+word main()
+    let new = on-new(_, _)
+    let prompt = on-prompt(_, _)
+    let load = on-load(_, _)
+    let abilities = Json.Object({"loadSession": Json.Bool(true)})
+    acp.serve(acp.Agent("scripted", "1", abilities, new, prompt, load)) try

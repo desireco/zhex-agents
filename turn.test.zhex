@@ -1,0 +1,155 @@
+# These tests run the runner against testdata/scripted-agent.zhex. They need
+# git, and Zhex on the PATH or named by the ZHEX environment variable.
+
+use std/process
+use turn
+
+word zhex() -> String
+    match env.get("ZHEX")
+        case Option.Some(path)
+            path
+        case Option.None
+            "zhex"
+
+word sh(argv: List<String>, folder: String) -> String
+    let result = process.run(argv, process.ProcessOptions(workdir: folder)) try
+    if result.exit-code != 0
+        return err(error.new("setup", argv[0] + " failed: " + result.stderr))
+    text.trim(result.stdout)
+
+# A new folder holding a repository in main/ and a linked worktree in work/.
+word scratch() -> String
+    let root = sh(["mktemp", "-d"], ".") try
+    file.make-folder(root + "/main") try
+    sh(["git", "init", "-q"], root + "/main") try
+    sh(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "start"], root + "/main") try
+    sh(["git", "worktree", "add", "-q", "../work"], root + "/main") try
+    root
+
+word scripted() -> List<String>
+    let here = sh(["pwd"], ".") try
+    [zhex(), "run", here + "/testdata/scripted-agent.zhex"]
+
+# Write a task for the scripted agent and return the path of its file.
+word given(root: String, instruction: String, session: String = "", permissions: String = "refuse", timeout-ms: Int = 20_000) -> String
+    let path = root + "/task.json"
+    turn.save(turn.Task(instruction, scripted() try, root + "/work", permissions, timeout-ms, session), path) try
+    path
+
+# The turn must fail with code and leave the task file as it was.
+word expect-failure(path: String, code: String) -> Result<Unit, Error>
+    let before = file.read(path) try
+    var found = "no failure"
+    turn.run(path) catch problem
+        found = error.code(problem)
+        turn.Task()
+    check.equal(found, code)
+    check.equal(file.read(path) try, before)
+    ok()
+
+word test-first-turn-then-resume()
+    let root = scratch() try
+    defer file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+    let path = given(root, "one") try
+    let first = turn.run(path) try
+    check.equal(first.session, "scripted-1")
+    check.equal(first.reply, "did: one")
+    check.equal(first.attempts, 1)
+    turn.run(path, "two") try
+    let second = turn.load(path) try
+    check.equal(second.session, "scripted-1")
+    check.equal(second.instruction, "two")
+    check.equal(second.reply, "did: two")
+    check.equal(second.attempts, 2)
+    check.equal(second.ended, "end_turn")
+
+word test-unknown-session()
+    let root = scratch() try
+    defer file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+    expect-failure(given(root, "one", "gone") try, "acp-error") try
+
+word test-agent-crash()
+    let root = scratch() try
+    defer file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+    expect-failure(given(root, "crash") try, "acp-agent-exit") try
+
+word test-refused-turn()
+    let root = scratch() try
+    defer file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+    expect-failure(given(root, "refuse") try, "turn-failed") try
+
+word test-silent-turn-times-out()
+    let root = scratch() try
+    defer file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+    expect-failure(given(root, "silent", "", "refuse", 1000) try, "turn-timeout") try
+
+word test-talking-turn-times-out()
+    let root = scratch() try
+    defer file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+    expect-failure(given(root, "chatter", "", "refuse", 1000) try, "turn-timeout") try
+
+word test-missing-agent()
+    let root = scratch() try
+    defer file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+    let path = root + "/task.json"
+    turn.save(turn.Task("one", ["zhex-no-such-agent"], root + "/work"), path) try
+    expect-failure(path, "process-spawn") try
+
+word test-permission-refused-by-default()
+    let root = scratch() try
+    defer file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+    let task = turn.run(given(root, "ask") try) try
+    check.equal(task.reply, "answer: no")
+
+word test-permission-allowed-by-the-task()
+    let root = scratch() try
+    defer file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+    let task = turn.run(given(root, "ask", "", "allow-once") try) try
+    check.equal(task.reply, "answer: yes")
+
+word test-long-reply-keeps-its-end()
+    let root = scratch() try
+    defer file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+    let task = turn.run(given(root, "long") try) try
+    check.equal(text.length(task.reply), 2000)
+    check.true(text.ends-with(task.reply, "aEND"))
+
+word test-main-checkout-is-refused()
+    let root = scratch() try
+    defer file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+    let path = root + "/task.json"
+    turn.save(turn.Task("one", scripted() try, root + "/main"), path) try
+    expect-failure(path, "not-a-worktree") try
+    turn.save(turn.Task("one", scripted() try, root), path) try
+    expect-failure(path, "not-a-worktree") try
+
+word test-second-run-is-refused()
+    let root = scratch() try
+    defer file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+    let path = given(root, "one") try
+    let lock = file.lock(path + ".lock") try
+    defer file.unlock(lock)
+    expect-failure(path, "file-lock") try
+
+word test-bad-tasks()
+    let root = scratch() try
+    defer file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+    expect-failure(given(root, " ") try, "task-invalid") try
+    expect-failure(given(root, "one", "", "always") try, "task-invalid") try
+    expect-failure(given(root, "one", "", "refuse", 0) try, "task-invalid") try
+    let path = root + "/task.json"
+    file.write("{\"instruction\": \"one\", \"permission\": \"allow-once\"}", path) try
+    expect-failure(path, "task-invalid") try

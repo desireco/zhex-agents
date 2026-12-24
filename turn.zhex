@@ -1,0 +1,175 @@
+# One agent turn, driven by a task file.
+#
+# A run reads the task, starts the agent, starts or resumes its session, sends
+# the instruction, and waits. Only a turn that ends normally changes the file.
+
+use std/acp
+use std/process
+
+## What a task file holds. `workdir` must be inside a linked git worktree.
+## `permissions` is "refuse" or "allow-once". The last four fields are written
+## by the runner; an empty `session` means the next run starts a new one.
+type Task = record
+    instruction: String = ""
+    agent: List<String> = ["opencode", "acp"]
+    workdir: String = ""
+    permissions: String = "refuse"
+    timeout-ms: Int = 1_800_000
+    session: String = ""
+    attempts: Int = 0
+    ended: String = ""
+    reply: String = ""
+
+type _Watch = record
+    client: acp.Client
+    started: Instant
+    limit-ms: Int
+    reply: Buffer
+
+const _reply-limit = 2000
+
+## Run one turn of the task at path and return the task as recorded.
+## A non-empty instruction replaces the one in the file.
+word run(path: String, instruction: String = "") -> Task
+    let lock = file.lock(path + ".lock") try
+    defer file.unlock(lock)
+    let task = load(path) try
+    var words = task.instruction
+    if instruction != ""
+        words = instruction
+    _check(task, words) try
+    let folder = worktree(task.workdir) try
+    let done = _take-turn(task, words, folder) try
+    save(done, path) try
+    done
+
+## Read a task file. Missing fields take their defaults. A field the runner
+## does not know is refused: a misspelled setting would be lost on saving.
+word load(path: String) -> Task
+    let raw = file.read(path) try
+    let known = _fields(json.encode(Task()) try) try
+    for name, value in _fields(raw) try
+        if not map.contains(known, name)
+            return err(error.new("task-invalid", "a task has no field \"" + name + "\""))
+    json.decode(raw, Task()) try
+
+## Write a task file whole: a reader sees the old file or the new one.
+word save(task: Task, path: String) -> Result<Unit, Error>
+    let next = path + ".next"
+    file.write(to-json(task) try, next) try
+    file.move(next, path, true) try
+    ok()
+
+## A task as JSON with one field on each line, so it is easy to edit.
+word to-json(task: Task) -> String
+    let lines: List<String> = []
+    for name, value in _fields(json.encode(task) try) try
+        list.append(lines, "  " + json.encode(name) try + ": " + json.encode(value) try)
+    "{\n" + text.join(lines, ",\n") + "\n}\n"
+
+word _fields(raw: String) -> Map<String, Json>
+    match json.parse(raw) try
+        case Json.Object(fields)
+            fields
+        case _
+            return err(error.new("task-invalid", "a task file must hold a JSON object"))
+
+word _check(task: Task, instruction: String) -> Result<Unit, Error>
+    if text.trim(instruction) == ""
+        return err(error.new("task-invalid", "the task has no instruction"))
+    if list.length(task.agent) == 0
+        return err(error.new("task-invalid", "the task names no agent command"))
+    if task.permissions != "refuse" and task.permissions != "allow-once"
+        return err(error.new("task-invalid", "permissions must be \"refuse\" or \"allow-once\", found \"" + task.permissions + "\""))
+    if task.timeout-ms <= 0
+        return err(error.new("task-invalid", "timeout-ms must be more than 0"))
+    ok()
+
+## The top folder of the linked git worktree that holds folder. A main checkout
+## and a folder outside git are refused, so an agent never starts in either.
+word worktree(folder: String) -> String
+    if folder == ""
+        return err(error.new("task-invalid", "the task has no workdir"))
+    let argv = ["git", "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"]
+    let found = process.run(argv, process.ProcessOptions(workdir: folder)) try
+    let lines = text.split(text.trim(text.replace(found.stdout, "\r", "")), "\n")
+    if found.exit-code != 0 or list.length(lines) != 3
+        return err(error.new("not-a-worktree", folder + " is not in a git worktree"))
+    if lines[1] == lines[2]
+        return err(error.new("not-a-worktree", folder + " is in a main checkout; give the agent a linked worktree (git worktree add)"))
+    lines[0]
+
+# Take one turn and return the task with its outcome filled in.
+word _take-turn(task: Task, instruction: String, folder: String) -> Task
+    let client = acp.spawn(task.agent, folder, "inherit", task.timeout-ms) try
+    defer acp.close(client)
+    let session = _open-session(client, task.session, folder) try
+    let watch = _Watch(client, instant.now(), task.timeout-ms, buffer.new())
+    let on-update = _on-update(watch, _)
+    let on-permission = _on-permission(task.permissions, _)
+    let refuse = acp.reject-reverse(_)
+    let result = acp.prompt(client, session, acp.text-prompt(instruction), on-update, on-permission, refuse) catch problem
+        return err(_named(problem, task.timeout-ms))
+    if _overdue(watch)
+        return err(_timeout("ran longer than", task.timeout-ms))
+    if result.stop-reason != "end_turn"
+        return err(error.new("turn-failed", "the turn ended with \"" + result.stop-reason + "\""))
+    let reply = _tail(buffer.to-text(watch.reply) try)
+    Task(instruction, task.agent, task.workdir, task.permissions, task.timeout-ms, session, task.attempts + 1, result.stop-reason, reply)
+
+word _timeout(what: String, limit-ms: Int) -> Error
+    error.new("turn-timeout", "the turn " + what + " " + limit-ms + " ms")
+
+# A silent agent shows up as a read timeout; report it as the turn's timeout.
+word _named(problem: Error, limit-ms: Int) -> Error
+    if error.detail(problem, "reason") == "timeout"
+        _timeout("said nothing for", limit-ms)
+    else
+        problem
+
+# Start a session, or resume the one the task names, and return its id.
+word _open-session(client: acp.Client, session: String, folder: String) -> String
+    let info = acp.initialize(client, acp.client-capabilities()) try
+    if session == ""
+        return acp.new-session(client, folder) try
+    if not _can-resume(info)
+        return err(error.new("no-resume", info.agent-name + " cannot resume a session"))
+    let skip = acp.ignore-update(_)
+    let refuse = acp.reject-reverse(_)
+    acp.load-session(client, session, folder, [], skip, refuse) try
+    session
+
+word _can-resume(info: acp.AgentInfo) -> Bool
+    json.bool(info.agent-capabilities, "loadSession") catch false
+
+word _overdue(watch: _Watch) -> Bool
+    duration.to-milliseconds(duration.between(watch.started, instant.now())) > watch.limit-ms
+
+# Collect the reply, and cancel a turn that is still talking past its limit.
+# A turn that goes silent is ended by the client's own read timeout.
+word _on-update(watch: _Watch, update: acp.SessionUpdate) -> Unit
+    if acp.update-kind(update) == "agent_message_chunk"
+        buffer.append(watch.reply, _chunk-text(update.update) catch "")
+    if _overdue(watch)
+        acp.cancel(watch.client, update.session-id) catch problem
+            console.err(error.message(problem))
+
+word _chunk-text(update: Json) -> String
+    json.text(json.object(update, "content") try, "text") try
+
+# Answer with the option that matches the task's setting. An agent that offers
+# no such option gets the cancelled outcome, which grants nothing.
+word _on-permission(setting: String, request: acp.PermissionRequest) -> acp.PermissionOutcome
+    let wanted = if setting == "allow-once"
+        "allow_once"
+    else
+        "reject_once"
+    for option in request.options
+        let kind = json.text(option, "kind") catch ""
+        let id = json.text(option, "optionId") catch ""
+        if kind == wanted and id != ""
+            return acp.PermissionOutcome.Selected(id)
+    acp.PermissionOutcome.Cancelled
+
+word _tail(reply: String) -> String
+    text.slice(reply, text.length(reply) - _reply-limit)

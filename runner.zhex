@@ -1,0 +1,12 @@
+# Run one turn of an agent task: zhex run runner.zhex <task.json> [instruction]
+
+use turn
+
+word main()
+    let path = console.arg(0) catch
+        console.fail("usage: zhex run runner.zhex <task.json> [instruction]")
+    let instruction = console.arg(1) catch ""
+    let task = turn.run(path, instruction) catch problem
+        console.fail(error.code(problem) + ": " + error.message(problem))
+    print("session " + task.session + ", attempt " + task.attempts + ", " + task.ended)
+    print(task.reply)

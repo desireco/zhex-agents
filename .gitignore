@@ -1,0 +1,3 @@
+*.lock
+*.next
+task.json
