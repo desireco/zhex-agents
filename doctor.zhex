@@ -48,7 +48,8 @@ word check(job: task.Task) -> Result<Unit, Error>
     let request = Json.Object({
         "agent": Json.Text(job.agent),
         "workdir": Json.Text(job.workdir),
-        "confine": Json.Text(job.confine)
+        "confine": Json.Text(job.confine),
+        "check-confine": Json.Text(job.check-confine)
     })
     let input = json.encode(request) try + "\n"
     let options = process.ProcessOptions(inherit-env: false, env: remote.ssh-env(), stdin: input, timeout-ms: 30_000)
@@ -170,6 +171,10 @@ word _missing(request: Json, facts: Json) -> List<String>
     let agent = json.text(request, "agent") catch ""
     let workdir = json.text(request, "workdir") catch ""
     let confine = json.text(request, "confine") catch "on"
+    let check-confine = json.text(request, "check-confine") catch "off"
+    let boxed = (agent == "zhex" and confine != "off") or check-confine == "on"
+    if boxed and not (json.bool(facts, "bwrap") catch false)
+        list.append(missing, "bwrap is not installed")
     var top = ""
     if git
         let found = task.worktree(workdir) catch problem
@@ -181,9 +186,6 @@ word _missing(request: Json, facts: Json) -> List<String>
     if agent == "zhex"
         if not _has-key()
             list.append(missing, "OPENROUTER_API_KEY is not set on the machine")
-        let bwrap = json.bool(facts, "bwrap") catch false
-        if confine != "off" and not bwrap
-            list.append(missing, "bwrap is not installed")
     elif agent != ""
         let command = known.command(agent) catch problem
             list.append(missing, error.message(problem))

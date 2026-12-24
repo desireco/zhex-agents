@@ -7,7 +7,7 @@ use task
 
 ## The protocol version both sides must speak. Raise it when a change makes
 ## the two sides unable to understand each other.
-const protocol = 1
+const protocol = 2
 
 const _mark = "\x1e"
 

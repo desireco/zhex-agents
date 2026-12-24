@@ -4,6 +4,7 @@
 use endpoint
 use executor
 use prompt
+use sandbox
 use std/process
 
 ## Settings for a harness executor. `sessions` is the folder that holds new
@@ -57,7 +58,7 @@ word new(setup: endpoint.Setup, settings: Settings) -> executor.Executor
     executor.Executor(setup.name, true, open)
 
 word _open(setup: endpoint.Setup, settings: Settings, session: String, folder: String) -> Result<executor.Talk, Error>
-    if settings.confine and not _bwrap-available()
+    if settings.confine and not sandbox.available()
         return err(error.new("not-confined", "bwrap is needed to confine commands; install bubblewrap or set confine to false"))
     let home = _session-folder(setup, settings, session) try
     _prepare(home) try
@@ -108,11 +109,6 @@ word _sessions-root(setup: endpoint.Setup, settings: Settings) -> String
             pass
     return err(error.new("harness", "set HOME or settings.sessions"))
 
-word _bwrap-available() -> Bool
-    let result = process.run(["bwrap", "--version"], process.ProcessOptions(timeout-ms: 5000)) catch problem
-        return false
-    result.exit-code == 0
-
 word _prepare(home: String) -> Result<Unit, Error>
     file.make-folder(home, true) try
     _make-folders(home) try
@@ -128,9 +124,7 @@ word _make-folders(home: String) -> Result<Unit, Error>
         file.make-folder(file.join(home, "tmp/.cache/go-build"), true) try
         file.make-folder(file.join(home, "context"), true) try
     let placeholder = file.join(home, ".hidden-file")
-    if not file.exists(placeholder)
-        file.write-private("", placeholder) try
-    file.set-mode(placeholder, 0o000) try
+    sandbox.make-placeholder(placeholder) try
     ok()
 
 word _close(reason: String) -> Unit
@@ -408,7 +402,7 @@ word _run-tool(call: executor.ToolCall, setup: endpoint.Setup, settings: Setting
             return ok(problem)
     let timeout = text.to-int(timeout-text) catch (_default-timeout)
     let output-path = file.join(home, "outputs/t" + turn + "_c" + index + ".txt")
-    let argv = _argv(settings, setup, home, work, command)
+    let argv = _argv(settings, home, work, command)
     let environment = _environment(setup, settings)
     let options = process.ProcessOptions(
         workdir: work,
@@ -449,112 +443,22 @@ word _shown-output(output: String, path: String) -> String
     let removed = text.length(output) - head - tail
     text.slice(output, 0, head) + "\n…[" + removed + " chars truncated; full output: " + path + "]…\n" + text.slice(output, text.length(output) - tail)
 
-word _argv(settings: Settings, setup: endpoint.Setup, home: String, work: String, command: String) -> List<String>
+word _argv(settings: Settings, home: String, work: String, command: String) -> List<String>
     if not settings.confine
         return ["bash", "-c", command]
-    let argv: List<String> = [
-        "bwrap",
-        "--die-with-parent",
-        "--new-session",
-        "--unshare-pid",
-        "--unshare-ipc",
-        "--ro-bind", "/", "/",
-        "--dev", "/dev",
-        "--proc", "/proc",
-        "--tmpfs", "/run",
-        "--ro-bind-try", "/run/systemd/resolve", "/run/systemd/resolve",
-        "--bind", file.join(home, "tmp"), "/tmp",
-        "--bind", file.join(home, "tmp"), file.join(home, "tmp"),
-        "--bind", file.join(home, "context"), file.join(home, "context"),
-        "--bind", work, work
-    ]
-    let git-file = file.join(work, ".git")
-    if file.exists(git-file)
-        list.append(argv, "--ro-bind")
-        list.append(argv, git-file)
-        list.append(argv, git-file)
-    for folder in settings.writable
-        if file.exists(folder)
-            list.append(argv, "--bind")
-            list.append(argv, folder)
-            list.append(argv, folder)
-    _hidden-args(argv, settings, home)
-    list.append(argv, "--chdir")
-    list.append(argv, work)
-    list.append(argv, "bash")
-    list.append(argv, "-c")
-    list.append(argv, command)
-    argv
-
-word _default-hidden() -> List<String>
-    [".ssh", ".gnupg", ".aws", ".config/gh", ".codex", ".claude", ".local/share/opencode"]
-
-word _cwd() -> String
-    let result = process.run(["pwd"], process.ProcessOptions(timeout-ms: 5000)) catch problem
-        return "."
-    text.trim(result.stdout)
-
-word _is-folder(path: String) -> Bool
-    let names = file.list(path) catch problem
-        return false
-    true
-
-word _append-suffixes(paths: List<String>, home-dir: String) -> Unit
-    for suffix in _default-hidden()
-        list.append(paths, file.join(home-dir, suffix))
-
-word _append-home-hidden(paths: List<String>) -> Unit
-    match env.get("HOME")
-        case Option.Some(home-dir)
-            if home-dir != ""
-                _append-suffixes(paths, home-dir)
-        case Option.None
-            pass
-
-word _hidden-args(argv: List<String>, settings: Settings, home: String) -> Unit
-    let paths: List<String> = []
-    _append-home-hidden(paths)
-    list.append(paths, file.join(_cwd(), ".env"))
-    for path in settings.hidden
-        list.append(paths, path)
-    let seen: Set<String> = set.new()
-    let placeholder = file.join(home, ".hidden-file")
-    for path in paths
-        if file.exists(path) and not set.contains(seen, path)
-            set.add(seen, path)
-            if _is-folder(path)
-                list.append(argv, "--tmpfs")
-                list.append(argv, path)
-            else
-                list.append(argv, "--ro-bind")
-                list.append(argv, placeholder)
-                list.append(argv, path)
-
-word _secret-name(name: String) -> Bool
-    let low = text.lower(name)
-    for part in ["key", "token", "secret", "password", "credential"]
-        if text.index-of(low, part) >= 0
-            return true
-    false
-
-word _socket-variable(name: String) -> Bool
-    list.contains(["DBUS_SESSION_BUS_ADDRESS", "SSH_AUTH_SOCK", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR"], name)
-
-word _removed-variable(name: String, setup: endpoint.Setup, settings: Settings) -> Bool
-    if setup.key-name != "" and name == setup.key-name
-        return true
-    if _socket-variable(name)
-        return true
-    _secret-name(name) and not list.contains(settings.keep-env, name)
+    let temp = file.join(home, "tmp")
+    let writable: List<String> = [temp, file.join(home, "context")]
+    list.append-all(writable, settings.writable)
+    let box = sandbox.Box(
+        work: work,
+        temp: temp,
+        placeholder: file.join(home, ".hidden-file"),
+        writable: writable,
+        hidden: settings.hidden)
+    sandbox.argv(box, ["bash", "-c", command])
 
 word _environment(setup: endpoint.Setup, settings: Settings) -> Map<String, String>
-    let out: Map<String, String> = {}
-    for key, value in env.all()
-        if not _removed-variable(key, setup, settings)
-            map.put(out, key, value)
-    map.put(out, "XDG_CACHE_HOME", "/tmp/.cache")
-    map.put(out, "GOCACHE", "/tmp/.cache/go-build")
-    out
+    sandbox.environment(setup.key-name, settings.keep-env, "")
 
 word _digits-only(shown: String) -> String
     var out = ""
