@@ -1,0 +1,59 @@
+name: Tests
+
+# The programs need Zhex's main branch, so a change there can break them:
+# the daily run notices it.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  schedule:
+    - cron: "17 9 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the agents
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          path: agents
+          persist-credentials: false
+      - name: Check out Zhex
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+        with:
+          repository: desireco/zhex
+          path: zhex
+          persist-credentials: false
+      - name: Set up Go
+        uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7
+        with:
+          go-version-file: zhex/go.mod
+          cache-dependency-path: zhex/go.sum
+      - name: Build Zhex
+        working-directory: zhex
+        run: |
+          echo "Zhex $(git log -1 --format='%h %s')" | tee -a "$GITHUB_STEP_SUMMARY"
+          go build -o "$RUNNER_TEMP/bin/zhex" ./cmd/zhex
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      # The sandbox tests start bwrap, which Ubuntu allows only with a profile
+      # that lets it make user namespaces.
+      - name: Install bwrap
+        run: |
+          sudo apt-get install -y -q bubblewrap
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          bwrap --ro-bind / / --unshare-pid --proc /proc true
+      - name: Run the tests
+        working-directory: agents
+        run: |
+          git config --global user.name test
+          git config --global user.email test@example.invalid
+          ./test.sh
