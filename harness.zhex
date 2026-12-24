@@ -121,10 +121,12 @@ word _prepare(home: String) -> Result<Unit, Error>
 word _transcript-path(home: String) -> String
     file.join(home, "context/transcript.json")
 
+# Folders are made once: later, what is in tmp/ belongs to the model.
 word _make-folders(home: String) -> Result<Unit, Error>
-    file.make-folder(file.join(home, "context"), true) try
-    file.make-folder(file.join(home, "outputs"), true) try
-    file.make-folder(file.join(home, "tmp/.cache/go-build"), true) try
+    if not file.exists(file.join(home, "context"))
+        file.make-folder(file.join(home, "outputs"), true) try
+        file.make-folder(file.join(home, "tmp/.cache/go-build"), true) try
+        file.make-folder(file.join(home, "context"), true) try
     let placeholder = file.join(home, ".hidden-file")
     if not file.exists(placeholder)
         file.write-private("", placeholder) try
@@ -137,8 +139,12 @@ word _close(reason: String) -> Unit
 word _note(content: String) -> endpoint.Message
     endpoint.Message(role: "user", content: content)
 
-word _write-whole(path: String, content: String) -> Result<Unit, Error>
-    let next = path + ".next"
+# The new file is prepared in home, where a command cannot write. In a folder
+# the model can change, it could plant a link there and have this program write
+# through it. The move replaces a link and does not follow it.
+word _write-whole(home: String, name: String, content: String) -> Result<Unit, Error>
+    let path = file.join(home, name)
+    let next = file.join(home, "next")
     file.write-private(content, next) try
     file.sync(next) try
     file.move(next, path, true) try
@@ -146,15 +152,15 @@ word _write-whole(path: String, content: String) -> Result<Unit, Error>
     ok()
 
 word _save-transcript(home: String, messages: List<endpoint.Message>) -> Result<Unit, Error>
-    _write-whole(_transcript-path(home), json.encode(messages) try) try
+    _write-whole(home, "context/transcript.json", json.encode(messages) try) try
     ok()
 
 word _save-last-good(home: String, messages: List<endpoint.Message>) -> Result<Unit, Error>
-    _write-whole(file.join(home, "last-good.json"), json.encode(messages) try) try
+    _write-whole(home, "last-good.json", json.encode(messages) try) try
     ok()
 
 word _save-meter(home: String, meter: _Meter) -> Result<Unit, Error>
-    _write-whole(file.join(home, "meter.json"), json.encode(meter) try) try
+    _write-whole(home, "meter.json", json.encode(meter) try) try
     ok()
 
 word _save-all(home: String, messages: List<endpoint.Message>, meter: _Meter) -> Result<Unit, Error>
@@ -273,14 +279,14 @@ word _refused(home: String, transcript: String) -> _Edit
     _save-last-good(home, messages) try
     _Edit(messages, file.read(transcript) catch "", false)
 
-word _results(calls: List<executor.ToolCall>, setup: endpoint.Setup, settings: Settings, home: String, work: String, turn: Int) -> List<endpoint.Message>
+word _results(calls: List<executor.ToolCall>, setup: endpoint.Setup, settings: Settings, home: String, work: String, turn: Int) -> Result<List<endpoint.Message>, Error>
     let results: List<endpoint.Message> = []
     var index = 0
     for call in calls
         index = index + 1
-        let result = _run-tool(call, setup, settings, home, work, turn, index)
+        let result = _run-tool(call, setup, settings, home, work, turn, index) try
         list.append(results, endpoint.Message(role: "tool", content: result, tool-call-id: call.id))
-    results
+    ok(results)
 
 word _finish-answer(home: String, state: _Edit, reply: executor.Reply, meter: _Meter) -> executor.Reply
     list.append(state.messages, _note(_meter-line(meter, reply.tokens)))
@@ -334,7 +340,7 @@ word _say(setup: endpoint.Setup, settings: Settings, home: String, work: String,
         if list.length(reply.tool-calls) == 0
             meter = _Meter(turn: meter.turn, tokens: meter.tokens, cost: meter.cost, elapsed-ms: base-ms + _elapsed(started))
             return ok(_finish-answer(home, state, reply, meter) try)
-        let results = _results(reply.tool-calls, setup, settings, home, work, meter.turn)
+        let results = _results(reply.tool-calls, setup, settings, home, work, meter.turn) try
         list.append-all(state.messages, results)
         state = _after-tools(home, transcript, state.raw, state.messages, results, state.edited)
         meter = _Meter(turn: meter.turn, tokens: meter.tokens, cost: meter.cost, elapsed-ms: base-ms + _elapsed(started))
@@ -385,21 +391,21 @@ word _timeout-arg(doc: Json) -> _Value
         case Option.Some(value)
             _timeout-value(value)
 
-word _run-tool(call: executor.ToolCall, setup: endpoint.Setup, settings: Settings, home: String, work: String, turn: Int, index: Int) -> String
+word _run-tool(call: executor.ToolCall, setup: endpoint.Setup, settings: Settings, home: String, work: String, turn: Int, index: Int) -> Result<String, Error>
     if call.name != "bash"
-        return "unknown tool " + call.name + "; nothing was run"
+        return ok("unknown tool " + call.name + "; nothing was run")
     let doc = json.parse(call.arguments) catch problem
-        return "bash: arguments are not valid JSON (" + error.message(problem) + "); nothing was run"
+        return ok("bash: arguments are not valid JSON (" + error.message(problem) + "); nothing was run")
     let command = match _command-arg(doc)
         case _Value.Value(shown)
             shown
         case _Value.Problem(problem)
-            return problem
+            return ok(problem)
     let timeout-text = match _timeout-arg(doc)
         case _Value.Value(shown)
             shown
         case _Value.Problem(problem)
-            return problem
+            return ok(problem)
     let timeout = text.to-int(timeout-text) catch (_default-timeout)
     let output-path = file.join(home, "outputs/t" + turn + "_c" + index + ".txt")
     let argv = _argv(settings, setup, home, work, command)
@@ -413,8 +419,8 @@ word _run-tool(call: executor.ToolCall, setup: endpoint.Setup, settings: Setting
         env: environment)
     let result = process.run(argv, options) catch problem
         if error.code(problem) == "cancelled"
-            return "bash: the command was cancelled"
-        return "bash: could not run the command: " + error.message(problem)
+            return err(problem)
+        return ok("bash: could not run the command: " + error.message(problem))
     file.write(result.stdout, output-path) catch problem
         console.err("note: could not save output: " + error.message(problem))
     let shown = _shown-output(result.stdout, output-path)
@@ -423,8 +429,8 @@ word _run-tool(call: executor.ToolCall, setup: endpoint.Setup, settings: Setting
     else
         "[exit " + result.exit-code + ", " + _seconds(result.duration-ms) + " s]"
     if text.trim(shown) == ""
-        return status
-    _trim-end-newlines(shown) + "\n" + status
+        return ok(status)
+    ok(_trim-end-newlines(shown) + "\n" + status)
 
 word _seconds(ms: Int) -> String
     int.to-string(ms / 1000) + "." + int.to-string((ms % 1000) / 100)

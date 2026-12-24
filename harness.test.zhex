@@ -626,7 +626,7 @@ word _turn-delay(ms: Int, content: String) -> Json
         "cost": Json.Text("0")
     })
 
-word test-cancelled-command-becomes-a-message()
+word test-a-cancelled-command-ends-the-turn()
     let root = scratch() try
     defer clean(root)
     let work = root + "/work"
@@ -650,19 +650,34 @@ word test-cancelled-command-becomes-a-message()
     let pid = wait-file(pidfile, 3000) try
     let sent = process.run(["kill", "-INT", pid], process.ProcessOptions()) try
     check.equal(sent.exit-code, 0, sent.stderr)
-    let line: Option<String> = proc.read-line(child, 5000) catch problem
-        check.fail(error.message(problem))
-        Option.None
-    match line
-        case Option.Some(value)
-            check.equal(value, "resumed")
-        case Option.None
-            check.fail("the probe printed no reply")
     let code = proc.wait(child, 5000) catch -1
-    check.equal(code, 0)
-    let results = tool-results(session) try
-    check.equal(list.length(results), 1)
-    check.equal(results[0], "bash: the command was cancelled")
+    check.true(code > 0, "the program stopped: " + code)
+    check.equal(list.length(tool-results(session) try), 0)
+    let who = harness.new(setup(srv.address, root), harness.Settings(confine: false))
+    let talk = executor.open(who, session, work) try
+    defer executor.close(talk)
+    check.equal((executor.say(talk, "continue", no(_)) try).words, "resumed")
+    check.equal(tool-results(session) try, ["[no result: the program stopped]"])
+
+word test-a-planted-link-is-not-followed()
+    let root = scratch() try
+    defer clean(root)
+    let work = root + "/work"
+    let session = root + "/session"
+    let victim = root + "/victim"
+    file.make-folder(work) try
+    file.write("untouched", victim) try
+    let plant = "cd " + session + "/context && for n in transcript.json transcript.json.next next; do ln -sf " + victim + " $n; done; ls -l"
+    let turns: List<Json> = [_turn("", [_bash("call_1", plant) try]), _turn("finished", [])]
+    let script = write-script(root, "plant", turns) try
+    let srv = start(root, "plant", script) try
+    defer stop(srv.child)
+    let who = harness.new(setup(srv.address, root), harness.Settings())
+    let talk = executor.open(who, session, work) try
+    defer executor.close(talk)
+    check.equal((executor.say(talk, "go", no(_)) try).words, "finished")
+    check.equal(file.read(victim) try, "untouched")
+    check.true(text.index-of(transcript-content(session) try, "finished") >= 0)
 
 word test-a-cancelled-model-call-ends-the-turn()
     let root = scratch() try
