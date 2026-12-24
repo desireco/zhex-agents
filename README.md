@@ -3,7 +3,7 @@
 A runner that steers coding agents, written in [Zhex](https://github.com/desireco/zhex).
 You write a task file. The runner starts an agent, gives it the task, and keeps going until your own checks pass or the agent is blocked. It writes what happened back to the file after every step.
 
-You need Zhex, git, and at least one coding agent, signed in: OpenCode, Codex, Claude Code or Pi.
+You need Zhex, git, and at least one coding agent: OpenCode, Codex, Claude Code or Pi, signed in, or the built-in `zhex` agent with an OpenRouter key.
 
 ## Write an agent
 
@@ -155,8 +155,10 @@ Fields come first, one `key: value` on each line between two `---` lines. Everyt
 | `priority` | you | none | Lower numbers start first in `many.zhex`; tasks without one last. |
 | `status` | both | required | See below. |
 | `agent` | you | `opencode` | A known agent, or the whole command that starts one. See below. |
+| `model` | you | empty | The model for `agent: zhex`. It is needed by that agent and an error for any other. |
 | `workdir` | you | required | A folder in a linked git worktree. The agent works from the worktree's top folder. |
-| `permissions` | you | `refuse` | How to answer a permission request: `refuse` or `allow-once`. |
+| `permissions` | you | `refuse` | How to answer a permission request: `refuse` or `allow-once`. It does not turn off the harness confinement. |
+| `confine` | you | `on` | `off` turns off the `zhex` agent's sandbox. It is an error for any other agent. |
 | `timeout-ms` | you | 1800000 | The limit for one turn: 30 minutes. |
 | `check-timeout-ms` | you | 1800000 | The limit for one check: 30 minutes. |
 | `step-limit` | you | 5 | The most turns in one run. |
@@ -170,7 +172,7 @@ The runner changes only its own lines and `status`. You can edit the file during
 
 ## The agents
 
-Every agent is driven over the [Agent Client Protocol](https://agentclientprotocol.com). OpenCode speaks it itself. The others go through an adapter that `npx` downloads at a fixed version the first time, so they need Node.
+Every agent except `zhex` is driven over the [Agent Client Protocol](https://agentclientprotocol.com). OpenCode speaks it itself. The others go through an adapter that `npx` downloads at a fixed version the first time, so they need Node.
 
 | `agent:` | Checked on 2026-12-24 |
 | --- | --- |
@@ -178,10 +180,27 @@ Every agent is driven over the [Agent Client Protocol](https://agentclientprotoc
 | `codex` | Works: turns, resuming, timeouts, permissions. |
 | `claude` | Starts. Not yet tried signed in. |
 | `pi` | Starts. Not yet tried with a working model account. |
+| `zhex` | Built in. Works: bash, edits, transcript edits, limits, confinement. |
 
 Any other agent that speaks the protocol works by its command, for example `agent: my-agent --acp`. That includes one you write in Zhex with `std/acp`.
 
 A task keeps its session with the agent that started it. To hand it to another agent, clear `session` as well.
+
+### The zhex agent
+
+`agent: zhex` runs the harness in `harness.zhex`. It needs `model`. It calls OpenRouter at `https://openrouter.ai/api/v1` with `OPENROUTER_API_KEY`. Its sessions are folders under `~/.zhex-agents/zhex-sessions`; the task's `session` field holds the folder path. A session folder has `context/transcript.json`, `outputs/`, `tmp/`, `last-good.json` and `meter.json`. Only `context/` and `tmp/` are writable by commands; `outputs/` is readable, and `last-good.json` and `meter.json` are not writable.
+
+It has one tool, `bash`, with `command` and `timeout_s` (120 by default, at most 3600). A result has the output, then `[exit N, T s]` or `[killed after T s]`. Bad arguments are answered to the model as an error, and nothing runs. Output over 20,000 characters keeps its beginning and end; the whole output is in `outputs/`, and the result names the file.
+
+After each turn one line is added with the turn, the size of the conversation in tokens, tokens and cost so far, and minutes. Cost is kept in whole billionths of a dollar; a cost that cannot be read or does not fit is zero. The transcript is written after every turn, whole. The model may edit `context/transcript.json`; if it changed during a command, its version is sent next. If the edit is not valid or the service refuses it, the last good transcript comes back and the model is told in one line. On opening a session whose last tool call has no result, `[no result: the program stopped]` is added. Ctrl-C ends the turn, whether a command or the model is at work, and leaves the session ready to continue.
+
+It ends when the model answers without a tool call. Limits are 100 turns, `run-tokens` and `max-cost` (0 for none). A limit fails with `limit-reached`, and the session can be continued with a higher one. The defaults are in `harness.Settings`, with `sessions`, `turns`, `run-tokens`, `max-cost`, `confine`, `writable`, `hidden` and `keep-env`. An empty `sessions` uses the endpoint setup's folder, or `~/.zhex-agents/zhex-sessions` when that is empty.
+
+Commands are confined by default with `bwrap`. A command can write only in the worktree, `context/` and `tmp/`. `writable` adds folders. `hidden` adds folders or files a command cannot read; by default these are `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/gh`, `~/.codex`, `~/.claude`, `~/.local/share/opencode`, and any `.env` in the folder the program was started in, when they exist. `/run` is a fresh temporary folder, with only the system resolver bound back. The key's variable, socket variables, and every variable whose name has `KEY`, `TOKEN`, `SECRET`, `PASSWORD` or `CREDENTIAL` are removed from the command's environment, confined or not; `keep-env` names secret-named variables to pass anyway. `XDG_CACHE_HOME` and `GOCACHE` point under `/tmp`. Without `bwrap` the harness refuses to start with `not-confined`, unless `confine` is false or the task says `confine: off`. The `.git` of a linked worktree is outside the worktree and stays read-only, so the model cannot commit; the prompt says so.
+
+The confinement is not a full boundary. A command can use the network and can read any file that is not hidden. The checks under `## Done when` run outside the confinement, with whatever the model wrote in the worktree.
+
+The prompt is FreeHand's, changed only where this harness differs. FreeHand's copyright and MIT licence are in `THIRD_PARTY.md`.
 
 ### Permissions
 
@@ -202,6 +221,8 @@ The session id is only text to the program that keeps it. A coding agent keeps t
 `known.agent("codex")` gives the executor for a known agent. `live.zhex` makes one from any command that speaks the Agent Client Protocol. `scripted.zhex` is an executor for tests.
 
 `endpoint.zhex` calls a model service directly over the OpenAI chat completions format. An `endpoint.Setup` holds a name, an address, a model, the name of the key variable, a folder for conversations, a time limit, and token limits for a reply and a run, with defaults for the rest. `max-tokens` limits one reply and 0 leaves it out of the request. `run-tokens` limits all turns of one executor value together, over all its conversations. It streams each reply and saves the conversation to one owner-only file per session after each whole reply. Tool calls come back in `executor.Reply` for the harness to act on, and `tokens` and `cost` say what the service used. Failures use `not-signed-in`, `no-credit`, `busy`, `too-long`, `cut-short`, `turn-timeout`, `limit-reached`, or `endpoint`. A busy service is tried again within the setup's retry limit, waiting as long as `Retry-After` says or longer each time, unless that wait would pass the turn's time limit. It cannot edit files, so `loop.run-with` refuses it before a task is claimed.
+
+`endpoint.send(setup, messages, tools)` sends a list of `endpoint.Message` values with `endpoint.Tool` definitions and returns the reply, keeping no conversation. A message can carry `tool-calls`, or be a `tool` message with its `tool-call-id`. The conversation executor uses `endpoint.send` too. `harness.zhex` makes an executor that edits files from an endpoint setup and `harness.Settings`.
 
 ## The checks
 
@@ -235,6 +256,8 @@ The agent is asked to end its reply with a line `done`, `blocked: <reason>` or `
 
 The runner is not a sandbox. The agent runs as you, and `permissions` only answers the requests an agent sends. Give an agent only work you would let it do in your account.
 
+For the `zhex` agent, commands are confined by default, but that confinement is not a full boundary. A command can use the network and can read any file that is not hidden. The checks under `## Done when` run outside it, with whatever the model wrote in the worktree.
+
 ## The code
 
 - `agent.zhex` — the state, events and commands for an agent. `example.zhex` runs a scripted clerk.
@@ -249,17 +272,26 @@ The runner is not a sandbox. The agent runs as you, and `permissions` only answe
 - `known.zhex` — the agents known by name.
 - `executor.zhex` — the shape of everything that can answer a request.
 - `live.zhex` — the executor for any agent over the Agent Client Protocol.
-- `endpoint.zhex` — the executor for a chat completions model service.
+- `endpoint.zhex` — the executor and `send` word for a chat completions model service.
+- `harness.zhex` — the coding agent: bash, transcript, meter, limits and confinement.
+- `prompt.zhex` — the harness system prompt, adapted from FreeHand.
+- `THIRD_PARTY.md` — FreeHand's copyright and licence.
 - `scripted.zhex` — the scripted executor for tests.
 - `task.zhex` — reading and changing the task file.
 
 ## Keys
 
-Keys for model services go in `.env`, which git ignores. Copy `.env.example` to start. `endpoint.zhex` reads the key from the environment, or else from `.env` itself. It does not load `.env` into the environment, so programs an agent starts do not get the key. The key is never written to a file, a log, an error, or a saved conversation.
+Keys for model services go in `.env`, which git ignores. Copy `.env.example` to start. `endpoint.zhex` reads the key from the environment, or else from `.env` itself. It does not load `.env` into the environment, so programs an agent starts do not get the key. The key is never written to a file, a log, an error, or a saved conversation. The `zhex` agent uses `OPENROUTER_API_KEY`; the harness also removes that variable and other secret-named variables from every command, and hides `.env` in the folder it was started in.
 
 ## Tests
 
-The tests use a scripted agent, a scripted executor, and a stand-in chat server on `127.0.0.1`, so they need no outside network and no account or real key. They do need git, `ps`, `kill`, `stat`, `mktemp`, and `ln`.
+The tests use a scripted agent, a scripted executor, and a stand-in chat server on `127.0.0.1`, so they need no outside network and no account or real key. They do need git, `ps`, `kill`, `stat`, `mktemp`, `ln`, `realpath`, and `bwrap`.
+
+The runner and the harness build into one native binary:
+
+```bash
+zhex compile --target=native -o /tmp/runner-native runner.zhex
+```
 
 ```bash
 zhex test .

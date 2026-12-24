@@ -1,0 +1,845 @@
+# These tests run the harness against testdata/chat-server.zhex. They need
+# bwrap, git, mktemp, and Zhex on the PATH or named by the ZHEX environment
+# variable. They need no outside network and no real key.
+
+use endpoint
+use executor
+use harness
+use loop
+use std/process
+
+type _Server = record
+    child: Proc
+    address: String
+    log: String
+
+word zhex() -> String
+    match env.get("ZHEX")
+        case Option.Some(path)
+            path
+        case Option.None
+            "zhex"
+
+word sh(argv: List<String>, folder: String) -> String
+    let result = process.run(argv, process.ProcessOptions(workdir: folder)) try
+    if result.exit-code != 0
+        return err(error.new("setup", argv[0] + " failed: " + result.stderr))
+    text.trim(result.stdout)
+
+word repo() -> String
+    sh(["pwd"], ".") try
+
+word scratch() -> String
+    let raw = sh(["mktemp", "-d", "-p", "."], ".") try
+    sh(["realpath", raw], ".") try
+
+word clean(root: String) -> Unit
+    file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+
+word pause(ms: Int) -> Unit
+    duration.sleep(duration.from-milliseconds(ms)) catch problem
+        console.err(error.message(problem))
+
+word wait-file(path: String, timeout-ms: Int) -> String
+    let start = instant.now()
+    while true
+        let got = file.read(path) catch ""
+        if text.trim(got) != ""
+            return text.trim(got)
+        if duration.to-milliseconds(duration.between(start, instant.now())) > timeout-ms
+            return err(error.new("test-timeout", path + " was not written"))
+        pause(20)
+    ""
+
+word wait-contains(path: String, needle: String, timeout-ms: Int) -> Unit
+    let start = instant.now()
+    while true
+        let got = file.read(path) catch ""
+        if text.index-of(got, needle) >= 0
+            return
+        if duration.to-milliseconds(duration.between(start, instant.now())) > timeout-ms
+            return err(error.new("test-timeout", path + " did not hold " + needle))
+        pause(20)
+
+word start(root: String, name: String, script: String = "") -> _Server
+    let portfile = root + "/port-" + name
+    let log = root + "/requests-" + name + ".log"
+    let argv: List<String> = [zhex(), "run", repo() try + "/testdata/chat-server.zhex", portfile]
+    if script == ""
+        list.append(argv, "ok")
+    else
+        list.append(argv, "script")
+    list.append(argv, log)
+    if script != ""
+        list.append(argv, script)
+    let none: Map<String, String> = {}
+    let child = proc.spawn(argv, ".", true, none, "inherit") try
+    let port = wait-file(portfile, 3000) catch problem
+        proc.kill(child)
+        return err(problem)
+    _Server(child, "http://127.0.0.1:" + port, log)
+
+word stop(child: Proc) -> Unit
+    proc.kill(child)
+    let _code = proc.wait(child, 1000) catch -1
+    pass
+
+word no(question: executor.Question) -> String
+    ""
+
+word setup(address: String, root: String, key-name: String = "") -> endpoint.Setup
+    endpoint.Setup(
+        name: "test-harness",
+        address: address,
+        model: "test-model",
+        key-name: key-name,
+        folder: root + "/chats",
+        timeout-ms: 5000,
+        max-tokens: 128,
+        run-tokens: 200_000,
+        retries: 0,
+        retry-ms: 1)
+
+word _call(id: String, name: String, arguments: String) -> Json
+    Json.Object({
+        "id": Json.Text(id),
+        "name": Json.Text(name),
+        "arguments": Json.Text(arguments)
+    })
+
+word _bash(id: String, command: String, timeout-s: Int = 0) -> Json
+    let arguments: Map<String, Json> = {"command": Json.Text(command)}
+    if timeout-s > 0
+        map.put(arguments, "timeout_s", Json.Number(int.to-string(timeout-s)))
+    _call(id, "bash", json.encode(Json.Object(arguments)) try)
+
+word _turn(content: String, calls: List<Json>, tokens: Int = 5, cost: String = "0.0001") -> Json
+    let fields: Map<String, Json> = {
+        "content": Json.Text(content),
+        "tokens": Json.Number(int.to-string(tokens)),
+        "cost": Json.Text(cost)
+    }
+    if list.length(calls) > 0
+        map.put(fields, "tool_calls", Json.List(calls))
+    Json.Object(fields)
+
+word _status(code: Int, message: String) -> Json
+    Json.Object({"status": Json.Number(int.to-string(code)), "error": Json.Text(message)})
+
+word write-script(root: String, name: String, turns: List<Json>) -> String
+    let path = root + "/script-" + name + ".json"
+    file.write(json.encode(Json.List(turns)) try, path) try
+    path
+
+word requests(srv: _Server) -> List<Json>
+    let raw = text.trim(file.read(srv.log) try)
+    if raw == ""
+        return []
+    let out: List<Json> = []
+    for line in text.split(raw, "\n")
+        if text.trim(line) != ""
+            list.append(out, json.parse(line) try)
+    out
+
+word request-messages(srv: _Server, index: Int) -> List<Json>
+    let found = requests(srv) try
+    json.list(found[index], "messages") try
+
+word request-content(srv: _Server, index: Int) -> String
+    let out: List<String> = []
+    for message in request-messages(srv, index) try
+        list.append(out, json.text(message, "content") catch "")
+    text.join(out, "\n")
+
+word transcript(session: String) -> List<Json>
+    let doc = json.parse(file.read(session + "/context/transcript.json") try) try
+    match doc
+        case Json.List(values)
+            return values
+        case _
+            return err(error.new("test", "transcript is not a list"))
+
+word transcript-content(session: String) -> String
+    let out: List<String> = []
+    for message in transcript(session) try
+        list.append(out, json.text(message, "content") catch "")
+    text.join(out, "\n")
+
+word tool-results(session: String) -> List<String>
+    let out: List<String> = []
+    for message in transcript(session) try
+        if (json.text(message, "role") catch "") == "tool"
+            list.append(out, json.text(message, "content") catch "")
+    out
+
+word test-a-task-done-in-several-commands()
+    let root = scratch() try
+    defer clean(root)
+    let work = root + "/work"
+    let session = root + "/session"
+    file.make-folder(work) try
+    let turns: List<Json> = [
+        _turn("", [_bash("call_1", "printf 'one\\n' > " + work + "/file; echo first") try]),
+        _turn("", [_bash("call_2", "cat " + work + "/file") try]),
+        _turn("Finished.\ndone", [])
+    ]
+    let script = write-script(root, "several", turns) try
+    let srv = start(root, "several", script) try
+    defer stop(srv.child)
+    let settings = harness.Settings(sessions: root + "/sessions", turns: 10, run-tokens: 200_000, confine: true)
+    let who = harness.new(setup(srv.address, root), settings)
+    let talk = executor.open(who, session, work) try
+    defer executor.close(talk)
+    let reply = executor.say(talk, "Do the task.", no(_)) try
+    check.equal(reply.words, "Finished.\ndone")
+    check.equal(file.read(work + "/file") try, "one\n")
+    check.equal(list.length(requests(srv) try), 3)
+    check.equal(list.length(file.list(session + "/outputs") try), 2)
+    check.true(file.exists(session + "/tmp"))
+    let results = tool-results(session) try
+    check.equal(list.length(results), 2)
+    check.true(text.index-of(results[0], "first") >= 0, results[0])
+    check.true(text.index-of(results[0], "[exit 0,") >= 0, results[0])
+    check.true(text.index-of(results[1], "one") >= 0, results[1])
+    check.true(text.index-of(results[1], "[exit 0,") >= 0, results[1])
+    let shown = transcript-content(session) try
+    check.true(text.index-of(shown, "[meter] turn 3") >= 0, shown)
+    check.true(text.index-of(shown, "tokens") >= 0, shown)
+    check.true(text.index-of(shown, "cost $") >= 0, shown)
+    check.true(text.index-of(shown, " min") >= 0, shown)
+    check.equal((harness.new(setup(srv.address, root), settings)).name, "test-harness")
+
+word test-invalid-tool-arguments-are-answered()
+    let root = scratch() try
+    defer clean(root)
+    let work = root + "/work"
+    let session = root + "/session"
+    file.make-folder(work) try
+    let calls: List<Json> = [
+        _call("call_1", "bash", "{\"command\":5}"),
+        _call("call_2", "bash", "{\"command\":\"touch " + work + "/bad\",\"timeout_s\":0}"),
+        _call("call_3", "bash", "{\"command\":\"touch " + work + "/bad\",\"timeout_s\":3601}"),
+        _call("call_4", "bash", "not json"),
+        _call("call_5", "other", "{}")
+    ]
+    let turns: List<Json> = [_turn("", calls), _turn("ok", [])]
+    let script = write-script(root, "bad-args", turns) try
+    let srv = start(root, "bad-args", script) try
+    defer stop(srv.child)
+    let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: true))
+    let talk = executor.open(who, session, work) try
+    defer executor.close(talk)
+    check.equal((executor.say(talk, "go", no(_)) try).words, "ok")
+    check.false(file.exists(work + "/bad"), "an invalid tool call ran nothing")
+    let results = tool-results(session) try
+    check.equal(list.length(results), 5)
+    for result in results
+        check.true(text.index-of(result, "nothing was run") >= 0 or text.index-of(result, "unknown tool") >= 0, result)
+
+word test-command-over-limit-and-long-output()
+    let root = scratch() try
+    defer clean(root)
+    let work = root + "/work"
+    let session = root + "/session"
+    file.make-folder(work) try
+    let long-command = "head -c 30000 /dev/zero | tr '\\0' 'x'; printf 'ENDMARK'"
+    let turns: List<Json> = [
+        _turn("", [_bash("call_1", "sleep 5", 1) try]),
+        _turn("", [_bash("call_2", long-command) try]),
+        _turn("ok", [])
+    ]
+    let script = write-script(root, "limits", turns) try
+    let srv = start(root, "limits", script) try
+    defer stop(srv.child)
+    let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: true))
+    let talk = executor.open(who, session, work) try
+    defer executor.close(talk)
+    check.equal((executor.say(talk, "go", no(_)) try).words, "ok")
+    let results = tool-results(session) try
+    check.true(text.index-of(results[0], "[killed after 1 s]") >= 0, results[0])
+    let full = session + "/outputs/t2_c1.txt"
+    check.true(text.index-of(results[1], full) >= 0, "the result names the output file: " + results[1])
+    check.true(text.starts-with(results[1], "x"), "the beginning is kept")
+    check.true(text.index-of(results[1], "ENDMARK") >= 0, "the end is kept")
+    let saved = file.read(full) try
+    check.true(text.length(saved) >= 30007, "the whole output is saved: " + text.length(saved))
+    check.true(text.starts-with(saved, "x"), "the whole output starts at the beginning")
+    check.true(text.ends-with(saved, "ENDMARK"), "the whole output ends at the end")
+    check.true(text.length(results[1]) < 25_000, "the result was shortened: " + text.length(results[1]))
+
+word test-an-edited-transcript-is-used-next()
+    let root = scratch() try
+    defer clean(root)
+    let work = root + "/work"
+    let session = root + "/session"
+    file.make-folder(work) try
+    let command = "sed -i 's/ORIGINAL_TASK/EDITED_TASK/' " + session + "/context/transcript.json"
+    let turns: List<Json> = [
+        _turn("", [_bash("call_1", command) try]),
+        _turn("seen", [])
+    ]
+    let script = write-script(root, "edit", turns) try
+    let srv = start(root, "edit", script) try
+    defer stop(srv.child)
+    let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: true))
+    let talk = executor.open(who, session, work) try
+    defer executor.close(talk)
+    check.equal((executor.say(talk, "ORIGINAL_TASK", no(_)) try).words, "seen")
+    let second = request-content(srv, 1) try
+    check.true(text.index-of(second, "EDITED_TASK") >= 0, second)
+    check.false(text.index-of(second, "ORIGINAL_TASK") >= 0, second)
+    check.true(text.index-of(transcript-content(session) try, "EDITED_TASK") >= 0)
+
+word test-a-broken-edit-restores-the-last-good()
+    let root = scratch() try
+    defer clean(root)
+    let work = root + "/work"
+    let session = root + "/session"
+    file.make-folder(work) try
+    let command = "printf '{broken' > " + session + "/context/transcript.json"
+    let turns: List<Json> = [
+        _turn("", [_bash("call_1", command) try]),
+        _turn("recovered", [])
+    ]
+    let script = write-script(root, "broken", turns) try
+    let srv = start(root, "broken", script) try
+    defer stop(srv.child)
+    let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: true))
+    let talk = executor.open(who, session, work) try
+    defer executor.close(talk)
+    check.equal((executor.say(talk, "TASK_MARK", no(_)) try).words, "recovered")
+    let second = request-content(srv, 1) try
+    check.true(text.index-of(second, "TASK_MARK") >= 0, second)
+    check.true(text.index-of(second, "not valid") >= 0, second)
+    check.true(text.index-of(second, "restored") >= 0, second)
+    let doc = json.parse(file.read(session + "/context/transcript.json") try) try
+    match doc
+        case Json.List(_)
+            pass
+        case _
+            check.fail("the restored transcript is a JSON list")
+
+word test-a-refused-edit-restores-the-last-good()
+    let root = scratch() try
+    defer clean(root)
+    let work = root + "/work"
+    let session = root + "/session"
+    file.make-folder(work) try
+    let command = "sed -i 's/TASK_REFUSED/REFUSED_EDIT/' " + session + "/context/transcript.json"
+    let turns: List<Json> = [
+        _turn("", [_bash("call_1", command) try]),
+        _status(400, "the conversation was refused"),
+        _turn("after revert", [])
+    ]
+    let script = write-script(root, "refused", turns) try
+    let srv = start(root, "refused", script) try
+    defer stop(srv.child)
+    let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: true))
+    let talk = executor.open(who, session, work) try
+    defer executor.close(talk)
+    check.equal((executor.say(talk, "TASK_REFUSED", no(_)) try).words, "after revert")
+    check.equal(list.length(requests(srv) try), 3)
+    let second = request-content(srv, 1) try
+    check.true(text.index-of(second, "REFUSED_EDIT") >= 0, second)
+    let third = request-content(srv, 2) try
+    check.true(text.index-of(third, "TASK_REFUSED") >= 0, third)
+    check.false(text.index-of(third, "REFUSED_EDIT") >= 0, third)
+    check.true(text.index-of(third, "refused") >= 0, third)
+    check.true(text.index-of(third, "restored") >= 0, third)
+
+word test-limits-and-continuing()
+    let root = scratch() try
+    defer clean(root)
+    let work = root + "/work"
+    file.make-folder(work) try
+    let turns: List<Json> = [
+        _turn("", [_bash("call_1", "echo one") try], 5, "0.0001"),
+        _turn("turns continued", [], 5, "0"),
+        _turn("", [_bash("call_2", "echo two") try], 5, "1.2e-05"),
+        _turn("cost continued", [], 5, "0"),
+        _turn("", [_bash("call_3", "echo three") try], 5, "0"),
+        _turn("tokens continued", [], 5, "0")
+    ]
+    let script = write-script(root, "continue", turns) try
+    let srv = start(root, "continue", script) try
+    defer stop(srv.child)
+    let config = setup(srv.address, root)
+    let session1 = root + "/session1"
+    let limited1 = harness.Settings(sessions: root + "/sessions", turns: 1, run-tokens: 200_000, max-cost: 0, confine: true)
+    let who1 = harness.new(config, limited1)
+    var code = ""
+    let talk1 = executor.open(who1, session1, work) try
+    let _reply1 = executor.say(talk1, "go", no(_)) catch problem
+        code = error.code(problem)
+        executor.Reply("")
+    executor.close(talk1)
+    check.equal(code, "limit-reached")
+    let more1 = harness.Settings(sessions: root + "/sessions", turns: 3, run-tokens: 200_000, max-cost: 0, confine: true)
+    let talk1b = executor.open(harness.new(config, more1), session1, work) try
+    check.equal((executor.say(talk1b, "continue", no(_)) try).words, "turns continued")
+    executor.close(talk1b)
+    let session2 = root + "/session2"
+    let limited2 = harness.Settings(sessions: root + "/sessions", turns: 10, run-tokens: 200_000, max-cost: 12_000, confine: true)
+    let talk2 = executor.open(harness.new(config, limited2), session2, work) try
+    code = ""
+    let _reply2 = executor.say(talk2, "go", no(_)) catch problem
+        code = error.code(problem)
+        executor.Reply("")
+    executor.close(talk2)
+    check.equal(code, "limit-reached")
+    check.true(text.index-of(transcript-content(session2) try, "$0.000012000") >= 0, transcript-content(session2) try)
+    let more2 = harness.Settings(sessions: root + "/sessions", turns: 10, run-tokens: 200_000, max-cost: 0, confine: true)
+    let talk2b = executor.open(harness.new(config, more2), session2, work) try
+    check.equal((executor.say(talk2b, "continue", no(_)) try).words, "cost continued")
+    executor.close(talk2b)
+    let session3 = root + "/session3"
+    let limited3 = harness.Settings(sessions: root + "/sessions", turns: 10, run-tokens: 5, max-cost: 0, confine: true)
+    let talk3 = executor.open(harness.new(config, limited3), session3, work) try
+    code = ""
+    let _reply3 = executor.say(talk3, "go", no(_)) catch problem
+        code = error.code(problem)
+        executor.Reply("")
+    executor.close(talk3)
+    check.equal(code, "limit-reached")
+    let more3 = harness.Settings(sessions: root + "/sessions", turns: 10, run-tokens: 100, max-cost: 0, confine: true)
+    let talk3b = executor.open(harness.new(config, more3), session3, work) try
+    check.equal((executor.say(talk3b, "continue", no(_)) try).words, "tokens continued")
+    executor.close(talk3b)
+
+word test-confinement-hidden-and-key()
+    let root = scratch() try
+    defer clean(root)
+    let work = root + "/work"
+    file.make-folder(work) try
+    let secret = "hidden-secret-455"
+    let keyname = "ZHEX_HARNESS_KEY_455"
+    let keysecret = "key-secret-455"
+    file.write(secret, work + "/secret") try
+    file.write(keyname + "=" + keysecret + "\n", root + "/key.env") try
+    env.load(root + "/key.env") try
+    let confined-command = "cat " + work + "/secret; echo SEP; printenv " + keyname + "; echo SEP; echo inside > " + work + "/inside.txt; echo no > " + root + "/outside.txt"
+    let open-command = "printenv " + keyname + "; echo SEP; echo yes > " + root + "/outside2.txt"
+    file.make-folder(root + "/extra") try
+    let writable-command = "echo extra > " + root + "/extra/file.txt"
+    let turns: List<Json> = [
+        _turn("", [_bash("call_1", confined-command) try]),
+        _turn("confined", []),
+        _turn("", [_bash("call_2", open-command) try]),
+        _turn("open", []),
+        _turn("", [_bash("call_3", writable-command) try]),
+        _turn("writable", [])
+    ]
+    let script = write-script(root, "confine", turns) try
+    let srv = start(root, "confine", script) try
+    defer stop(srv.child)
+    let config = setup(srv.address, root, keyname)
+    let session1 = root + "/session1"
+    let locked = harness.Settings(sessions: root + "/sessions", confine: true, hidden: [work + "/secret"])
+    let talk1 = executor.open(harness.new(config, locked), session1, work) try
+    check.equal((executor.say(talk1, "go", no(_)) try).words, "confined")
+    executor.close(talk1)
+    check.equal(file.read(work + "/inside.txt") try, "inside\n")
+    check.false(file.exists(root + "/outside.txt"), "a confined command cannot write outside the worktree")
+    let first = transcript-content(session1) try
+    check.false(text.index-of(first, secret) >= 0, "the hidden file was not read")
+    check.true(text.index-of(first, "Permission denied") >= 0, first)
+    check.false(text.index-of(first, keysecret) >= 0, "the key was not in the command's environment")
+    let session2 = root + "/session2"
+    let open = harness.Settings(sessions: root + "/sessions", confine: false)
+    let talk2 = executor.open(harness.new(config, open), session2, work) try
+    check.equal((executor.say(talk2, "go", no(_)) try).words, "open")
+    executor.close(talk2)
+    check.equal(file.read(root + "/outside2.txt") try, "yes\n")
+    check.false(text.index-of(transcript-content(session2) try, keysecret) >= 0, "the key is removed even without confinement")
+    let session3 = root + "/session3"
+    let extra = harness.Settings(sessions: root + "/sessions", confine: true, writable: [root + "/extra"])
+    let talk3 = executor.open(harness.new(config, extra), session3, work) try
+    check.equal((executor.say(talk3, "go", no(_)) try).words, "writable")
+    executor.close(talk3)
+    check.equal(file.read(root + "/extra/file.txt") try, "extra\n")
+
+word test-session-files-are-protected()
+    let root = scratch() try
+    defer clean(root)
+    let work = root + "/work"
+    let session = root + "/session"
+    file.make-folder(work) try
+    let command = "echo bad > " + session + "/meter.json; echo bad > " + session + "/last-good.json; echo bad > " + session + "/outputs/t1_c1.txt; echo ok > " + session + "/context/extra.txt; cat " + session + "/outputs/t1_c1.txt"
+    let turns: List<Json> = [
+        _turn("", [_bash("call_1", "echo first") try]),
+        _turn("", [_bash("call_2", command) try]),
+        _turn("done", [])
+    ]
+    let script = write-script(root, "session-files", turns) try
+    let srv = start(root, "session-files", script) try
+    defer stop(srv.child)
+    let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: true))
+    let talk = executor.open(who, session, work) try
+    defer executor.close(talk)
+    check.equal((executor.say(talk, "go", no(_)) try).words, "done")
+    check.false(file.exists(session + "/transcript.json"), "the transcript is in context/")
+    check.true(file.exists(session + "/context/transcript.json"))
+    let results = tool-results(session) try
+    check.equal(list.length(results), 2)
+    check.true(text.index-of(results[1], "first") >= 0, results[1])
+    check.true(text.index-of(results[1], "Permission denied") >= 0 or text.index-of(results[1], "Read-only file system") >= 0, results[1])
+    check.equal(file.read(session + "/outputs/t1_c1.txt") try, "first\n")
+    check.equal(file.read(session + "/context/extra.txt") try, "ok\n")
+    let meter-doc = json.parse(file.read(session + "/meter.json") try) try
+    check.equal(json.int(meter-doc, "turn") try, 3)
+    let last-doc = json.parse(file.read(session + "/last-good.json") try) try
+    match last-doc
+        case Json.List(_)
+            pass
+        case _
+            check.fail("last-good.json stayed a list")
+
+word test-run-is-private-and-socket-vars-are-gone()
+    let root = scratch() try
+    defer clean(root)
+    let work = root + "/work"
+    let session = root + "/session"
+    file.make-folder(work) try
+    copy-modules(root) try
+    let command = "test ! -e /run/user && echo no-run-user; echo SEP; printenv DBUS_SESSION_BUS_ADDRESS; printenv SSH_AUTH_SOCK; printenv DISPLAY; printenv WAYLAND_DISPLAY; printenv XDG_RUNTIME_DIR; echo END"
+    let turns: List<Json> = [_turn("", [_bash("call_1", command) try]), _turn("ok", [])]
+    let script = write-script(root, "run-private", turns) try
+    let srv = start(root, "run-private", script) try
+    defer stop(srv.child)
+    let env-map: Map<String, String> = {
+        "HOME": root,
+        "DBUS_SESSION_BUS_ADDRESS": "dbus-secret-455",
+        "SSH_AUTH_SOCK": "ssh-sock-455",
+        "DISPLAY": "display-secret-455",
+        "WAYLAND_DISPLAY": "wayland-secret-455",
+        "XDG_RUNTIME_DIR": "runtime-secret-455"
+    }
+    let ran = process.run([zhex(), "run", root + "/probe.zhex", srv.address, root, session, work, "", "on"], process.ProcessOptions(workdir: root, env: env-map)) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    let shown = transcript-content(session) try
+    check.true(text.index-of(shown, "no-run-user") >= 0, shown)
+    for secret in ["dbus-secret-455", "ssh-sock-455", "display-secret-455", "wayland-secret-455", "runtime-secret-455"]
+        check.false(text.index-of(shown, secret) >= 0, "a socket variable leaked: " + secret)
+
+word test-secret-environment-variables-are-left-out()
+    let root = scratch() try
+    defer clean(root)
+    let work = root + "/work"
+    file.make-folder(work) try
+    let names = ["ZHEX_TEST_KEY_455", "ZHEX_TEST_TOKEN_455", "ZHEX_TEST_SECRET_455", "ZHEX_TEST_PASSWORD_455", "ZHEX_TEST_CREDENTIAL_455", "ZHEX_TEST_SAFE_455"]
+    let values = ["key-value-455", "token-value-455", "secret-value-455", "password-value-455", "credential-value-455", "safe-value-455"]
+    var envfile = ""
+    for i in range(0, list.length(names))
+        envfile = envfile + names[i] + "=" + values[i] + "\n"
+    file.write(envfile, root + "/vars.env") try
+    env.load(root + "/vars.env") try
+    let command = "printenv ZHEX_TEST_KEY_455; printenv ZHEX_TEST_TOKEN_455; printenv ZHEX_TEST_SECRET_455; printenv ZHEX_TEST_PASSWORD_455; printenv ZHEX_TEST_CREDENTIAL_455; printenv ZHEX_TEST_SAFE_455"
+    let turns: List<Json> = [
+        _turn("", [_bash("call_1", command) try]),
+        _turn("ok", []),
+        _turn("", [_bash("call_2", command) try]),
+        _turn("kept", [])
+    ]
+    let script = write-script(root, "secrets", turns) try
+    let srv = start(root, "secrets", script) try
+    defer stop(srv.child)
+    let config = setup(srv.address, root)
+    let session1 = root + "/session1"
+    let plain = harness.Settings(sessions: root + "/sessions", confine: true)
+    let talk1 = executor.open(harness.new(config, plain), session1, work) try
+    check.equal((executor.say(talk1, "go", no(_)) try).words, "ok")
+    executor.close(talk1)
+    let first = transcript-content(session1) try
+    for i in range(0, 5)
+        check.false(text.index-of(first, values[i]) >= 0, "a secret variable leaked: " + names[i])
+    check.true(text.index-of(first, "safe-value-455") >= 0, first)
+    let session2 = root + "/session2"
+    let kept = harness.Settings(sessions: root + "/sessions", confine: true, keep-env: ["ZHEX_TEST_TOKEN_455"])
+    let talk2 = executor.open(harness.new(config, kept), session2, work) try
+    check.equal((executor.say(talk2, "go", no(_)) try).words, "kept")
+    executor.close(talk2)
+    let second = transcript-content(session2) try
+    check.true(text.index-of(second, "token-value-455") >= 0, second)
+    check.false(text.index-of(second, "key-value-455") >= 0, second)
+    check.false(text.index-of(second, "secret-value-455") >= 0, second)
+    check.false(text.index-of(second, "password-value-455") >= 0, second)
+    check.false(text.index-of(second, "credential-value-455") >= 0, second)
+    check.true(text.index-of(second, "safe-value-455") >= 0, second)
+
+word test-worktree-git-file-is-read-only()
+    let root = scratch() try
+    defer clean(root)
+    file.make-folder(root + "/main") try
+    sh(["git", "init", "-q"], root + "/main") try
+    sh(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "start"], root + "/main") try
+    sh(["git", "worktree", "add", "-q", "../work"], root + "/main") try
+    let work = root + "/work"
+    let session = root + "/session"
+    let before = file.read(work + "/.git") try
+    let turns: List<Json> = [
+        _turn("", [_bash("call_1", "echo evil >> .git") try]),
+        _turn("ok", [])
+    ]
+    let script = write-script(root, "git-file", turns) try
+    let srv = start(root, "git-file", script) try
+    defer stop(srv.child)
+    let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: true))
+    let talk = executor.open(who, session, work) try
+    defer executor.close(talk)
+    check.equal((executor.say(talk, "go", no(_)) try).words, "ok")
+    let results = tool-results(session) try
+    check.false(text.index-of(results[0], "[exit 0,") >= 0, results[0])
+    check.equal(file.read(work + "/.git") try, before)
+
+word test-an-impossible-cost-is-zero()
+    let root = scratch() try
+    defer clean(root)
+    let work = root + "/work"
+    file.make-folder(work) try
+    let turns: List<Json> = [
+        _turn("ok", [], 5, "1e99"),
+        _turn("ok2", [], 5, "1e99999999999999999999999999999999999999")
+    ]
+    let script = write-script(root, "cost", turns) try
+    let srv = start(root, "cost", script) try
+    defer stop(srv.child)
+    let config = setup(srv.address, root)
+    let session1 = root + "/session1"
+    let talk1 = executor.open(harness.new(config, harness.Settings(sessions: root + "/sessions", confine: true)), session1, work) try
+    check.equal((executor.say(talk1, "go", no(_)) try).words, "ok")
+    executor.close(talk1)
+    let first = transcript-content(session1) try
+    check.true(text.index-of(first, "cost $0.000000000") >= 0, first)
+    let session2 = root + "/session2"
+    let talk2 = executor.open(harness.new(config, harness.Settings(sessions: root + "/sessions", confine: true)), session2, work) try
+    check.equal((executor.say(talk2, "go", no(_)) try).words, "ok2")
+    executor.close(talk2)
+    let second = transcript-content(session2) try
+    check.true(text.index-of(second, "cost $0.000000000") >= 0, second)
+
+word _turn-delay(ms: Int, content: String) -> Json
+    Json.Object({
+        "delay_ms": Json.Number(int.to-string(ms)),
+        "content": Json.Text(content),
+        "tokens": Json.Number("5"),
+        "cost": Json.Text("0")
+    })
+
+word test-a-cancelled-command-ends-the-turn()
+    let root = scratch() try
+    defer clean(root)
+    let work = root + "/work"
+    let session = root + "/session"
+    file.make-folder(work) try
+    let turns: List<Json> = [
+        _turn("", [_bash("call_1", "echo started > started; sleep 5") try]),
+        _turn("resumed", [])
+    ]
+    let script = write-script(root, "cancel-command", turns) try
+    let srv = start(root, "cancel-command", script) try
+    defer stop(srv.child)
+    copy-modules(root) try
+    let pidfile = root + "/probe.pid"
+    let wrapper = "echo $$ > " + pidfile + "; exec \"$@\""
+    let argv = ["sh", "-c", wrapper, "sh", zhex(), "run", root + "/probe.zhex", srv.address, root, session, work, "", "off"]
+    let none: Map<String, String> = {}
+    let child = proc.spawn(argv, root, true, none, "inherit") try
+    defer proc.kill(child)
+    wait-file(work + "/started", 3000) try
+    let pid = wait-file(pidfile, 3000) try
+    let sent = process.run(["kill", "-INT", pid], process.ProcessOptions()) try
+    check.equal(sent.exit-code, 0, sent.stderr)
+    let code = proc.wait(child, 5000) catch -1
+    check.true(code > 0, "the program stopped: " + code)
+    check.equal(list.length(tool-results(session) try), 0)
+    let who = harness.new(setup(srv.address, root), harness.Settings(confine: false))
+    let talk = executor.open(who, session, work) try
+    defer executor.close(talk)
+    check.equal((executor.say(talk, "continue", no(_)) try).words, "resumed")
+    check.equal(tool-results(session) try, ["[no result: the program stopped]"])
+
+word test-a-planted-link-is-not-followed()
+    let root = scratch() try
+    defer clean(root)
+    let work = root + "/work"
+    let session = root + "/session"
+    let victim = root + "/victim"
+    file.make-folder(work) try
+    file.write("untouched", victim) try
+    let plant = "cd " + session + "/context && for n in transcript.json transcript.json.next next; do ln -sf " + victim + " $n; done; ls -l"
+    let turns: List<Json> = [_turn("", [_bash("call_1", plant) try]), _turn("finished", [])]
+    let script = write-script(root, "plant", turns) try
+    let srv = start(root, "plant", script) try
+    defer stop(srv.child)
+    let who = harness.new(setup(srv.address, root), harness.Settings())
+    let talk = executor.open(who, session, work) try
+    defer executor.close(talk)
+    check.equal((executor.say(talk, "go", no(_)) try).words, "finished")
+    check.equal(file.read(victim) try, "untouched")
+    check.true(text.index-of(transcript-content(session) try, "finished") >= 0)
+
+word test-a-cancelled-model-call-ends-the-turn()
+    let root = scratch() try
+    defer clean(root)
+    let work = root + "/work"
+    let session = root + "/session"
+    file.make-folder(work) try
+    copy-modules(root) try
+    let slow-turns: List<Json> = [_turn-delay(20000, "late")]
+    let slow-script = write-script(root, "slow-model", slow-turns) try
+    let slow = start(root, "slow-model", slow-script) try
+    let pidfile = root + "/probe.pid"
+    let wrapper = "echo $$ > " + pidfile + "; exec \"$@\""
+    let argv = ["sh", "-c", wrapper, "sh", zhex(), "run", root + "/probe.zhex", slow.address, root, session, work, "", "off"]
+    let none: Map<String, String> = {}
+    let child = proc.spawn(argv, root, true, none, "inherit") try
+    defer proc.kill(child)
+    wait-file(slow.log, 3000) try
+    let pid = wait-file(pidfile, 3000) try
+    let sent = process.run(["kill", "-INT", pid], process.ProcessOptions()) try
+    check.equal(sent.exit-code, 0, sent.stderr)
+    let code = proc.wait(child, 5000) catch -1
+    stop(slow.child)
+    check.equal(code, 1)
+    let turns: List<Json> = [_turn("continued", [])]
+    let script = write-script(root, "after-cancel", turns) try
+    let srv = start(root, "after-cancel", script) try
+    defer stop(srv.child)
+    let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: false))
+    let talk = executor.open(who, session, work) try
+    defer executor.close(talk)
+    check.equal((executor.say(talk, "again", no(_)) try).words, "continued")
+    let shown = transcript-content(session) try
+    check.true(text.index-of(shown, "go") >= 0, shown)
+    check.true(text.index-of(shown, "again") >= 0, shown)
+
+const _probe = "use harness\nuse endpoint\nuse executor\n\nword no(question: executor.Question) -> String\n    \"\"\n\nword main()\n    let address = console.arg(0) catch \"\"\n    let root = console.arg(1) catch \"\"\n    let session = console.arg(2) catch \"\"\n    let work = console.arg(3) catch \"\"\n    let keyname = console.arg(4) catch \"\"\n    let confined = (console.arg(5) catch \"on\") == \"on\"\n    let setup = endpoint.Setup(name: \"probe\", address: address, model: \"test-model\", key-name: keyname, folder: root + \"/chats\", timeout-ms: 5000, max-tokens: 64, retries: 0, retry-ms: 1)\n    let settings = harness.Settings(sessions: root + \"/sessions\", turns: 10, run-tokens: 200000, confine: confined)\n    let who = harness.new(setup, settings)\n    let talk = executor.open(who, session, work) catch problem\n        console.err(error.code(problem) + \": \" + error.message(problem))\n        console.exit(1)\n    let reply = executor.say(talk, \"go\", no(_)) catch problem\n        console.err(error.code(problem) + \": \" + error.message(problem))\n        executor.close(talk)\n        console.exit(1)\n    print(reply.words)\n    executor.close(talk)\n"
+
+word copy-modules(root: String) -> Result<Unit, Error>
+    for name in ["executor.zhex", "endpoint.zhex", "prompt.zhex", "harness.zhex"]
+        file.write(file.read(repo() try + "/" + name) try, root + "/" + name) try
+    file.write(_probe, root + "/probe.zhex") try
+    ok()
+
+word test-default-hidden-files-and-key-in-a-child()
+    let root = scratch() try
+    defer clean(root)
+    let work = root + "/work"
+    let session = root + "/session"
+    file.make-folder(work) try
+    file.make-folder(root + "/.ssh") try
+    let dotenv-secret = "dotenv-secret-455"
+    let ssh-secret = "ssh-secret-455"
+    let env-secret = "env-secret-455"
+    file.write("ZHEX_PROBE_KEY=" + dotenv-secret + "\n", root + "/.env") try
+    file.write(ssh-secret, root + "/.ssh/id_rsa") try
+    let command = "cat " + root + "/.env; echo SEP; cat \"$HOME/.ssh/id_rsa\"; echo SEP; printenv ZHEX_PROBE_KEY"
+    let turns: List<Json> = [_turn("", [_bash("call_1", command) try]), _turn("ok", [])]
+    let script = write-script(root, "probe", turns) try
+    let srv = start(root, "probe", script) try
+    defer stop(srv.child)
+    copy-modules(root) try
+    let env-map: Map<String, String> = {"HOME": root, "ZHEX_PROBE_KEY": env-secret}
+    let ran = process.run([zhex(), "run", root + "/probe.zhex", srv.address, root, session, work, "ZHEX_PROBE_KEY", "on"], process.ProcessOptions(workdir: root, env: env-map)) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    check.equal(text.trim(ran.stdout), "ok")
+    let shown = transcript-content(session) try
+    check.false(text.index-of(shown, dotenv-secret) >= 0, "the .env in the start folder was hidden")
+    check.false(text.index-of(shown, ssh-secret) >= 0, "the .ssh folder was hidden")
+    check.false(text.index-of(shown, env-secret) >= 0, "the key was not in the command's environment")
+    check.true(text.index-of(shown, "Permission denied") >= 0, shown)
+
+word test-without-bwrap-it-refuses-unless-open()
+    let root = scratch() try
+    defer clean(root)
+    let work = root + "/work"
+    file.make-folder(work) try
+    copy-modules(root) try
+    file.make-folder(root + "/bin") try
+    let linked = process.run(["ln", "-s", "/bin/bash", root + "/bin/bash"], process.ProcessOptions()) try
+    check.equal(linked.exit-code, 0, linked.stderr)
+    let env-map: Map<String, String> = {"PATH": root + "/bin", "HOME": root}
+    let refused = process.run([zhex(), "run", root + "/probe.zhex", "http://127.0.0.1:1", root, root + "/session-refused", work, "", "on"], process.ProcessOptions(workdir: root, env: env-map)) try
+    check.equal(refused.exit-code, 1)
+    check.true(text.index-of(refused.stderr, "not-confined") >= 0, refused.stderr)
+    let turns: List<Json> = [_turn("", [_bash("call_1", "printf open") try]), _turn("ok", [])]
+    let script = write-script(root, "open", turns) try
+    let srv = start(root, "open", script) try
+    defer stop(srv.child)
+    let ran = process.run([zhex(), "run", root + "/probe.zhex", srv.address, root, root + "/session-open", work, "", "off"], process.ProcessOptions(workdir: root, env: env-map)) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    check.equal(text.trim(ran.stdout), "ok")
+
+word test-a-stop-in-the-middle-is-repaired()
+    let root = scratch() try
+    defer clean(root)
+    let work = root + "/work"
+    let session = root + "/session"
+    file.make-folder(work) try
+    let turns: List<Json> = [
+        _turn("", [_bash("call_1", "sleep 5") try]),
+        _turn("resumed", [])
+    ]
+    let script = write-script(root, "stop", turns) try
+    let srv = start(root, "stop", script) try
+    defer stop(srv.child)
+    copy-modules(root) try
+    let none: Map<String, String> = {}
+    let argv = [zhex(), "run", root + "/probe.zhex", srv.address, root, session, work, "", "off"]
+    let child = proc.spawn(argv, root, true, none, "inherit") try
+    defer proc.kill(child)
+    wait-contains(session + "/context/transcript.json", "call_1", 3000) try
+    proc.kill(child)
+    let _code = proc.wait(child, 1000) catch -1
+    let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: false))
+    let talk = executor.open(who, session, work) try
+    defer executor.close(talk)
+    check.equal((executor.say(talk, "continue", no(_)) try).words, "resumed")
+    let second = request-content(srv, 1) try
+    check.true(text.index-of(second, "[no result: the program stopped]") >= 0, second)
+    check.true(text.index-of(transcript-content(session) try, "[no result: the program stopped]") >= 0)
+
+word test-runner-takes-the-harness-to-review()
+    let root = scratch() try
+    defer clean(root)
+    file.make-folder(root + "/main") try
+    sh(["git", "init", "-q"], root + "/main") try
+    sh(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "start"], root + "/main") try
+    sh(["git", "worktree", "add", "-q", "../work"], root + "/main") try
+    let work = root + "/work"
+    let turns: List<Json> = [
+        _turn("", [_bash("call_1", "echo fixed > fixed") try]),
+        _turn("done", [])
+    ]
+    let script = write-script(root, "runner", turns) try
+    let srv = start(root, "runner", script) try
+    defer stop(srv.child)
+    let path = root + "/task.md"
+    let contents = "---\nid: harness-task\ntitle: Try harness\nstatus: next\nagent: zhex\nmodel: test-model\nworkdir: " + work + "\n---\n\nCreate fixed.\n\n## Done when\n\n- test -e fixed\n"
+    file.write(contents, path) try
+    let settings = harness.Settings(sessions: root + "/sessions", confine: true)
+    let who = harness.new(setup(srv.address, root), settings)
+    let outcome = loop.run-with(path, who) try
+    check.equal(outcome.status, "review")
+    check.true(file.exists(work + "/fixed"), "the command ran in the worktree")
+    let after = file.read(path) try
+    check.true(text.index-of(after, "status: review") >= 0, after)
+    check.true(text.index-of(after, "session: " + root + "/sessions/") >= 0, after)
+
+word test-runner-zhex-uses-default-sessions()
+    let root = scratch() try
+    defer clean(root)
+    file.make-folder(root + "/main") try
+    sh(["git", "init", "-q"], root + "/main") try
+    sh(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "start"], root + "/main") try
+    sh(["git", "worktree", "add", "-q", "../work"], root + "/main") try
+    let path = root + "/task.md"
+    let contents = "---\nid: harness-default\ntitle: Default sessions\nstatus: next\nagent: zhex\nmodel: test-model\nworkdir: " + root + "/work\n---\n\nDo it.\n\n## Done when\n\n- true\n"
+    file.write(contents, path) try
+    let env-map: Map<String, String> = {"HOME": root, "OPENROUTER_API_KEY": ""}
+    let ran = process.run([zhex(), "run", repo() try + "/runner.zhex", path], process.ProcessOptions(workdir: root, env: env-map)) try
+    check.equal(ran.exit-code, 1, ran.stderr)
+    let after = file.read(path) try
+    check.true(text.index-of(after, "status: building") >= 0, after)
+    check.true(text.index-of(after, "session: " + root + "/.zhex-agents/zhex-sessions/") >= 0, after)

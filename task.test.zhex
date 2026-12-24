@@ -56,3 +56,38 @@ word test-bad-files()
     fails-with("---\nstatus: next\nstep-limit: 0\n---\nDo it.", "step-limit") try
     fails-with("---\nstatus: next\ntimeout-ms: soon\n---\nDo it.", "timeout-ms") try
     fails-with("---\nstatus: next\npriority: soon\n---\nDo it.", "priority") try
+
+const _zhex = "---\nstatus: next\nagent: zhex\nmodel: openai/test-model\nconfine: off\nworkdir: /w\n---\n\nDo it.\n"
+
+word _ready-error(job: task.Task) -> String
+    task.check-ready(job) catch problem
+        return error.message(problem)
+    ""
+
+word check-fails(contents: String, words: String)
+    let job = task.parse(contents) catch problem
+        check.true(text.index-of(error.message(problem), words) >= 0, error.message(problem))
+        return
+    let message = _ready-error(job)
+    check.true(text.index-of(message, words) >= 0, message)
+
+word test-model-and-confine-fields()
+    let job = task.parse(_zhex) try
+    check.equal(job.agent, "zhex")
+    check.equal(job.model, "openai/test-model")
+    check.equal(job.confine, "off")
+    task.check-ready(job) try
+    check.equal((task.parse(sample) try).model, "")
+    check.equal((task.parse(sample) try).confine, "on")
+    check.equal(task.unknown-fields(_zhex) try, [])
+
+word test-zhex-task-settings-are-checked()
+    check-fails("---\nstatus: next\nagent: zhex\nworkdir: /w\n---\n\nDo it.\n", "needs a model")
+    check-fails("---\nstatus: next\nagent: opencode\nmodel: m\nworkdir: /w\n---\n\nDo it.\n", "model is only for agent zhex")
+    check-fails("---\nstatus: next\nagent: opencode\nconfine: off\nworkdir: /w\n---\n\nDo it.\n", "confine is only for agent zhex")
+    check-fails("---\nstatus: next\nagent: zhex\nmodel: m\nconfine: maybe\nworkdir: /w\n---\n\nDo it.\n", "confine must be on or off")
+    let permissions = text.replace(_zhex, "confine: off\n", "permissions: allow-once\n")
+    let job = task.parse(permissions) try
+    check.equal(job.confine, "on")
+    check.equal(job.permissions, "allow-once")
+    task.check-ready(job) try

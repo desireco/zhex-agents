@@ -11,8 +11,10 @@ type Task = record
     status: String
     priority: Option<Int>
     agent: String
+    model: String
     workdir: String
     permissions: String
+    confine: String
     timeout-ms: Int
     check-timeout-ms: Int
     step-limit: Int
@@ -28,7 +30,7 @@ type Parts = record
     body: String
 
 word _known() -> List<String>
-    ["id", "title", "status", "priority", "agent", "workdir", "permissions", "timeout-ms", "check-timeout-ms", "step-limit", "session", "attempts", "reason", "reply", "checks"]
+    ["id", "title", "status", "priority", "agent", "model", "workdir", "permissions", "confine", "timeout-ms", "check-timeout-ms", "step-limit", "session", "attempts", "reason", "reply", "checks"]
 
 word _invalid(message: String) -> Error
     error.new("task-invalid", message)
@@ -41,8 +43,10 @@ word parse(contents: String) -> Task
         status: _get(fields, "status", ""),
         priority: _priority(fields) try,
         agent: _get(fields, "agent", "opencode"),
+        model: _get(fields, "model", ""),
         workdir: _get(fields, "workdir", ""),
         permissions: _get(fields, "permissions", "refuse"),
+        confine: _get(fields, "confine", "on"),
         timeout-ms: _number(fields, "timeout-ms", 1_800_000, 1) try,
         check-timeout-ms: _number(fields, "check-timeout-ms", 1_800_000, 1) try,
         step-limit: _number(fields, "step-limit", 5, 1) try,
@@ -58,7 +62,17 @@ word parse(contents: String) -> Task
 word check-ready(task: Task) -> Result<Unit, Error>
     if task.body == ""
         return err(_invalid("the task has no instruction below its fields"))
-    known.command(task.agent) try
+    if task.confine != "on" and task.confine != "off"
+        return err(_invalid("confine must be on or off, found \"" + task.confine + "\""))
+    if task.agent == "zhex"
+        if task.model == ""
+            return err(_invalid("agent zhex needs a model"))
+    else
+        known.command(task.agent) try
+        if task.model != ""
+            return err(_invalid("model is only for agent zhex"))
+        if task.confine != "on"
+            return err(_invalid("confine is only for agent zhex"))
     if task.permissions != "refuse" and task.permissions != "allow-once"
         return err(_invalid("permissions must be refuse or allow-once, found \"" + task.permissions + "\""))
     ok()

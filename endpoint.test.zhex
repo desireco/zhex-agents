@@ -198,6 +198,36 @@ word test-default-limits()
     check.equal(defaults.max-tokens, 0)
     check.equal(defaults.run-tokens, 200_000)
 
+word test-send-messages-with-tools()
+    let root = scratch() try
+    defer clean(root)
+    let srv = start(root, "ok", "send") try
+    defer stop(srv.child)
+    let config = setup(srv.address, root)
+    let messages: List<endpoint.Message> = [
+        endpoint.Message(role: "system", content: "Be brief."),
+        endpoint.Message(role: "user", content: "look"),
+        endpoint.Message(role: "assistant", content: "", tool-calls: [executor.ToolCall("call_1", "bash", "{}")]),
+        endpoint.Message(role: "tool", content: "done", tool-call-id: "call_1")
+    ]
+    let tools: List<endpoint.Tool> = [
+        endpoint.Tool(name: "bash", description: "Run.", parameters: "{\"type\":\"object\"}")
+    ]
+    let reply = endpoint.send(config, messages, tools) try
+    check.equal(reply.words, "Hello")
+    let request = first-request(srv) try
+    let sent = json.list(request, "messages") try
+    check.equal(list.length(sent), 4)
+    check.equal(json.text(sent[2], "role") try, "assistant")
+    let calls = json.list(sent[2], "tool_calls") try
+    check.equal(list.length(calls), 1)
+    check.equal(json.text(json.object(calls[0], "function") try, "name") try, "bash")
+    check.equal(json.text(sent[3], "role") try, "tool")
+    check.equal(json.text(sent[3], "tool_call_id") try, "call_1")
+    let defs = json.list(request, "tools") try
+    check.equal(list.length(defs), 1)
+    check.equal(json.text(json.object(defs[0], "function") try, "name") try, "bash")
+
 word test-run-tokens-limit-all-conversations()
     let root = scratch() try
     defer clean(root)

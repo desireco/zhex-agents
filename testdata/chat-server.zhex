@@ -146,6 +146,71 @@ word _stream-rate-text(exchange: http.ServerExchange) -> Result<Unit, Error>
     _event(writer, _error-data("code 401 in message", "rate_limit_exceeded") try) try
     ok()
 
+word _turn-at(script: String, index: Int) -> Json
+    let doc = json.parse(file.read(script) try) try
+    let turns = match doc
+        case Json.List(values)
+            values
+        case _
+            return err(error.new("test-server", "the script must be a JSON list"))
+    if index < 0 or index >= list.length(turns)
+        return err(error.new("test-server", "the script has no turn " + (index + 1)))
+    turns[index]
+
+word _script-text(doc: Json, name: String) -> String
+    match json.field(doc, name)
+        case Option.Some(value)
+            match value
+                case Json.Text(shown)
+                    shown
+                case Json.Number(literal)
+                    literal
+                case _
+                    ""
+        case Option.None
+            ""
+
+word _script-tools(doc: Json) -> List<Json>
+    let none: List<Json> = []
+    match json.field(doc, "tool_calls")
+        case Option.Some(value)
+            match value
+                case Json.List(items)
+                    items
+                case _
+                    none
+        case Option.None
+            none
+
+word _stream-script(exchange: http.ServerExchange, script: String, count: Int) -> Result<Unit, Error>
+    let doc = _turn-at(script, count - 1) try
+    let status = json.int(doc, "status") catch 0
+    if status >= 400
+        _status-response(exchange, status, _script-text(doc, "error"))
+        return ok()
+    let delay = json.int(doc, "delay_ms") catch 0
+    if delay > 0
+        duration.sleep(duration.from-milliseconds(delay)) try
+    let writer = sse.start(exchange) try
+    defer _finish(writer)
+    let content = _script-text(doc, "content")
+    let calls = _script-tools(doc)
+    let tokens = json.int(doc, "tokens") catch 5
+    let cost = _script-text(doc, "cost")
+    if list.length(calls) == 0
+        _event(writer, _chunk(content, "stop") try) try
+    else
+        if content != ""
+            _event(writer, _chunk(content, "") try) try
+        let parts: List<Json> = []
+        for at in range(0, list.length(calls))
+            let call = calls[at]
+            list.append(parts, _call(at, _script-text(call, "id"), _script-text(call, "name"), _script-text(call, "arguments")))
+        _event(writer, _tool-chunk(parts, "tool_calls") try) try
+    _event(writer, _usage(tokens, cost) try) try
+    _event(writer, "[DONE]") try
+    ok()
+
 word _status-response(exchange: http.ServerExchange, status: Int, message: String, retry-after: String = "") -> Unit
     var headers = http.header-set(http.headers-new(), "content-type", "application/json")
     if retry-after != ""
@@ -170,11 +235,13 @@ word _echo-auth-error(exchange: http.ServerExchange) -> Unit
             "missing"
     _status-response(exchange, 418, shown)
 
-word _handle(exchange: http.ServerExchange, scenario: String, count: Int, log: String) -> Result<Unit, Error>
+word _handle(exchange: http.ServerExchange, scenario: String, count: Int, log: String, script: String) -> Result<Unit, Error>
     let body = http.body-text(exchange.request.body, 5000) try
     file.write(body + "\n", log, true) try
     if scenario == "ok"
         _stream-ok(exchange) try
+    elif scenario == "script"
+        _stream-script(exchange, script, count) try
     elif scenario == "tool"
         _stream-tool(exchange) try
     elif scenario == "cut"
@@ -245,6 +312,7 @@ word main()
         console.fail("usage: chat-server <port-file> <scenario> <request-log>")
     let scenario = console.arg(1) catch ""
     let log = console.arg(2) catch ""
+    let script = console.arg(3) catch ""
     let listener = http.listen("127.0.0.1", 0) try
     defer http.close(listener)
     file.write(int.to-string(http.port(listener)), portfile) try
@@ -253,7 +321,7 @@ word main()
         match http.accept(listener, 0) try
             case Option.Some(exchange)
                 count = count + 1
-                _handle(exchange, scenario, count, log) catch problem
+                _handle(exchange, scenario, count, log, script) catch problem
                     console.err(error.message(problem))
             case Option.None
                 pass

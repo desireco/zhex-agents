@@ -27,10 +27,20 @@ type Setup = record
     retries: Int = 3
     retry-ms: Int = 500
 
-type _Message = record
+## One message sent to the service. `role` is "system", "user", "assistant"
+## or "tool". An assistant message may carry `tool-calls`. A "tool" message
+## carries the `tool-call-id` of the call it answers.
+type Message = record
     role: String
     content: String = ""
     tool-calls: List<executor.ToolCall> = []
+    tool-call-id: String = ""
+
+## One tool the model may call. `parameters` is the JSON text of its schema.
+type Tool = record
+    name: String
+    description: String
+    parameters: String = "{}"
 
 type _Tool = record
     index: Int
@@ -49,6 +59,13 @@ word new(setup: Setup) -> executor.Executor
     let open = _open(setup, used, _, _)
     executor.Executor(setup.name, false, open)
 
+## Send messages with tools to the service and return the reply. It keeps no
+## conversation.
+word send(setup: Setup, messages: List<Message>, tools: List<Tool>) -> executor.Reply
+    let key = _key(setup) try
+    let started = instant.now()
+    _complete(setup, key, messages, tools, started) try
+
 word _open(setup: Setup, used: List<Int>, session: String, folder: String) -> Result<executor.Talk, Error>
     if session != "" and not _valid-session(session)
         return err(error.new("endpoint", "the session id may only hold letters, digits and hyphens"))
@@ -59,7 +76,7 @@ word _open(setup: Setup, used: List<Int>, session: String, folder: String) -> Re
     else
         session
     let path = file.join(setup.folder, id + ".json")
-    var messages: List<_Message> = []
+    var messages: List<Message> = []
     if session != ""
         let raw = file.read(path) catch problem
             return err(error.new("endpoint", "cannot read conversation: " + error.message(problem)))
@@ -83,18 +100,17 @@ word _new-id() -> String
         return err(error.new("endpoint", "cannot make a session id: " + error.message(problem)))
     id
 
-word _say(setup: Setup, used: List<Int>, path: String, messages: List<_Message>, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+word _say(setup: Setup, used: List<Int>, path: String, messages: List<Message>, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
     if used[0] >= setup.run-tokens
         return err(error.new("limit-reached", "the executor has used " + used[0] + " of its " + setup.run-tokens + " run tokens"))
-    let key = _key(setup) try
-    let next: List<_Message> = [message for message in messages]
-    list.append(next, _Message("user", words))
-    let started = instant.now()
-    let reply = _complete(setup, key, next, started) try
+    let next: List<Message> = [message for message in messages]
+    list.append(next, Message(role: "user", content: words))
+    let reply = send(setup, next, []) catch problem
+        return err(problem)
     used[0] = used[0] + reply.tokens
-    list.append(next, _Message("assistant", reply.words, reply.tool-calls))
+    list.append(next, Message(role: "assistant", content: reply.words, tool-calls: reply.tool-calls))
     _save(setup.folder, path, next) catch problem
-        return err(error.new("endpoint", "cannot save conversation: " + _safe(error.message(problem), key)))
+        return err(error.new("endpoint", "cannot save conversation: " + _safe(error.message(problem), _key(setup) catch "")))
     while list.length(messages) > 0
         list.remove-at(messages, 0)
     list.append-all(messages, next)
@@ -103,7 +119,7 @@ word _say(setup: Setup, used: List<Int>, path: String, messages: List<_Message>,
 word _close(reason: String) -> Unit
     pass
 
-word _save(folder: String, path: String, messages: List<_Message>) -> Result<Unit, Error>
+word _save(folder: String, path: String, messages: List<Message>) -> Result<Unit, Error>
     let next = path + ".next"
     file.write-private(json.encode(messages) try, next) try
     file.sync(next) try
@@ -166,7 +182,7 @@ word _endpoint-url(address: String) -> String
         base = text.slice(base, 0, text.length(base) - 1)
     base + "/chat/completions"
 
-word _message-json(message: _Message) -> Json
+word _message-json(message: Message) -> Json
     let fields: Map<String, Json> = {
         "role": Json.Text(message.role),
         "content": Json.Text(message.content)
@@ -185,9 +201,19 @@ word _message-json(message: _Message) -> Json
             }
             list.append(calls, Json.Object(item))
         map.put(fields, "tool_calls", Json.List(calls))
+    if message.role == "tool"
+        map.put(fields, "tool_call_id", Json.Text(message.tool-call-id))
     Json.Object(fields)
 
-word _body(setup: Setup, messages: List<_Message>) -> String
+word _tool-json(tool: Tool) -> Json
+    let function: Map<String, Json> = {
+        "name": Json.Text(tool.name),
+        "description": Json.Text(tool.description),
+        "parameters": json.parse(tool.parameters) try
+    }
+    Json.Object({"type": Json.Text("function"), "function": Json.Object(function)})
+
+word _body(setup: Setup, messages: List<Message>, tools: List<Tool>) -> String
     let lines: List<Json> = []
     for message in messages
         list.append(lines, _message-json(message))
@@ -200,6 +226,11 @@ word _body(setup: Setup, messages: List<_Message>) -> String
     }
     if setup.max-tokens > 0
         map.put(fields, "max_tokens", Json.Number(int.to-string(setup.max-tokens)))
+    if list.length(tools) > 0
+        let specs: List<Json> = []
+        for tool in tools
+            list.append(specs, _tool-json(tool) try)
+        map.put(fields, "tools", Json.List(specs))
     json.encode(Json.Object(fields)) try
 
 word _remaining(started: Instant, limit-ms: Int) -> Int
@@ -209,10 +240,10 @@ word _remaining(started: Instant, limit-ms: Int) -> Int
 word _timeout(limit-ms: Int) -> Error
     error.new("turn-timeout", "the turn ran longer than " + limit-ms + " ms")
 
-word _complete(setup: Setup, key: String, messages: List<_Message>, started: Instant) -> executor.Reply
+word _complete(setup: Setup, key: String, messages: List<Message>, tools: List<Tool>, started: Instant) -> executor.Reply
     var attempt = 0
     while true
-        let reply = _attempt(setup, key, messages, started) catch problem
+        let reply = _attempt(setup, key, messages, tools, started) catch problem
             if error.code(problem) == "busy"
                 let wait = _wait-ms(problem, setup, attempt)
                 let left = _remaining(started, setup.timeout-ms)
@@ -237,7 +268,7 @@ word _wait-ms(problem: Error, setup: Setup, attempt: Int) -> Int
             return given
     setup.retry-ms * (attempt + 1)
 
-word _attempt(setup: Setup, key: String, messages: List<_Message>, started: Instant) -> executor.Reply
+word _attempt(setup: Setup, key: String, messages: List<Message>, tools: List<Tool>, started: Instant) -> executor.Reply
     var headers = http.header-set(http.headers-new(), "content-type", "application/json")
     if key != ""
         headers = http.header-set(headers, "authorization", "Bearer " + key)
@@ -245,7 +276,7 @@ word _attempt(setup: Setup, key: String, messages: List<_Message>, started: Inst
         url: _endpoint-url(setup.address),
         method: "POST",
         headers: headers,
-        body: http.body-from-text(_body(setup, messages) try))
+        body: http.body-from-text(_body(setup, messages, tools) try))
     let remaining = _remaining(started, setup.timeout-ms)
     if remaining <= 0
         return err(_timeout(setup.timeout-ms))
@@ -274,8 +305,8 @@ word _http-error(response: http.Response, setup: Setup, key: String) -> Error
     if status == 429 or status >= 500
         return error.new("busy", "the service is busy (status " + status + ")", {"retry-after-ms": int.to-string(_retry-after-ms(response.headers))})
     if status == 413 or _looks-too-long(detail)
-        return error.new("too-long", "the conversation is too long")
-    error.new("endpoint", _with-detail("the endpoint answered status " + status, detail, key))
+        return error.new("too-long", "the conversation is too long", {"status": int.to-string(status)})
+    error.new("endpoint", _with-detail("the endpoint answered status " + status, detail, key), {"status": int.to-string(status)})
 
 word _with-detail(base: String, detail: String, key: String) -> String
     let cleaned = text.trim(_safe(detail, key))
