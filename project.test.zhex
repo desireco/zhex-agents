@@ -1,6 +1,6 @@
 use project
 
-const _sample = "---\nrepository: /repo\nbase: main\nworktrees: /trees\n---\nKeep this.\n## Done when\n- true\n## Notes\nKeep this too."
+const _sample = "---\nrepository: /repo\nbase: main\nworktrees: /trees\nbuilder: codex\nreviewer: opencode\n---\nKeep this.\n## Done when\n- true\n## Notes\nKeep this too."
 
 ## Parse the checks separately and retain instructions on both sides.
 word test-defaults()
@@ -14,13 +14,29 @@ word test-defaults()
 
 ## Bad project settings name the field before a ticket starts.
 word test-invalid()
-    for field in ["rounds: 0", "rounds: 1.5", "reviewer-permissions: allow-once", "builder-permissions: yes", "builder: codxe", "base: other", "round: 1"]
+    for field in ["rounds: 0", "rounds: 1.5", "reviewer-permissions: allow-once", "builder-permissions: yes", "base: other", "round: 1"]
         let raw = text.replace(_sample, "base: main", "base: main\n" + field)
         project.parse(raw) catch problem
             check.true(text.contains(error.message(problem), text.split(field, ":")[0]), error.message(problem))
             continue
         check.fail(field)
-    for missing in ["repository: /repo", "base: main", "worktrees: /trees", "- true"]
+    for missing in ["repository: /repo", "base: main", "worktrees: /trees", "builder: codex", "reviewer: opencode", "- true"]
         project.parse(text.replace(_sample, missing, "")) catch problem
             continue
         check.fail(missing)
+
+## The harness of this repository can build and review, and needs a model.
+word test-zhex-needs-a-model()
+    let raw = text.replace(text.replace(_sample, "builder: codex", "builder: zhex"), "reviewer: opencode", "reviewer: zhex")
+    var said = ""
+    project.parse(raw) catch problem
+        said = error.message(problem)
+        project.parse(_sample) try
+    check.true(text.contains(said, "builder-model"), said)
+    let p = project.parse(text.replace(raw, "base: main", "base: main\nbuilder-model: a/b:free\nreviewer-model: c/d:free")) try
+    check.equal(p.builder.model, "a/b:free")
+    check.equal(p.reviewer.model, "c/d:free")
+    project.parse(text.replace(_sample, "builder: codex", "builder: codxe")) catch problem
+        check.true(text.contains(error.message(problem), "builder"), error.message(problem))
+        return
+    check.fail("an unknown agent was accepted")

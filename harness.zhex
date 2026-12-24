@@ -4,6 +4,7 @@
 use endpoint
 use executor
 use prompt
+use sandbox
 use std/process
 
 ## Settings for a harness executor. `sessions` is the folder that holds new
@@ -12,7 +13,8 @@ use std/process
 ## and `max-cost` (billionths of a dollar, 0 for none) limit a session.
 ## `confine` runs commands under bwrap; `writable` adds writable folders and
 ## `hidden` adds folders or files commands cannot read. `keep-env` names
-## secret-named environment variables to pass to commands anyway.
+## secret-named environment variables to pass to commands anyway. `events`
+## receives text, commands and usage as they happen.
 type Settings = record
     sessions: String = ""
     turns: Int = 100
@@ -22,6 +24,7 @@ type Settings = record
     writable: List<String> = []
     hidden: List<String> = []
     keep-env: List<String> = []
+    events: (executor.Event) -> Unit = executor.ignore(_)
 
 type _Meter = record
     turn: Int = 0
@@ -57,7 +60,7 @@ word new(setup: endpoint.Setup, settings: Settings) -> executor.Executor
     executor.Executor(setup.name, true, open)
 
 word _open(setup: endpoint.Setup, settings: Settings, session: String, folder: String) -> Result<executor.Talk, Error>
-    if settings.confine and not _bwrap-available()
+    if settings.confine and not sandbox.available()
         return err(error.new("not-confined", "bwrap is needed to confine commands; install bubblewrap or set confine to false"))
     let home = _session-folder(setup, settings, session) try
     _prepare(home) try
@@ -108,11 +111,6 @@ word _sessions-root(setup: endpoint.Setup, settings: Settings) -> String
             pass
     return err(error.new("harness", "set HOME or settings.sessions"))
 
-word _bwrap-available() -> Bool
-    let result = process.run(["bwrap", "--version"], process.ProcessOptions(timeout-ms: 5000)) catch problem
-        return false
-    result.exit-code == 0
-
 word _prepare(home: String) -> Result<Unit, Error>
     file.make-folder(home, true) try
     _make-folders(home) try
@@ -128,9 +126,7 @@ word _make-folders(home: String) -> Result<Unit, Error>
         file.make-folder(file.join(home, "tmp/.cache/go-build"), true) try
         file.make-folder(file.join(home, "context"), true) try
     let placeholder = file.join(home, ".hidden-file")
-    if not file.exists(placeholder)
-        file.write-private("", placeholder) try
-    file.set-mode(placeholder, 0o000) try
+    sandbox.make-placeholder(placeholder) try
     ok()
 
 word _close(reason: String) -> Unit
@@ -261,9 +257,9 @@ word _after-tools(home: String, transcript: String, last-written: String, messag
             list.append(messages, _note("[harness] transcript.json was not valid, so the last good version was restored."))
             _Edit(messages, last-written, false)
 
-word _turn(setup: endpoint.Setup, tools: List<endpoint.Tool>, home: String, transcript: String, state: _Edit) -> _Turned
+word _turn(setup: endpoint.Setup, tools: List<endpoint.Tool>, home: String, transcript: String, state: _Edit, events: (executor.Event) -> Unit) -> _Turned
     let before = _before-call(home, transcript, state.raw, state.messages, state.edited) try
-    let sent = _send(setup, before.messages, tools, before.edited, home) try
+    let sent = _send(setup, before.messages, tools, before.edited, home, events) try
     match sent
         case _Sent.Refused
             _Turned.Refused
@@ -315,14 +311,15 @@ word _say(setup: endpoint.Setup, settings: Settings, home: String, work: String,
     var meter = _load-meter(home)
     let started = instant.now()
     let base-ms = meter.elapsed-ms
-    let tools = _tools()
+    let tools = _tools(work)
+    let events = settings.events
     while true
         let reason = _over-limit(settings, meter)
         if reason != ""
             return err(error.new("limit-reached", reason))
         var refused = false
         var reply = executor.Reply("")
-        let turned = _turn(setup, tools, home, transcript, state) try
+        let turned = _turn(setup, tools, home, transcript, state, events) try
         match turned
             case _Turned.Refused
                 refused = true
@@ -339,24 +336,27 @@ word _say(setup: endpoint.Setup, settings: Settings, home: String, work: String,
             elapsed-ms: meter.elapsed-ms)
         if list.length(reply.tool-calls) == 0
             meter = _Meter(turn: meter.turn, tokens: meter.tokens, cost: meter.cost, elapsed-ms: base-ms + _elapsed(started))
-            return ok(_finish-answer(home, state, reply, meter) try)
+            let finished = _finish-answer(home, state, reply, meter) try
+            events(executor.Event.Usage(reply.tokens, meter.tokens, _format-cost(meter.cost), meter.elapsed-ms))
+            return ok(finished)
         let results = _results(reply.tool-calls, setup, settings, home, work, meter.turn) try
         list.append-all(state.messages, results)
         state = _after-tools(home, transcript, state.raw, state.messages, results, state.edited)
         meter = _Meter(turn: meter.turn, tokens: meter.tokens, cost: meter.cost, elapsed-ms: base-ms + _elapsed(started))
+        events(executor.Event.Usage(reply.tokens, meter.tokens, _format-cost(meter.cost), meter.elapsed-ms))
         state = _saved-turn(home, transcript, state, meter, reply.tokens) try
     return err(error.new("harness", "unreachable"))
 
-word _send(setup: endpoint.Setup, messages: List<endpoint.Message>, tools: List<endpoint.Tool>, edited: Bool, home: String) -> _Sent
-    let reply = endpoint.send(setup, messages, tools) catch problem
+word _send(setup: endpoint.Setup, messages: List<endpoint.Message>, tools: List<endpoint.Tool>, edited: Bool, home: String, events: (executor.Event) -> Unit) -> _Sent
+    let reply = endpoint.send(setup, messages, tools, events) catch problem
         if edited and (error.code(problem) == "endpoint" or error.code(problem) == "too-long")
             return _Sent.Refused
         return err(problem)
     _Sent.Got(reply)
 
-word _tools() -> List<endpoint.Tool>
+word _tools(work: String) -> List<endpoint.Tool>
     let schema = "{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"},\"timeout_s\":{\"type\":\"integer\",\"description\":\"seconds before the command is killed\"}},\"required\":[\"command\"],\"additionalProperties\":false}"
-    let description = "Run a bash command in the worktree. Returns combined stdout and stderr and the exit status. The command is killed after timeout_s seconds (default 120, at most 3600)."
+    let description = "Run a bash command in " + work + ", the folder you work in. Returns combined stdout and stderr and the exit status. The command is killed after timeout_s seconds (default 120, at most 3600)."
     [endpoint.Tool(name: "bash", description: description, parameters: schema)]
 
 word _command-value(value: Json) -> _Value
@@ -408,7 +408,8 @@ word _run-tool(call: executor.ToolCall, setup: endpoint.Setup, settings: Setting
             return ok(problem)
     let timeout = text.to-int(timeout-text) catch (_default-timeout)
     let output-path = file.join(home, "outputs/t" + turn + "_c" + index + ".txt")
-    let argv = _argv(settings, setup, home, work, command)
+    let events = settings.events
+    let argv = _argv(settings, home, work, command)
     let environment = _environment(setup, settings)
     let options = process.ProcessOptions(
         workdir: work,
@@ -417,10 +418,14 @@ word _run-tool(call: executor.ToolCall, setup: endpoint.Setup, settings: Setting
         max-bytes: 64_000_000,
         inherit-env: false,
         env: environment)
+    events(executor.Event.CommandStarted(command))
     let result = process.run(argv, options) catch problem
         if error.code(problem) == "cancelled"
+            events(executor.Event.CommandEnded(command, "[cancelled]", ""))
             return err(problem)
-        return ok("bash: could not run the command: " + error.message(problem))
+        let message = "bash: could not run the command: " + error.message(problem)
+        events(executor.Event.CommandEnded(command, "[failed]", message))
+        return ok(message)
     file.write(result.stdout, output-path) catch problem
         console.err("note: could not save output: " + error.message(problem))
     let shown = _shown-output(result.stdout, output-path)
@@ -428,6 +433,7 @@ word _run-tool(call: executor.ToolCall, setup: endpoint.Setup, settings: Setting
         "[killed after " + timeout + " s]"
     else
         "[exit " + result.exit-code + ", " + _seconds(result.duration-ms) + " s]"
+    events(executor.Event.CommandEnded(command, status, result.stdout))
     if text.trim(shown) == ""
         return ok(status)
     ok(_trim-end-newlines(shown) + "\n" + status)
@@ -449,112 +455,22 @@ word _shown-output(output: String, path: String) -> String
     let removed = text.length(output) - head - tail
     text.slice(output, 0, head) + "\n…[" + removed + " chars truncated; full output: " + path + "]…\n" + text.slice(output, text.length(output) - tail)
 
-word _argv(settings: Settings, setup: endpoint.Setup, home: String, work: String, command: String) -> List<String>
+word _argv(settings: Settings, home: String, work: String, command: String) -> List<String>
     if not settings.confine
         return ["bash", "-c", command]
-    let argv: List<String> = [
-        "bwrap",
-        "--die-with-parent",
-        "--new-session",
-        "--unshare-pid",
-        "--unshare-ipc",
-        "--ro-bind", "/", "/",
-        "--dev", "/dev",
-        "--proc", "/proc",
-        "--tmpfs", "/run",
-        "--ro-bind-try", "/run/systemd/resolve", "/run/systemd/resolve",
-        "--bind", file.join(home, "tmp"), "/tmp",
-        "--bind", file.join(home, "tmp"), file.join(home, "tmp"),
-        "--bind", file.join(home, "context"), file.join(home, "context"),
-        "--bind", work, work
-    ]
-    let git-file = file.join(work, ".git")
-    if file.exists(git-file)
-        list.append(argv, "--ro-bind")
-        list.append(argv, git-file)
-        list.append(argv, git-file)
-    for folder in settings.writable
-        if file.exists(folder)
-            list.append(argv, "--bind")
-            list.append(argv, folder)
-            list.append(argv, folder)
-    _hidden-args(argv, settings, home)
-    list.append(argv, "--chdir")
-    list.append(argv, work)
-    list.append(argv, "bash")
-    list.append(argv, "-c")
-    list.append(argv, command)
-    argv
-
-word _default-hidden() -> List<String>
-    [".ssh", ".gnupg", ".aws", ".config/gh", ".codex", ".claude", ".local/share/opencode"]
-
-word _cwd() -> String
-    let result = process.run(["pwd"], process.ProcessOptions(timeout-ms: 5000)) catch problem
-        return "."
-    text.trim(result.stdout)
-
-word _is-folder(path: String) -> Bool
-    let names = file.list(path) catch problem
-        return false
-    true
-
-word _append-suffixes(paths: List<String>, home-dir: String) -> Unit
-    for suffix in _default-hidden()
-        list.append(paths, file.join(home-dir, suffix))
-
-word _append-home-hidden(paths: List<String>) -> Unit
-    match env.get("HOME")
-        case Option.Some(home-dir)
-            if home-dir != ""
-                _append-suffixes(paths, home-dir)
-        case Option.None
-            pass
-
-word _hidden-args(argv: List<String>, settings: Settings, home: String) -> Unit
-    let paths: List<String> = []
-    _append-home-hidden(paths)
-    list.append(paths, file.join(_cwd(), ".env"))
-    for path in settings.hidden
-        list.append(paths, path)
-    let seen: Set<String> = set.new()
-    let placeholder = file.join(home, ".hidden-file")
-    for path in paths
-        if file.exists(path) and not set.contains(seen, path)
-            set.add(seen, path)
-            if _is-folder(path)
-                list.append(argv, "--tmpfs")
-                list.append(argv, path)
-            else
-                list.append(argv, "--ro-bind")
-                list.append(argv, placeholder)
-                list.append(argv, path)
-
-word _secret-name(name: String) -> Bool
-    let low = text.lower(name)
-    for part in ["key", "token", "secret", "password", "credential"]
-        if text.index-of(low, part) >= 0
-            return true
-    false
-
-word _socket-variable(name: String) -> Bool
-    list.contains(["DBUS_SESSION_BUS_ADDRESS", "SSH_AUTH_SOCK", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR"], name)
-
-word _removed-variable(name: String, setup: endpoint.Setup, settings: Settings) -> Bool
-    if setup.key-name != "" and name == setup.key-name
-        return true
-    if _socket-variable(name)
-        return true
-    _secret-name(name) and not list.contains(settings.keep-env, name)
+    let temp = file.join(home, "tmp")
+    let writable: List<String> = [temp, file.join(home, "context")]
+    list.append-all(writable, settings.writable)
+    let box = sandbox.Box(
+        work: work,
+        temp: temp,
+        placeholder: file.join(home, ".hidden-file"),
+        writable: writable,
+        hidden: settings.hidden)
+    sandbox.argv(box, ["bash", "-c", command])
 
 word _environment(setup: endpoint.Setup, settings: Settings) -> Map<String, String>
-    let out: Map<String, String> = {}
-    for key, value in env.all()
-        if not _removed-variable(key, setup, settings)
-            map.put(out, key, value)
-    map.put(out, "XDG_CACHE_HOME", "/tmp/.cache")
-    map.put(out, "GOCACHE", "/tmp/.cache/go-build")
-    out
+    sandbox.environment(setup.key-name, settings.keep-env, "")
 
 word _digits-only(shown: String) -> String
     var out = ""

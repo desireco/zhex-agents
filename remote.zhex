@@ -1,0 +1,442 @@
+# Tasks on another machine: both the side that starts ssh and the side that
+# runs there as `runner remote`. The task and all paths travel over standard
+# input as JSON; the remote shell gets only a fixed command.
+
+use std/process
+use task
+
+## The protocol version both sides must speak. Raise it when a change makes
+## the two sides unable to understand each other.
+const protocol = 2
+
+const _mark = "\x1e"
+
+## How a remote run ended: the task's status and reason, or an error.
+type Ended = record
+    status: String
+    reason: String = ""
+    error-code: String = ""
+    error-message: String = ""
+
+word _allowed(s: String) -> Bool
+    for i in range(0, text.length(s))
+        if text.index-of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-", text.slice(s, i, i + 1)) < 0
+            return false
+    true
+
+word _name-part(s: String) -> Bool
+    s != "" and not text.starts-with(s, "-") and _allowed(s)
+
+## Whether host is a host name as ssh knows it: letters, digits, dots,
+## hyphens and underscores, not starting with a hyphen, with an optional user
+## before an @.
+word valid-host(host: String) -> Bool
+    if host == ""
+        return false
+    let parts = text.split(host, "@")
+    if list.length(parts) > 2
+        return false
+    if not _name-part(parts[-1])
+        return false
+    if list.length(parts) == 2 and not _name-part(parts[0])
+        return false
+    true
+
+## Fail with machine-invalid unless host is a valid host name.
+word check-host(host: String) -> Result<Unit, Error>
+    if valid-host(host)
+        return ok()
+    return err(error.new("machine-invalid", "machine \"" + host + "\" is not a host name; use letters, digits, dots, hyphens and underscores, with an optional user before @"))
+
+word _secret-name(name: String) -> Bool
+    let low = text.lower(name)
+    for part in ["key", "token", "secret", "password", "credential"]
+        if text.index-of(low, part) >= 0
+            return true
+    false
+
+## The environment for an ssh child: the owner's variables without secrets.
+word ssh-env() -> Map<String, String>
+    let out: Map<String, String> = {}
+    for key, value in env.all()
+        if not _secret-name(key)
+            map.put(out, key, value)
+    out
+
+word _ssh-program() -> String
+    match env.get("ZHEX_SSH")
+        case Option.Some(value)
+            if text.trim(value) == ""
+                "ssh"
+            else
+                value
+        case Option.None
+            "ssh"
+
+## The ssh arguments for host and a fixed command.
+word ssh-argv(host: String, command: String) -> List<String>
+    [_ssh-program(), "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes", host, command]
+
+## Run script from a login shell of the owner, with login output kept off
+## standard output. bash -l is used when there is a bash.
+word login-command(script: String) -> String
+    let body = "exec 1>&3\n" + script
+    let quoted = "\"$b\" -l -c '" + body + "' 3>&1 1>&2"
+    "if [ -x /bin/bash ]; then b=/bin/bash; else b=$(command -v bash 2>/dev/null); fi; if [ -n \"$b\" ]; then exec " + quoted + "; else exec sh -c '" + script + "'; fi"
+
+word _remote-command() -> String
+    let script = text.join([
+        "r=\"$HOME/.zhex-agents/bin/runner\"",
+        "if [ ! -x \"$r\" ]; then printf \"runner missing: %s\\n\" \"$r\" >&2; exit 127; fi",
+        "d=\"$HOME/.zhex-agents/remote\"",
+        "mkdir -p \"$d\"",
+        "chmod 700 \"$HOME/.zhex-agents\" \"$d\" 2>/dev/null || true",
+        "f=\"$d/log.$$\"",
+        "g=\"$d/in.$$\"",
+        "rm -f \"$f\" \"$g\"",
+        "mkfifo -m 600 \"$f\" || exit 1",
+        "mkfifo -m 600 \"$g\" || { rm -f \"$f\"; exit 1; }",
+        "\"$r\" remote-log < \"$f\" & lp=$!",
+        "ZHEX_REMOTE_ACK=1 setsid \"$r\" remote < \"$g\" > \"$f\" 2>&1 & pid=$!",
+        "cat <&0 > \"$g\" & cp=$!",
+        "while kill -0 \"$pid\" 2>/dev/null && kill -0 \"$cp\" 2>/dev/null; do sleep 0.02; done",
+        "if kill -0 \"$pid\" 2>/dev/null; then",
+        "    kids=$(ps -o pid= --ppid \"$pid\" 2>/dev/null)",
+        "    for c in $kids; do kill -TERM -- -\"$c\" 2>/dev/null || true; kill -TERM \"$c\" 2>/dev/null || true; done",
+        "    kill -TERM -- -\"$pid\" 2>/dev/null || true",
+        "    i=0",
+        "    while kill -0 \"$pid\" 2>/dev/null && [ \"$i\" -lt 40 ]; do sleep 0.05; i=$((i+1)); done",
+        "    for c in $kids; do kill -KILL -- -\"$c\" 2>/dev/null || true; kill -KILL \"$c\" 2>/dev/null || true; done",
+        "    kill -KILL -- -\"$pid\" 2>/dev/null || true",
+        "fi",
+        "kill -TERM \"$cp\" 2>/dev/null || true",
+        "j=0",
+        "while kill -0 \"$lp\" 2>/dev/null && [ \"$j\" -lt 40 ]; do sleep 0.05; j=$((j+1)); done",
+        "kill -KILL \"$lp\" 2>/dev/null || true",
+        "wait \"$pid\" 2>/dev/null || true",
+        "wait \"$lp\" 2>/dev/null || true",
+        "wait \"$cp\" 2>/dev/null || true",
+        "rm -f \"$f\" \"$g\""
+    ], "\n")
+    login-command(script)
+
+word _field-name(line: String) -> String
+    let colon = text.index-of(line, ":")
+    if colon < 1 or text.starts-with(line, " ") or text.starts-with(line, "#") or text.starts-with(line, "-")
+        return ""
+    text.trim(text.slice(line, 0, colon))
+
+word _without-machine(contents: String) -> String
+    let raw = text.split(contents, "\n")
+    let out: List<String> = []
+    var closed = false
+    for i in range(0, list.length(raw))
+        let line = raw[i]
+        if i == 0
+            list.append(out, line)
+        elif not closed and text.trim(line) == "---"
+            closed = true
+            list.append(out, line)
+        elif not closed and _field-name(line) == "machine"
+            pass
+        else
+            list.append(out, line)
+    text.join(out, "\n")
+
+word _full-path(path: String) -> String
+    let result = process.run(["realpath", path], process.ProcessOptions(timeout-ms: 5000)) catch problem
+        return err(error.new("machine", "cannot find the full path of " + path + ": " + error.message(problem)))
+    if result.exit-code != 0
+        return err(error.new("machine", "cannot find the full path of " + path + ": " + text.trim(result.stderr)))
+    text.trim(result.stdout)
+
+word _machine-name() -> String
+    let result = process.run(["hostname"], process.ProcessOptions(timeout-ms: 5000)) catch problem
+        return "localhost"
+    if result.exit-code == 0 and text.trim(result.stdout) != ""
+        return text.trim(result.stdout)
+    match env.get("HOSTNAME")
+        case Option.Some(value)
+            if value != ""
+                return value
+        case Option.None
+            pass
+    "localhost"
+
+word _task-id(path: String) -> String
+    let full = _full-path(path) try
+    encoding.hex-encode(hash.sha256(bytes.from-utf8(_machine-name() + "\n" + full)))
+
+## Name the failure of an ssh doctor or install from its exit status and error.
+word ssh-failure(host: String, result: process.ProcessResult) -> Error
+    let detail = text.trim(result.stderr)
+    if result.exit-code == 127 or text.index-of(detail, "runner missing") >= 0
+        return error.new("machine-missing", "the machine " + host + " has no runner at ~/.zhex-agents/bin/runner; install it with runner machine install " + host)
+    if detail == ""
+        return error.new("machine-unreachable", "cannot reach " + host + " (ssh exit " + result.exit-code + ")")
+    let lines = text.split(detail, "\n")
+    error.new("machine-unreachable", "cannot reach " + host + ": " + text.trim(lines[-1]))
+
+## The text of a JSON string, or none for any other JSON value.
+word text-field(value: Json) -> Option<String>
+    match value
+        case Json.Text(shown)
+            Option.Some(shown)
+        case _
+            Option.None
+
+word _runner-fields() -> List<String>
+    ["status", "reason", "reply", "checks", "session", "attempts"]
+
+word _raw-field(contents: String, name: String) -> Option<String>
+    let raw = text.split(contents, "\n")
+    var closed = false
+    for i in range(1, list.length(raw))
+        let line = raw[i]
+        if closed
+            break
+        if text.trim(line) == "---"
+            closed = true
+            break
+        if _field-name(line) == name
+            let colon = text.index-of(line, ":")
+            return Option.Some(text.trim(text.slice(line, colon + 1)))
+    Option.None
+
+word _protocol-line(line: String) -> String
+    match env.get("ZHEX_REMOTE_ACK")
+        case Option.Some(value)
+            if value != ""
+                return _mark + line
+        case Option.None
+            pass
+    line
+
+word _emit-state(copy: String, changed: String) -> Unit
+    file.set-mode(copy, 0o600) catch problem
+        pass
+    let contents = file.read(copy) catch ""
+    if contents == ""
+        return
+    let fields: Map<String, Json> = {}
+    for name in _runner-fields()
+        match _raw-field(contents, name)
+            case Option.Some(value)
+                map.put(fields, name, Json.Text(value))
+            case Option.None
+                pass
+    let line = json.encode(Json.Object({"type": Json.Text("state"), "fields": Json.Object(fields)})) catch ""
+    if line != ""
+        print(_protocol-line(line))
+        _wait-ack()
+
+word _ack-line() -> String
+    read-line("") catch problem
+        console.fail("the connection ended before the state was accepted: " + error.message(problem))
+
+word _wait-ack() -> Unit
+    match env.get("ZHEX_REMOTE_ACK")
+        case Option.Some(value)
+            if value != ""
+                let _line = _ack-line()
+        case Option.None
+            pass
+
+word _end-json(ended: Ended) -> String
+    json.encode(Json.Object({
+        "type": Json.Text("end"),
+        "status": Json.Text(ended.status),
+        "reason": Json.Text(ended.reason),
+        "error-code": Json.Text(ended.error-code),
+        "error-message": Json.Text(ended.error-message)
+    })) try
+
+word _put-field(out: Map<String, String>, name: String, value: Json) -> Unit
+    if not list.contains(_runner-fields(), name)
+        return
+    match text-field(value)
+        case Option.Some(shown)
+            map.put(out, name, shown)
+        case Option.None
+            pass
+
+word _fields(doc: Json) -> Map<String, String>
+    let out: Map<String, String> = {}
+    let raw = json.object(doc, "fields") try
+    match raw
+        case Json.Object(values)
+            for name, value in values
+                _put-field(out, name, value)
+        case _
+            return err(error.new("machine-connection", "the state has no fields"))
+    out
+
+word _apply-state(path: String, doc: Json, first: Bool) -> Result<Unit, Error>
+    let fields = _fields(doc) try
+    var tries = 0
+    while tries < 20
+        tries = tries + 1
+        let contents = file.read(path) try
+        let now = task.parse(contents) try
+        let next = match fields["status"]
+            case Option.Some(value)
+                value
+            case Option.None
+                ""
+        if first and now.status == "next"
+            if next != "building"
+                return err(error.new("taken-back", "the task was changed to \"" + now.status + "\" during the run; nothing more was written"))
+        elif now.status != "building"
+            return err(error.new("taken-back", "the task was changed to \"" + now.status + "\" during the run; nothing more was written"))
+        let updated = task.with-fields(contents, fields) try
+        if updated == contents
+            return ok()
+        let beside = path + ".next"
+        file.write(updated, beside) try
+        let again = file.read(path) try
+        if again != contents
+            file.delete(beside) catch problem
+                pass
+            continue
+        file.move(beside, path, true) try
+        return ok()
+    return err(error.new("taken-back", "the task kept changing while the runner wrote it"))
+
+word _show-log(doc: Json) -> Unit
+    let line = json.text(doc, "text") catch ""
+    let stream = json.text(doc, "stream") catch "err"
+    if stream == "out"
+        print(line)
+    else
+        console.err(line)
+
+word _ended(doc: Json) -> Ended
+    let code = json.text(doc, "error-code") catch ""
+    let message = json.text(doc, "error-message") catch ""
+    if code != ""
+        return err(error.new(code, message))
+    let status = json.text(doc, "status") catch ""
+    if status == ""
+        return err(error.new("machine-connection", "the remote run ended without a status"))
+    Ended(status, json.text(doc, "reason") catch "")
+
+word _take-state(path: String, job: task.Task, child: Proc, doc: Json, first: Bool) -> Result<Unit, Error>
+    _apply-state(path, doc, first) try
+    proc.write-line(child, "{\"type\":\"ack\"}") catch problem
+        return err(error.new("machine-connection", "the connection to " + job.machine + " broke: " + error.message(problem)))
+    ok()
+
+word _handle-doc(path: String, job: task.Task, child: Proc, doc: Json, first: Bool) -> Option<Ended>
+    let kind = json.text(doc, "type") catch ""
+    if kind == "state"
+        _take-state(path, job, child, doc, first) try
+        return Option.None
+    if kind == "log"
+        _show-log(doc)
+        return Option.None
+    if kind == "end"
+        return Option.Some(_ended(doc) try)
+    Option.None
+
+word _read-run(path: String, job: task.Task, child: Proc) -> Ended
+    var first = true
+    while true
+        let maybe = proc.read-line(child, 0) catch problem
+            return err(problem)
+        let line = match maybe
+            case Option.None
+                return err(error.new("machine-connection", "the connection to " + job.machine + " broke before the run ended"))
+            case Option.Some(shown)
+                shown
+        let doc = json.parse(line) catch problem
+            return err(error.new("machine-connection", "the machine " + job.machine + " sent a line that is not JSON: " + error.message(problem)))
+        let kind = json.text(doc, "type") catch ""
+        let ended = _handle-doc(path, job, child, doc, first) try
+        match ended
+            case Option.Some(value)
+                return value
+            case Option.None
+                pass
+        if kind == "state"
+            first = false
+    Ended("building")
+
+word _close-child(child: Proc) -> Unit
+    proc.close-stdin(child)
+    let _code = proc.wait(child, 3000) catch problem
+        proc.kill(child)
+        let _reaped = proc.wait(child, 1000) catch -1
+        -1
+    proc.kill(child)
+    pass
+
+## Run the task at path on its machine. It sends the task without its machine
+## field over one ssh connection, and writes the runner's fields back as states
+## arrive. The machine is checked with doctor before this is called.
+word run-machine(path: String, job: task.Task, contents: String) -> Ended
+    check-host(job.machine) try
+    let id = _task-id(path) try
+    let sent = _without-machine(contents)
+    let request = json.encode(Json.Object({"id": Json.Text(id), "task": Json.Text(sent)})) try
+    let child = proc.spawn(ssh-argv(job.machine, _remote-command()), ".", false, ssh-env(), "inherit") catch problem
+        return err(error.new("machine-unreachable", "cannot reach " + job.machine + ": " + error.message(problem)))
+    defer _close-child(child)
+    proc.write-line(child, request) catch problem
+        return err(error.new("machine-connection", "the connection to " + job.machine + " broke: " + error.message(problem)))
+    _read-run(path, job, child) try
+
+word _valid-id(id: String) -> Bool
+    if id == "" or text.length(id) > 128
+        return false
+    for i in range(0, text.length(id))
+        let c = text.code-at(id, i)
+        let letter = (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+        let digit = c >= 48 and c <= 57
+        if not (letter or digit or c == 45 or c == 95)
+            return false
+    true
+
+word _home() -> String
+    match env.get("HOME")
+        case Option.Some(value)
+            if value != ""
+                return value
+        case Option.None
+            pass
+    return err(error.new("remote", "set HOME for the remote runner"))
+
+## The remote side: read one JSON line with the task text and an id, keep the
+## copy in ~/.zhex-agents/remote/<id>.md, run loop.zhex through run, and write
+## one JSON object per line for each state, each log line, and the end.
+word remote-main(run: (String, (String) -> Unit) -> Ended) -> Result<Unit, Error>
+    let line = read-line("") try
+    let request = json.parse(line) try
+    let id = json.text(request, "id") try
+    let task-text = json.text(request, "task") try
+    if not _valid-id(id)
+        return err(error.new("remote", "invalid task id"))
+    let folder = file.join(_home() try, ".zhex-agents/remote")
+    file.make-folder-private(folder, true) try
+    let copy = file.join(folder, id + ".md")
+    file.write-private(task-text, copy) try
+    let on-write = _emit-state(copy, _)
+    let ended = run(copy, on-write)
+    print(_protocol-line(_end-json(ended) try))
+    ok()
+
+word _log-json(line: String) -> String
+    json.encode(Json.Object({
+        "type": Json.Text("log"),
+        "stream": Json.Text("err"),
+        "text": Json.Text(line)
+    })) try
+
+## The one writer to the connection: pass marked protocol lines through and
+## wrap every other line as a JSON log object.
+word log-main() -> Result<Unit, Error>
+    for line in console.lines()
+        if text.starts-with(line, _mark)
+            print(text.slice(line, text.length(_mark)))
+        else
+            print(_log-json(line) try)
+    ok()

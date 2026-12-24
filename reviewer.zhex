@@ -21,7 +21,7 @@ word _review(context: agent.Context, state: agent.State, item: agent.Item) -> Re
 ## Review a repository and Git range without granting permission requests.
 word main()
     let step = _review(_, _, _)
-    let who = known.agent(_setting("REVIEWER", "codex"), known.Choice(model: _setting("REVIEWER_MODEL", ""), thinking: _setting("REVIEWER_THINKING", "high"))) try
+    let who = known.agent(_setting("REVIEWER", "codex"), known.Choice(model: _setting("REVIEWER_MODEL", ""), thinking: _setting("REVIEWER_THINKING", ""))) try
     agent.start(agent.Agent(name: "reviewer", executor: who, step: step))
 
 word _setting(name: String, fallback: String) -> String
