@@ -2,6 +2,7 @@
 # the agent is blocked or the step limit is reached, and write the task file
 # after every step.
 
+use agents
 use checks
 use task
 use turn
@@ -33,7 +34,7 @@ word run(path: String) -> Outcome
         task.replace-file(path, task.with-fields(contents, {"status": "building", "reason": "", "checks": ""}) try) try
     if list.length(checks.conditions(job.body)) == 0
         return _finish(path, Outcome("blocked", "the task has no done-condition: list commands under \"## Done when\"")) try
-    _steps(path, job, turn.Setup(job.agent, folder, job.permissions, job.timeout-ms)) try
+    _steps(path, job, turn.Setup(agents.command(job.agent) try, folder, job.permissions, job.timeout-ms)) try
 
 word _steps(path: String, job: task.Task, setup: turn.Setup) -> Outcome
     let conditions = checks.conditions(job.body)
@@ -81,7 +82,10 @@ word _step(path: String, setup: turn.Setup, session: String, words: String, atte
     defer turn.close(started)
     if started.session != session
         _write(path, {"session": started.session}) try
-    let reply = turn.ask(started, setup, words) try
+    let reply = turn.ask(started, setup, words) catch problem
+        if error.code(problem) == "permission-refused"
+            return _Step(started.session, Outcome("blocked", error.message(problem)))
+        return err(problem)
     let tail = text.slice(reply, text.length(reply) - _reply-limit)
     _write(path, {"attempts": int.to-string(attempt), "reply": task.quoted(tail) try}) try
     _Step(started.session, report(reply))

@@ -3,7 +3,7 @@
 A runner that steers coding agents, written in [Zhex](https://github.com/desireco/zhex).
 You write a task file. The runner starts an agent, gives it the task, and keeps going until your own checks pass or the agent is blocked. It writes what happened back to the file after every step.
 
-You need Zhex, git, and an agent that speaks the [Agent Client Protocol](https://agentclientprotocol.com). The default is `opencode acp`, signed in.
+You need Zhex, git, and at least one coding agent, signed in: OpenCode, Codex, Claude Code or Pi.
 
 ## Run a task
 
@@ -45,7 +45,7 @@ Fields come first, one `key: value` on each line between two `---` lines. Everyt
 | --- | --- | --- | --- |
 | `id`, `title`, `priority` | you | none | For you. The runner does not use them. |
 | `status` | both | required | See below. |
-| `agent` | you | `opencode acp` | The command that starts the agent, split on spaces. |
+| `agent` | you | `opencode` | A known agent, or the whole command that starts one. See below. |
 | `workdir` | you | required | A folder in a linked git worktree. The agent works from the worktree's top folder. |
 | `permissions` | you | `refuse` | How to answer a permission request: `refuse` or `allow-once`. |
 | `timeout-ms` | you | 1800000 | The limit for one turn: 30 minutes. |
@@ -58,6 +58,29 @@ Fields come first, one `key: value` on each line between two `---` lines. Everyt
 | `checks` | runner | empty | How each check went the last time, with the end of the output of one that failed. |
 
 The runner changes only its own lines and `status`. You can edit the file during a run: your changes are kept, and settings and instructions apply from the next run. A field the runner does not know is kept, with a note in case it is misspelled.
+
+## The agents
+
+Every agent is driven over the [Agent Client Protocol](https://agentclientprotocol.com). OpenCode speaks it itself. The others go through an adapter that `npx` downloads at a fixed version the first time, so they need Node.
+
+| `agent:` | Checked on 2026-12-24 |
+| --- | --- |
+| `opencode` | Works: turns, resuming, timeouts, permissions. |
+| `codex` | Works: turns, resuming, timeouts, permissions. |
+| `claude` | Starts. Not yet tried signed in. |
+| `pi` | Starts. Not yet tried with a working model account. |
+
+Any other agent that speaks the protocol works by its command, for example `agent: my-agent --acp`. That includes one you write in Zhex with `std/acp`.
+
+A task keeps its session with the agent that started it. To hand it to another agent, clear `session` as well.
+
+### Permissions
+
+With `permissions: refuse`, an agent that asks to do something outside its rules is told no. If it stops there, the task is `blocked` and `reason` says what it wanted. With `allow-once`, every request is granted, one at a time.
+
+- **OpenCode** is started so that it asks before touching files outside the worktree. It does not ask for shell commands that write elsewhere in a way it cannot see.
+- **Codex** is started with its own sandbox, which allows writing in the worktree and in temporary folders, and asks for the rest. A git commit in a linked worktree writes to the main repository, so Codex needs `allow-once` to commit.
+- **Claude Code and Pi** run with their own settings. Do not count on `refuse` for them yet.
 
 ## The checks
 
@@ -89,13 +112,14 @@ The agent is asked to end its reply with a line `done`, `blocked: <reason>` or `
 
 ## What this does not protect
 
-This is not a sandbox. The agent runs as you, and its own settings decide what it does without asking. OpenCode, for example, writes files in the worktree without a permission request. `permissions` only answers the requests the agent chooses to send.
+The runner is not a sandbox. The agent runs as you, and `permissions` only answers the requests an agent sends. Give an agent only work you would let it do in your account.
 
 ## The code
 
 - `runner.zhex` — the command.
 - `loop.zhex` — the claim, the turns and the report.
 - `checks.zhex` — the done-conditions.
+- `agents.zhex` — the agents known by name.
 - `task.zhex` — reading and changing the task file.
 - `turn.zhex` — one turn with an agent.
 

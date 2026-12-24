@@ -20,6 +20,7 @@ type _Watch = record
     started: Instant
     limit-ms: Int
     reply: Buffer
+    refused: List<String>
 
 ## Start the agent and open a session: a new one when session is "", otherwise
 ## the one named. The agent is stopped again when this fails.
@@ -27,7 +28,7 @@ word open(setup: Setup, session: String) -> Open
     let client = acp.spawn(setup.agent, setup.folder, "inherit", setup.timeout-ms) try
     let id = _open-session(client, session, setup.folder) catch problem
         acp.close(client)
-        return err(problem)
+        return err(_named(problem, setup.timeout-ms))
     Open(client, id)
 
 ## Stop the agent.
@@ -37,14 +38,16 @@ word close(started: Open) -> Unit
 ## Send one instruction and return the whole reply. A turn that ends for any
 ## reason but its own end is an error.
 word ask(started: Open, setup: Setup, instruction: String) -> String
-    let watch = _Watch(started.client, instant.now(), setup.timeout-ms, buffer.new())
+    let watch = _Watch(started.client, instant.now(), setup.timeout-ms, buffer.new(), [])
     let on-update = _on-update(watch, _)
-    let on-permission = _on-permission(setup.permissions, _)
+    let on-permission = _on-permission(watch, setup.permissions, _)
     let refuse = acp.reject-reverse(_)
     let result = acp.prompt(started.client, started.session, acp.text-prompt(instruction), on-update, on-permission, refuse) catch problem
         return err(_named(problem, setup.timeout-ms))
     if _overdue(watch)
         return err(_timeout("ran longer than", setup.timeout-ms))
+    if result.stop-reason == "cancelled" and list.length(watch.refused) > 0
+        return err(error.new("permission-refused", "the agent asked for a permission the task refuses: " + watch.refused[-1]))
     if result.stop-reason != "end_turn"
         return err(error.new("turn-failed", "the turn ended with \"" + result.stop-reason + "\""))
     _tidy(buffer.to-text(watch.reply) try)
@@ -65,10 +68,13 @@ word _tidy(reply: String) -> String
 word _timeout(what: String, limit-ms: Int) -> Error
     error.new("turn-timeout", "the turn " + what + " " + limit-ms + " ms")
 
-# A silent agent shows up as a read timeout; report it as the turn's timeout.
+# Say what went wrong in the runner's own terms: a silent agent shows up as a
+# read timeout, and one that needs a sign-in as a numbered protocol error.
 word _named(problem: Error, limit-ms: Int) -> Error
     if error.detail(problem, "reason") == "timeout"
         _timeout("said nothing for", limit-ms)
+    elif error.detail(problem, "rpc-code") == int.to-string(acp.auth-required)
+        error.new("not-signed-in", "the agent is not signed in; sign in with its own command, then run the task again")
     else
         problem
 
@@ -108,7 +114,9 @@ word _chunk-text(update: Json) -> String
 
 # Answer with the option that matches the task's setting. An agent that offers
 # no such option gets the cancelled outcome, which grants nothing.
-word _on-permission(setting: String, request: acp.PermissionRequest) -> acp.PermissionOutcome
+word _on-permission(watch: _Watch, setting: String, request: acp.PermissionRequest) -> acp.PermissionOutcome
+    if setting != "allow-once"
+        list.append(watch.refused, _asked-for(request))
     let wanted = if setting == "allow-once"
         "allow_once"
     else
@@ -119,3 +127,6 @@ word _on-permission(setting: String, request: acp.PermissionRequest) -> acp.Perm
         if kind == wanted and id != ""
             return acp.PermissionOutcome.Selected(id)
     acp.PermissionOutcome.Cancelled
+
+word _asked-for(request: acp.PermissionRequest) -> String
+    json.text(request.tool-call, "title") catch "it did not say what for"

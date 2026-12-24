@@ -40,10 +40,16 @@ word on-prompt(turn: acp.Turn, params: Json) -> acp.Reply
         return acp.Reply.Failure(1, error.message(problem))
     if order == "crash"
         console.exit(3)
+    elif order == "locked"
+        return acp.Reply.Failure(acp.auth-required, "Authentication required")
     elif order == "refuse"
         return acp.Reply.Ok(acp.prompt-result("refusal"))
     elif order == "ask"
         say(turn, "answer: " + ask(turn) + "\ndone")
+    elif order == "ask-or-stop"
+        if ask(turn) == "no"
+            return acp.Reply.Ok(acp.prompt-result("cancelled"))
+        say(turn, "done")
     elif order == "chatter"
         for n in range(0, 40)
             say(turn, "still going ")
