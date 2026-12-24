@@ -72,7 +72,7 @@ word stop(child: Proc) -> Unit
 word no(question: executor.Question) -> String
     ""
 
-word setup(address: String, root: String, model: String = "test-model", key-name: String = "", timeout-ms: Int = 2000, max-tokens: Int = 64, retries: Int = 0, retry-ms: Int = 1, name: String = "test-endpoint") -> endpoint.Setup
+word setup(address: String, root: String, model: String = "test-model", key-name: String = "", timeout-ms: Int = 2000, max-tokens: Int = 64, retries: Int = 0, retry-ms: Int = 1, name: String = "test-endpoint", run-tokens: Int = 200_000) -> endpoint.Setup
     endpoint.Setup(
         name: name,
         address: address,
@@ -81,6 +81,7 @@ word setup(address: String, root: String, model: String = "test-model", key-name
         folder: root + "/chats",
         timeout-ms: timeout-ms,
         max-tokens: max-tokens,
+        run-tokens: run-tokens,
         retries: retries,
         retry-ms: retry-ms)
 
@@ -110,6 +111,27 @@ word request-count(srv: _Server) -> Int
     if raw == ""
         return 0
     list.length(text.split(raw, "\n"))
+
+word has-field(doc: Json, name: String) -> Bool
+    match json.field(doc, name)
+        case Option.Some(_)
+            true
+        case Option.None
+            false
+
+word _never-say(words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+    ok(executor.Reply(""))
+
+word _never-close(reason: String) -> Unit
+    pass
+
+word fail-open(config: endpoint.Setup, session: String) -> _Failure
+    let who = endpoint.new(config)
+    var found = _Failure("", "")
+    let _talk = executor.open(who, session, "") catch problem
+        found = _Failure(error.code(problem), error.message(problem))
+        executor.Talk("", _never-say(_, _), _never-close(_))
+    found
 
 word test-a-reply-streams-with-tokens-and-cost()
     let root = scratch() try
@@ -171,9 +193,95 @@ word test-tool-calls-are-assembled()
     check.equal(json.text(saved-calls[0], "id") try, "call_1")
     check.equal(json.text(json.object(saved-calls[0], "function") try, "name") try, "read_file")
 
-word test-a-spending-limit-is-small-by-default()
+word test-default-limits()
     let defaults = endpoint.Setup("n", "http://127.0.0.1:1", "m", "", "folder")
-    check.true(defaults.max-tokens > 0 and defaults.max-tokens <= 4096, "small default token limit")
+    check.equal(defaults.max-tokens, 0)
+    check.equal(defaults.run-tokens, 200_000)
+
+word test-run-tokens-limit-all-conversations()
+    let root = scratch() try
+    defer clean(root)
+    let srv = start(root, "ok", "limit") try
+    defer stop(srv.child)
+    let config = setup(srv.address, root, "test-model", "", 2000, 64, 0, 1, "test-endpoint", 5)
+    let who = endpoint.new(config)
+    let first = executor.open(who, "", "") try
+    let reply = executor.say(first, "first", no(_)) try
+    check.equal(reply.tokens, 5)
+    executor.close(first)
+    let second = executor.open(who, "", "") try
+    var code = ""
+    let _reply = executor.say(second, "second", no(_)) catch problem
+        code = error.code(problem)
+        executor.Reply("")
+    executor.close(second)
+    check.equal(code, "limit-reached")
+    check.equal(request-count(srv) try, 1)
+    let fresh = endpoint.new(config)
+    let third = executor.open(fresh, "", "") try
+    check.equal((executor.say(third, "third", no(_)) try).words, "Hello")
+    executor.close(third)
+    check.equal(request-count(srv) try, 2)
+
+word test-max-tokens-zero-is-omitted()
+    let root = scratch() try
+    defer clean(root)
+    let srv = start(root, "ok", "no-max") try
+    defer stop(srv.child)
+    let config = setup(srv.address, root, "test-model", "", 2000, 0)
+    check.equal((say-once(config, "", "hi") try).words, "Hello")
+    check.false(has-field(first-request(srv) try, "max_tokens"))
+
+word expect-failure(root: String, name: String, scenario: String, wanted: String, wanted-word: String = "") -> Result<Unit, Error>
+    let srv = start(root, scenario, name) try
+    defer stop(srv.child)
+    let got = fail-say(setup(srv.address, root), "", "hi") try
+    check.equal(got.code, wanted, scenario)
+    if wanted-word != ""
+        check.true(text.index-of(got.message, wanted-word) >= 0, got.message)
+    ok()
+
+word test-retry-wait-is-limited()
+    let root = scratch() try
+    defer clean(root)
+    let srv = start(root, "retry-long", "retry-long") try
+    defer stop(srv.child)
+    let started = instant.now()
+    let got = fail-say(setup(srv.address, root, "test-model", "", 1000, 64, 1, 1), "", "hi") try
+    let elapsed = duration.to-milliseconds(duration.between(started, instant.now()))
+    check.equal(got.code, "busy")
+    check.true(text.index-of(got.message, "2000") >= 0, got.message)
+    check.true(elapsed < 1500, "the too-long wait failed at once: " + elapsed + " ms")
+    let zero = start(root, "retry-long", "retry-long-zero") try
+    defer stop(zero.child)
+    let no-retry = fail-say(setup(zero.address, root, "test-model", "", 1000, 64, 0, 1), "", "hi") try
+    check.equal(no-retry.code, "busy")
+    check.true(text.index-of(no-retry.message, "2000") >= 0, no-retry.message)
+
+word test-stream-errors-use-code-first()
+    let root = scratch() try
+    defer clean(root)
+    expect-failure(root, "digits", "stream-digits", "endpoint") try
+    expect-failure(root, "rate", "stream-rate-text", "busy") try
+    expect-failure(root, "context", "stream-context", "endpoint") try
+
+word test-finish-reasons-that-fail()
+    let root = scratch() try
+    defer clean(root)
+    expect-failure(root, "filter", "content-filter", "turn-failed", "content_filter") try
+    expect-failure(root, "finish-error", "finish-error", "turn-failed", "error") try
+
+word test-invalid-session-is-refused()
+    let root = scratch() try
+    defer clean(root)
+    let config = setup("http://127.0.0.1:1", root)
+    file.write("[]", root + "/outside.json") try
+    let outside = fail-open(config, "../outside")
+    check.equal(outside.code, "endpoint")
+    check.true(text.index-of(outside.message, "session") >= 0, outside.message)
+    let slash = fail-open(config, "bad/name")
+    check.equal(slash.code, "endpoint")
+    check.true(text.index-of(slash.message, "session") >= 0, slash.message)
 
 word expect-code(root: String, name: String, scenario: String, wanted: String) -> Result<Unit, Error>
     let srv = start(root, scenario, name) try

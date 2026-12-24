@@ -45,6 +45,9 @@ word _usage(total: Int, cost: String) -> String
 word _error-data(message: String, code: String) -> String
     json.encode(Json.Object({"error": Json.Object({"message": Json.Text(message), "code": Json.Text(code)})})) try
 
+word _error-only(message: String) -> String
+    json.encode(Json.Object({"error": Json.Object({"message": Json.Text(message)})})) try
+
 word _event(writer: NetResponseWriter, data: String) -> Result<Unit, Error>
     sse.write(writer, sse.Event(data: data)) try
     ok()
@@ -117,6 +120,26 @@ word _stream-length(exchange: http.ServerExchange) -> Result<Unit, Error>
     _event(writer, "[DONE]") try
     ok()
 
+word _stream-finish(exchange: http.ServerExchange, reason: String) -> Result<Unit, Error>
+    let writer = sse.start(exchange) try
+    defer _finish(writer)
+    _event(writer, _chunk("partial", reason) try) try
+    _event(writer, _usage(4, "") try) try
+    _event(writer, "[DONE]") try
+    ok()
+
+word _stream-error-only(exchange: http.ServerExchange, message: String) -> Result<Unit, Error>
+    let writer = sse.start(exchange) try
+    defer _finish(writer)
+    _event(writer, _error-only(message) try) try
+    ok()
+
+word _stream-rate-text(exchange: http.ServerExchange) -> Result<Unit, Error>
+    let writer = sse.start(exchange) try
+    defer _finish(writer)
+    _event(writer, _error-data("code 401 in message", "rate_limit_exceeded") try) try
+    ok()
+
 word _status-response(exchange: http.ServerExchange, status: Int, message: String, retry-after: String = "") -> Unit
     var headers = http.header-set(http.headers-new(), "content-type", "application/json")
     if retry-after != ""
@@ -158,6 +181,16 @@ word _handle(exchange: http.ServerExchange, scenario: String, count: Int, log: S
         _stream-broken(exchange) try
     elif scenario == "length"
         _stream-length(exchange) try
+    elif scenario == "content-filter"
+        _stream-finish(exchange, "content_filter") try
+    elif scenario == "finish-error"
+        _stream-finish(exchange, "error") try
+    elif scenario == "stream-digits"
+        _stream-error-only(exchange, "at most 1500 tokens") try
+    elif scenario == "stream-context"
+        _stream-error-only(exchange, "context is fine") try
+    elif scenario == "stream-rate-text"
+        _stream-rate-text(exchange) try
     elif scenario == "retry"
         if count == 1
             _status-response(exchange, 429, "busy", "0")
@@ -166,6 +199,11 @@ word _handle(exchange: http.ServerExchange, scenario: String, count: Int, log: S
     elif scenario == "retry-after"
         if count == 1
             _status-response(exchange, 429, "busy", "1")
+        else
+            _stream-ok(exchange) try
+    elif scenario == "retry-long"
+        if count == 1
+            _status-response(exchange, 429, "busy", "2")
         else
             _stream-ok(exchange) try
     elif scenario == "retry5"

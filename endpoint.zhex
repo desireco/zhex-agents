@@ -10,9 +10,11 @@ use std/sse
 ## the base URL; `/chat/completions` is added to it. `key-name` is the name of
 ## the environment variable, or `.env` entry, that holds the key; "" sends no
 ## key, as a local server needs none. `folder` keeps one conversation file per
-## session. `timeout-ms` is the limit for one turn, `max-tokens` the most
-## tokens one reply may use, and `retries` and `retry-ms` bound how a busy
-## service is tried again.
+## session. `timeout-ms` is the limit for one turn. `max-tokens` is the most
+## tokens one reply may use, 0 to leave the field out. `run-tokens` is the most
+## tokens all turns of one executor value may use together, over all its
+## conversations. `retries` and `retry-ms` bound how a busy service is tried
+## again.
 type Setup = record
     name: String
     address: String
@@ -20,7 +22,8 @@ type Setup = record
     key-name: String
     folder: String
     timeout-ms: Int = 300_000
-    max-tokens: Int = 1024
+    max-tokens: Int = 0
+    run-tokens: Int = 200_000
     retries: Int = 3
     retry-ms: Int = 500
 
@@ -35,13 +38,20 @@ type _Tool = record
     name: String = ""
     arguments: String = ""
 
+type _Usage = record
+    tokens: Int = 0
+    cost: String = ""
+
 ## An executor for the chat completions service in setup. It cannot edit
 ## files, and it keeps each conversation in setup.folder.
 word new(setup: Setup) -> executor.Executor
-    let open = _open(setup, _, _)
+    let used: List<Int> = [0]
+    let open = _open(setup, used, _, _)
     executor.Executor(setup.name, false, open)
 
-word _open(setup: Setup, session: String, folder: String) -> Result<executor.Talk, Error>
+word _open(setup: Setup, used: List<Int>, session: String, folder: String) -> Result<executor.Talk, Error>
+    if session != "" and not _valid-session(session)
+        return err(error.new("endpoint", "the session id may only hold letters, digits and hyphens"))
     file.make-folder(setup.folder, true) catch problem
         return err(error.new("endpoint", "cannot make the conversation folder: " + error.message(problem)))
     let id = if session == ""
@@ -55,21 +65,33 @@ word _open(setup: Setup, session: String, folder: String) -> Result<executor.Tal
             return err(error.new("endpoint", "cannot read conversation: " + error.message(problem)))
         messages = json.decode(raw, messages) catch problem
             return err(error.new("endpoint", "cannot read conversation: " + error.message(problem)))
-    let say = _say(setup, path, messages, _, _)
+    let say = _say(setup, used, path, messages, _, _)
     let close = _close(_)
     ok(executor.Talk(id, say, close))
+
+word _valid-session(id: String) -> Bool
+    for i in range(0, text.length(id))
+        let c = text.code-at(id, i)
+        let letter = (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+        let digit = c >= 48 and c <= 57
+        if not (letter or digit or c == 45)
+            return false
+    true
 
 word _new-id() -> String
     let id = random.uuid() catch problem
         return err(error.new("endpoint", "cannot make a session id: " + error.message(problem)))
     id
 
-word _say(setup: Setup, path: String, messages: List<_Message>, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+word _say(setup: Setup, used: List<Int>, path: String, messages: List<_Message>, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+    if used[0] >= setup.run-tokens
+        return err(error.new("limit-reached", "the executor has used " + used[0] + " of its " + setup.run-tokens + " run tokens"))
     let key = _key(setup) try
     let next: List<_Message> = [message for message in messages]
     list.append(next, _Message("user", words))
     let started = instant.now()
     let reply = _complete(setup, key, next, started) try
+    used[0] = used[0] + reply.tokens
     list.append(next, _Message("assistant", reply.words, reply.tool-calls))
     _save(setup.folder, path, next) catch problem
         return err(error.new("endpoint", "cannot save conversation: " + _safe(error.message(problem), key)))
@@ -174,9 +196,10 @@ word _body(setup: Setup, messages: List<_Message>) -> String
         "model": Json.Text(setup.model),
         "messages": Json.List(lines),
         "stream": Json.Bool(true),
-        "stream_options": options,
-        "max_tokens": Json.Number(int.to-string(setup.max-tokens))
+        "stream_options": options
     }
+    if setup.max-tokens > 0
+        map.put(fields, "max_tokens", Json.Number(int.to-string(setup.max-tokens)))
     json.encode(Json.Object(fields)) try
 
 word _remaining(started: Instant, limit-ms: Int) -> Int
@@ -190,12 +213,18 @@ word _complete(setup: Setup, key: String, messages: List<_Message>, started: Ins
     var attempt = 0
     while true
         let reply = _attempt(setup, key, messages, started) catch problem
-            if error.code(problem) == "busy" and attempt < setup.retries
+            if error.code(problem) == "busy"
                 let wait = _wait-ms(problem, setup, attempt)
-                if wait > 0
-                    duration.sleep(duration.from-milliseconds(wait)) try
-                attempt = attempt + 1
-                continue
+                let left = _remaining(started, setup.timeout-ms)
+                if left <= 0
+                    return err(_timeout(setup.timeout-ms))
+                if wait > left
+                    return err(error.new("busy", "the service asked to wait " + wait + " ms, but only " + left + " ms remain"))
+                if attempt < setup.retries
+                    if wait > 0
+                        duration.sleep(duration.from-milliseconds(wait)) try
+                    attempt = attempt + 1
+                    continue
             return err(problem)
         return reply
     return err(error.new("endpoint", "unreachable"))
@@ -310,11 +339,7 @@ word _json-code(value: Json, name: String) -> String
 
 word _looks-too-long(shown: String) -> Bool
     let low = text.lower(shown)
-    let a = text.index-of(low, "context") >= 0
-    let b = text.index-of(low, "too long") >= 0
-    let c = text.index-of(low, "too many tokens") >= 0
-    let d = text.index-of(low, "maximum length") >= 0
-    a or b or c or d
+    _has-any(low, ["context length", "context_length", "context window", "context_window", "too long", "too many tokens", "maximum length", "maximum context"])
 
 word _has-any(shown: String, parts: List<String>) -> Bool
     for part in parts
@@ -322,22 +347,69 @@ word _has-any(shown: String, parts: List<String>) -> Bool
             return true
     false
 
-word _classify(shown: String, key: String) -> Error
-    let low = text.lower(shown)
-    let safe = _safe(shown, key)
-    if _has-any(low, ["401", "403", "unauthorized", "invalid api key", "bad key", "wrong key", "authentication", "not signed in", "no auth"])
+word _key-words() -> List<String>
+    ["unauthorized", "invalid api key", "invalid key", "bad key", "wrong key", "authentication", "not signed in", "no auth"]
+
+word _credit-words() -> List<String>
+    ["credit", "insufficient", "quota", "billing", "payment", "balance"]
+
+word _busy-words() -> List<String>
+    ["rate limit", "too many requests", "busy", "overloaded", "temporarily", "server error", "unavailable"]
+
+word _error-for-code(code: String, safe: String) -> Error
+    let low = text.lower(code)
+    let normalized = text.replace(text.replace(low, "_", " "), "-", " ")
+    let number = text.to-int(text.trim(code)) catch -1
+    if number == 401 or number == 403 or _has-any(normalized, _key-words())
         return error.new("not-signed-in", "the endpoint rejected the key")
-    if _has-any(low, ["402", "credit", "insufficient", "quota", "billing", "payment"])
+    if number == 402 or _has-any(normalized, _credit-words())
         return error.new("no-credit", "the account has no credit")
-    if _has-any(low, ["429", "rate limit", "rate-limit", "busy", "overloaded", "temporarily", "500", "502", "503", "504"])
+    if number == 429 or (number >= 500 and number <= 599) or _has-any(normalized, _busy-words())
+        return error.new("busy", "the service is busy", {"retry-after-ms": "-1"})
+    if number == 413 or _looks-too-long(normalized)
+        return error.new("too-long", "the conversation is too long")
+    _error-for-unknown(safe)
+
+word _error-for-words(shown: String, safe: String) -> Error
+    let low = text.lower(shown)
+    if _has-any(low, _key-words())
+        return error.new("not-signed-in", "the endpoint rejected the key")
+    if _has-any(low, _credit-words())
+        return error.new("no-credit", "the account has no credit")
+    if _has-any(low, _busy-words())
         return error.new("busy", "the service is busy", {"retry-after-ms": "-1"})
     if _looks-too-long(low)
         return error.new("too-long", "the conversation is too long")
-    let message = if safe == ""
-        "the endpoint reported an error"
-    else
-        "the endpoint reported an error: " + text.slice(safe, 0, 300)
-    error.new("endpoint", message)
+    _error-for-unknown(safe)
+
+word _error-for-unknown(safe: String) -> Error
+    if safe == ""
+        return error.new("endpoint", "the endpoint reported an error")
+    error.new("endpoint", "the endpoint reported an error: " + text.slice(safe, 0, 300))
+
+word _remote-message(value: Json) -> String
+    match value
+        case Json.Object(_)
+            json.text(value, "message") catch ""
+        case Json.Text(shown)
+            shown
+        case _
+            ""
+
+word _remote-code(value: Json) -> String
+    match value
+        case Json.Object(_)
+            _json-code(value, "code")
+        case _
+            ""
+
+word _remote-error(value: Json, key: String) -> Error
+    let message = _remote-message(value)
+    let safe = _safe(message, key)
+    let code = _remote-code(value)
+    if code != ""
+        return _error-for-code(code, safe)
+    _error-for-words(message, safe)
 
 word _stream-error-in(doc: Json, key: String) -> Option<Error>
     match json.field(doc, "error")
@@ -346,12 +418,11 @@ word _stream-error-in(doc: Json, key: String) -> Option<Error>
                 case Json.Null
                     Option.None
                 case _
-                    let wrapped = json.encode(Json.Object({"error": value})) catch ""
-                    Option.Some(_classify(_error-message(wrapped), key))
+                    Option.Some(_remote-error(value, key))
         case Option.None
             Option.None
 
-word _stream-error-of(problem: Error, limit-ms: Int, key: String) -> Error
+word _stream-error-of(problem: Error, limit-ms: Int) -> Error
     if error.code(problem) == "cancelled"
         return problem
     if error.detail(problem, "reason") == "timeout"
@@ -420,6 +491,100 @@ word _sorted-tools(tools: List<_Tool>) -> List<_Tool>
         list.insert(out, at, tool)
     out
 
+word _read-event(body: http.Body, setup: Setup, key: String, started: Instant) -> Option<Json>
+    let remaining = _remaining(started, setup.timeout-ms)
+    if remaining <= 0
+        return err(_timeout(setup.timeout-ms))
+    let maybe = sse.next(body, remaining) catch problem
+        return err(_stream-error-of(problem, setup.timeout-ms))
+    match maybe
+        case Option.None
+            return err(error.new("cut-short", "the stream ended before [DONE]"))
+        case Option.Some(event)
+            let data = text.trim(event.data)
+            if data == "[DONE]"
+                return Option.None
+            let doc = json.parse(data) catch problem
+                return err(error.new("endpoint", "the stream sent invalid JSON"))
+            match _stream-error-in(doc, key)
+                case Option.Some(problem)
+                    return err(problem)
+                case Option.None
+                    return Option.Some(doc)
+
+word _event-choice(doc: Json) -> Option<Json>
+    match json.field(doc, "choices")
+        case Option.Some(value)
+            match value
+                case Json.List(choices)
+                    if list.length(choices) > 0
+                        Option.Some(choices[0])
+                    else
+                        Option.None
+                case _
+                    Option.None
+        case Option.None
+            Option.None
+
+word _event-delta(doc: Json) -> Option<Json>
+    match _event-choice(doc)
+        case Option.Some(picked)
+            json.field(picked, "delta")
+        case Option.None
+            Option.None
+
+word _event-text(doc: Json) -> String
+    match _event-delta(doc)
+        case Option.Some(delta)
+            json.text(delta, "content") catch ""
+        case Option.None
+            ""
+
+word _event-tools(doc: Json, tools: List<_Tool>) -> Unit
+    match _event-delta(doc)
+        case Option.Some(delta)
+            match json.field(delta, "tool_calls")
+                case Option.Some(found)
+                    match found
+                        case Json.List(parts)
+                            _merge-tools(tools, parts)
+                        case _
+                            pass
+                case Option.None
+                    pass
+        case Option.None
+            pass
+
+word _event-finish(doc: Json) -> String
+    match _event-choice(doc)
+        case Option.Some(picked)
+            json.text(picked, "finish_reason") catch ""
+        case Option.None
+            ""
+
+word _event-usage(doc: Json) -> Option<_Usage>
+    match json.field(doc, "usage")
+        case Option.Some(value)
+            let tokens = _total-tokens(value)
+            let cost = _cost(value)
+            if tokens > 0 or cost != ""
+                Option.Some(_Usage(tokens, cost))
+            else
+                Option.None
+        case Option.None
+            Option.None
+
+word _finished(out: Buffer, tools: List<_Tool>, tokens: Int, cost: String, finish: String) -> executor.Reply
+    if finish == "length"
+        return err(error.new("cut-short", "the answer reached the token limit"))
+    if finish == "content_filter" or finish == "error"
+        return err(error.new("turn-failed", "the answer ended with finish_reason " + finish))
+    let words = buffer.to-text(out) try
+    let calls: List<executor.ToolCall> = []
+    for tool in _sorted-tools(tools)
+        list.append(calls, executor.ToolCall(tool.id, tool.name, tool.arguments))
+    executor.Reply(words: words, tokens: tokens, cost: cost, tool-calls: calls)
+
 word _stream(setup: Setup, response: http.Response, key: String, started: Instant) -> executor.Reply
     let out = buffer.new()
     let tools: List<_Tool> = []
@@ -427,68 +592,23 @@ word _stream(setup: Setup, response: http.Response, key: String, started: Instan
     var cost = ""
     var finish = ""
     while true
-        let remaining = _remaining(started, setup.timeout-ms)
-        if remaining <= 0
-            return err(_timeout(setup.timeout-ms))
-        let maybe = sse.next(response.body, remaining) catch problem
-            return err(_stream-error-of(problem, setup.timeout-ms, key))
-        match maybe
+        match _read-event(response.body, setup, key, started) try
             case Option.None
-                return err(error.new("cut-short", "the stream ended before [DONE]"))
-            case Option.Some(event)
-                let data = text.trim(event.data)
-                if data == "[DONE]"
-                    break
-                let doc = json.parse(data) catch problem
-                    return err(error.new("endpoint", "the stream sent invalid JSON"))
-                match _stream-error-in(doc, key)
-                    case Option.Some(problem)
-                        return err(problem)
+                break
+            case Option.Some(doc)
+                let piece = _event-text(doc)
+                if piece != ""
+                    buffer.append(out, piece)
+                _event-tools(doc, tools)
+                match _event-usage(doc)
+                    case Option.Some(usage)
+                        if usage.tokens > 0
+                            tokens = usage.tokens
+                        if usage.cost != ""
+                            cost = usage.cost
                     case Option.None
                         pass
-                match json.field(doc, "usage")
-                    case Option.Some(value)
-                        let counted = _total-tokens(value)
-                        if counted > 0
-                            tokens = counted
-                        let given = _cost(value)
-                        if given != ""
-                            cost = given
-                    case Option.None
-                        pass
-                match json.field(doc, "choices")
-                    case Option.Some(choices-value)
-                        match choices-value
-                            case Json.List(choices)
-                                if list.length(choices) > 0
-                                    let first = choices[0]
-                                    let reason = json.text(first, "finish_reason") catch ""
-                                    if reason != ""
-                                        finish = reason
-                                    match json.field(first, "delta")
-                                        case Option.Some(delta)
-                                            let content = json.text(delta, "content") catch ""
-                                            if content != ""
-                                                buffer.append(out, content)
-                                            match json.field(delta, "tool_calls")
-                                                case Option.Some(parts-value)
-                                                    match parts-value
-                                                        case Json.List(parts)
-                                                            _merge-tools(tools, parts)
-                                                        case _
-                                                            pass
-                                                case Option.None
-                                                    pass
-                                        case Option.None
-                                            pass
-                            case _
-                                pass
-                    case Option.None
-                        pass
-    if finish == "length"
-        return err(error.new("cut-short", "the answer reached the token limit"))
-    let words = buffer.to-text(out) try
-    let calls: List<executor.ToolCall> = []
-    for tool in _sorted-tools(tools)
-        list.append(calls, executor.ToolCall(tool.id, tool.name, tool.arguments))
-    executor.Reply(words: words, tokens: tokens, cost: cost, tool-calls: calls)
+                let reason = _event-finish(doc)
+                if reason != ""
+                    finish = reason
+    _finished(out, tools, tokens, cost, finish) try
