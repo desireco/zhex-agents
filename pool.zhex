@@ -19,6 +19,7 @@ type _Poll = choice
     Idle
     Ended
     Cancelled
+    Failed(message: String)
 
 type _Shown = record
     status: String
@@ -103,13 +104,20 @@ word _append(path: String, content: String) -> Unit
     file.write(content, path, true) catch problem
         console.err("note: " + path + ": " + error.message(problem))
 
+word _problem(problem: Error) -> String
+    let reason = error.detail(problem, "reason")
+    if reason == ""
+        error.code(problem) + ": " + error.message(problem)
+    else
+        error.code(problem) + " (" + reason + "): " + error.message(problem)
+
 word _poll(running: _Running) -> _Poll
     let got = proc.read-line(running.child, _poll-ms) catch problem
         if error.code(problem) == "cancelled"
             return _Poll.Cancelled
         if error.detail(problem, "reason") == "timeout"
             return _Poll.Idle
-        return _Poll.Idle
+        return _Poll.Failed(_problem(problem))
     match got
         case Option.Some(line)
             _Poll.Line(line)
@@ -124,42 +132,35 @@ word _busy(running: List<_Running>, worktree: String) -> Bool
             return true
     false
 
+word _free-index(pending: List<Item>, running: List<_Running>) -> Int
+    for i in range(0, list.length(pending))
+        if not _busy(running, pending[i].worktree)
+            return i
+    -1
+
 word _stop-all(running: List<_Running>) -> Unit
     for r in running
         proc.kill(r.child)
         _show-end(r.item)
-
-word _unquote(raw: String) -> String
-    if text.starts-with(raw, "\"")
-        let decoded = json.decode(raw, "") catch (raw)
-        return decoded
-    if text.length(raw) > 1 and text.starts-with(raw, "'") and text.ends-with(raw, "'")
-        return text.slice(raw, 1, text.length(raw) - 1)
-    raw
-
-word _reason(contents: String) -> String
-    let lines = text.split(text.replace(contents, "\r", ""), "\n")
-    var inside = false
-    for line in lines
-        let trimmed = text.trim(line)
-        if trimmed == "---"
-            if inside
-                break
-            inside = true
-        elif inside and text.starts-with(trimmed, "reason:")
-            return _unquote(text.trim(text.slice(trimmed, 7)))
-    ""
 
 word _state(path: String) -> _Shown
     let contents = file.read(path) catch problem
         return _Shown("unreadable", "")
     let job = task.parse(contents) catch problem
         return _Shown("invalid", error.message(problem))
-    _Shown(job.status, _reason(contents))
+    _Shown(job.status, job.reason)
 
 word _show-end(item: Item) -> Unit
     let shown = _state(item.path)
     print("end " + item.name + ": " + shown.status)
+
+word _last-line(path: String) -> String
+    let contents = file.read(path) catch ""
+    let clean = text.trim(text.replace(contents, "\r", ""))
+    if clean == ""
+        return ""
+    let lines = text.split(clean, "\n")
+    text.trim(lines[-1])
 
 word _end(running: _Running) -> Bool
     var cancelled = false
@@ -175,22 +176,23 @@ word _end(running: _Running) -> Bool
     _show-end(running.item)
     false
 
-word _schedule(items: List<Item>, runner: List<String>, jobs: Int) -> Unit
+word _schedule(items: List<Item>, runner: List<String>, jobs: Int) -> Bool
+    let pending = list.slice(items, 0, list.length(items))
     var running: List<_Running> = []
-    var next = 0
     var stop = false
-    while not stop and (next < list.length(items) or list.length(running) > 0)
-        while next < list.length(items) and list.length(running) < jobs
-            let item = items[next]
-            if _busy(running, item.worktree)
+    while not stop and (list.length(pending) > 0 or list.length(running) > 0)
+        while list.length(pending) > 0 and list.length(running) < jobs
+            let at = _free-index(pending, running)
+            if at < 0
                 break
-            next = next + 1
+            let item = pending[at]
+            list.remove-at(pending, at)
             print("start " + item.name)
             let child = _start(item, runner) catch problem
                 if error.code(problem) == "cancelled"
                     stop = true
                     break
-                _append(item.path + ".log", error.code(problem) + ": " + error.message(problem) + "\n")
+                _append(item.path + ".log", _problem(problem) + "\n")
                 _show-end(item)
                 continue
             list.append(running, _Running(item, child))
@@ -203,6 +205,11 @@ word _schedule(items: List<Item>, runner: List<String>, jobs: Int) -> Unit
                 case _Poll.Cancelled
                     stop = true
                     break
+                case _Poll.Failed(message)
+                    proc.kill(r.child)
+                    _append(r.item.path + ".log", message + "\n")
+                    _show-end(r.item)
+                    list.remove-at(running, i)
                 case _Poll.Line(value)
                     _append(r.item.path + ".log", value + "\n")
                     i = i + 1
@@ -219,23 +226,34 @@ word _schedule(items: List<Item>, runner: List<String>, jobs: Int) -> Unit
         if list.length(running) > 0
             duration.sleep(duration.from-milliseconds(50)) catch problem
                 console.err("note: " + error.message(problem))
+    stop
 
 word _summary(items: List<Item>) -> Int
     print("summary:")
     var all-review = true
     var any-blocked = false
+    var any-lost = false
     for item in items
         let shown = _state(item.path)
-        if shown.reason == ""
+        var reason = shown.reason
+        if shown.status != "review" and shown.status != "blocked"
+            let last = _last-line(item.path + ".log")
+            if last != ""
+                reason = last
+        if reason == ""
             print(item.name + ": " + shown.status)
         else
-            print(item.name + ": " + shown.status + " - " + shown.reason)
+            print(item.name + ": " + shown.status + " - " + reason)
         if shown.status != "review"
             all-review = false
         if shown.status == "blocked"
             any-blocked = true
+        elif shown.status != "review"
+            any-lost = true
     if all-review
         0
+    elif any-lost
+        1
     elif any-blocked
         2
     else
@@ -247,5 +265,9 @@ word run(folder: String, jobs: Int) -> Int
     if list.length(items) == 0
         print("no tasks to run")
         return 0
-    _schedule(items, _runner(), jobs)
-    _summary(items)
+    let stopped = _schedule(items, _runner(), jobs)
+    let status = _summary(items)
+    if stopped
+        1
+    else
+        status

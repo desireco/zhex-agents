@@ -17,6 +17,7 @@ word test-parse-and-defaults()
     check.equal(job.permissions, "refuse")
     check.equal(job.step-limit, 5)
     check.equal(job.attempts, 0)
+    check.equal(job.reason, "")
     check.equal(job.body, "Do it.\n---\nstatus: not a field")
 
 word test-only-named-lines-change()
@@ -28,6 +29,11 @@ word test-quoted-values-come-back()
     let reason = "a: \"b\"\n--- c\\d"
     let after = task.with-fields(sample, {"session": task.quoted(reason) try}) try
     check.equal((task.parse(after) try).session, reason)
+
+word test-reason-is-read()
+    let reason = "a: \"b\"\n--- c\\d"
+    let after = task.with-fields(sample, {"reason": task.quoted(reason) try}) try
+    check.equal((task.parse(after) try).reason, reason)
 
 word test-windows-line-ends()
     let job = task.parse(text.replace(sample, "\n", "\r\n")) try

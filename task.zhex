@@ -18,6 +18,7 @@ type Task = record
     step-limit: Int
     session: String
     attempts: Int
+    reason: String
     body: String
 
 type _Parts = record
@@ -46,6 +47,7 @@ word parse(contents: String) -> Task
         step-limit: _number(fields, "step-limit", 5, 1) try,
         session: _get(fields, "session", ""),
         attempts: _number(fields, "attempts", 0, 0) try,
+        reason: _get(fields, "reason", ""),
         body: parts.body)
     if task.status == ""
         return err(_invalid("the task has no status"))

@@ -58,12 +58,14 @@ word field(path: String, name: String) -> String
             return text.trim(text.slice(line, text.length(name) + 1))
     "(missing)"
 
-word run-many(folder: String, jobs: String = "") -> process.ProcessResult
-    let runner = runner-command() try
+word run-many-runner(folder: String, jobs: String, runner: String) -> process.ProcessResult
     let argv: List<String> = [zhex(), "run", repo() try + "/many.zhex", folder]
     if jobs != ""
         list.append(argv, jobs)
     process.run(argv, process.ProcessOptions(env: {"RUNNER": runner})) try
+
+word run-many(folder: String, jobs: String = "") -> process.ProcessResult
+    run-many-runner(folder, jobs, runner-command() try) try
 
 word start-many(folder: String, jobs: String, pidfile: String) -> Proc
     let runner = runner-command() try
@@ -221,6 +223,26 @@ word test-max-jobs()
     let _code = proc.wait(many) try
     wait-gone(pids, 2000) try
 
+word test-busy-worktree-does-not-hold-up()
+    let root = scratch(2) try
+    defer clean(root)
+    let tasks = root + "/tasks"
+    let a = write-task(tasks, "a.md", root + "/work1", "chatter, done") try
+    let b = write-task(tasks, "b.md", root + "/work1", "x, x, done") try
+    let c = write-task(tasks, "c.md", root + "/work2", "done") try
+    let result = run-many(tasks, "2") try
+    check.equal(result.exit-code, 0)
+    check.equal(field(a, "status") try, "review")
+    check.equal(field(b, "status") try, "review")
+    check.equal(field(c, "status") try, "review")
+    let out = result.stdout
+    let started-c = text.index-of(out, "start c.md")
+    let ended-a = text.index-of(out, "end a.md")
+    let started-b = text.index-of(out, "start b.md")
+    check.true(started-c >= 0 and ended-a >= 0 and started-b >= 0, out)
+    check.true(started-c < ended-a, "c starts while a holds the worktree: " + out)
+    check.true(ended-a < started-b, "b waits for a: " + out)
+
 word test-same-worktree()
     let root = scratch(1) try
     defer clean(root)
@@ -245,15 +267,45 @@ word test-outcomes()
     let blocked = write-task(tasks, "blocked.md", root + "/work2", "blocked") try
     let failed = write-task(tasks, "failed.md", root + "/work3", "crash") try
     let result = run-many(tasks, "3") try
-    check.equal(result.exit-code, 2)
+    check.equal(result.exit-code, 1)
     check.equal(field(done, "status") try, "review")
     check.equal(field(blocked, "status") try, "blocked")
     check.true(text.index-of(result.stdout, "done.md: review") >= 0, result.stdout)
     check.true(text.index-of(result.stdout, "blocked.md: blocked") >= 0, result.stdout)
     check.true(text.index-of(result.stdout, "which key") >= 0, result.stdout)
-    check.true(text.index-of(result.stdout, "failed.md: building") >= 0, result.stdout)
+    check.true(text.index-of(result.stdout, "failed.md: building - ") >= 0, result.stdout)
+    check.true(text.index-of(result.stdout, "acp-agent-exit") >= 0, result.stdout)
     let log = file.read(failed + ".log") try
     check.true(text.index-of(log, "acp-agent-exit") >= 0, log)
+
+word test-blocked-only-exit()
+    let root = scratch(1) try
+    defer clean(root)
+    let tasks = root + "/tasks"
+    write-task(tasks, "blocked.md", root + "/work1", "blocked") try
+    let result = run-many(tasks, "1") try
+    check.equal(result.exit-code, 2)
+    check.true(text.index-of(result.stdout, "blocked.md: blocked - which key") >= 0, result.stdout)
+
+word test-read-error-ends-task()
+    let root = scratch(2) try
+    defer clean(root)
+    let tasks = root + "/tasks"
+    let bad = write-task(tasks, "bad.md", root + "/work1", "done") try
+    let good = write-task(tasks, "good.md", root + "/work2", "done") try
+    let script = root + "/runner.sh"
+    let body = "#!/bin/sh\ncase \"$1\" in\n  *bad.md)\n    head -c 1100000 /dev/zero | tr '\\0' 'x'\n    echo\n    sleep 2\n    ;;\n  *)\n    exec " + zhex() + " run " + repo() try + "/runner.zhex \"$1\"\n    ;;\nesac\n"
+    file.write(body, script) try
+    let started = instant.now()
+    let result = run-many-runner(tasks, "2", "sh " + script) try
+    let elapsed = duration.to-milliseconds(duration.between(started, instant.now()))
+    check.equal(result.exit-code, 1)
+    check.equal(field(good, "status") try, "review")
+    check.true(elapsed < 1500, "a read error ends the bad task at once: " + elapsed + " ms")
+    let log = file.read(bad + ".log") try
+    check.true(text.index-of(log, "proc.read-line") >= 0, log)
+    check.true(text.index-of(result.stdout, "bad.md: next - ") >= 0, result.stdout)
+    check.true(text.index-of(result.stdout, "proc.read-line") >= 0, result.stdout)
 
 word test-not-a-task()
     let root = scratch(0) try
@@ -266,22 +318,29 @@ word test-not-a-task()
     check.true(text.index-of(result.stdout, "no tasks to run") >= 0, result.stdout)
 
 word test-interrupt-and-continue()
-    let root = scratch(1) try
+    let root = scratch(2) try
     defer clean(root)
     let tasks = root + "/tasks"
+    let blocked = write-task(tasks, "blocked.md", root + "/work2", "blocked") try
     let path = write-task(tasks, "work.md", root + "/work1", "silent") try
     let pidfile = root + "/many.pid"
-    let many = start-many(tasks, "1", pidfile) try
+    let many = start-many(tasks, "2", pidfile) try
     defer proc.kill(many)
+    wait-status(blocked, "blocked", 4000) try
     wait-status(path, "building", 4000) try
     wait-file(root + "/work1/taken", 4000) try
     let pid = wait-file(pidfile, 4000) try
     let pids = descendants(pid) try
     check.true(list.length(pids) >= 2, "the runner and its agent are running")
     kill-int(pid) try
-    let _out = drain(many, 200) try
+    let out = drain(many, 200) try
     let code = proc.wait(many) try
-    check.true(code != 0, "an interrupted run is not a success")
+    check.equal(code, 1)
+    let summary-at = text.index-of(out, "summary:")
+    check.true(summary-at >= 0, out)
+    let tail = text.slice(out, summary-at)
+    check.true(text.index-of(tail, "blocked.md: blocked") >= 0, tail)
+    check.true(text.index-of(tail, "work.md: building") >= 0, tail)
     check.equal(field(path, "status") try, "building")
     wait-gone(pids, 2000) try
     let contents = file.read(path) try

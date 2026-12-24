@@ -48,9 +48,9 @@ zhex run many.zhex tasks 4
 
 It takes the `*.md` task files in the folder whose status is `next` or `building`, and runs at most `jobs` at a time, two by default. Each task is one ordinary run of `runner.zhex` in its own process, so one failure does not stop the others. What a run prints, on both streams, goes to `<task>.log` beside the task file (`task.md.log` for `task.md`). The command is `zhex run runner.zhex`; set `RUNNER` to replace it, split on spaces, for a compiled runner.
 
-Tasks start by `priority`, lowest number first, tasks without one last, then by file name. Two tasks with the same worktree never run at once, however the folder is spelled: the second waits. Each task starts at most once in one call. A Markdown file that is not a task is named and skipped.
+Tasks start by `priority`, lowest number first, tasks without one last, then by file name. Two tasks with the same worktree never run at once, however the folder is spelled: the second waits, while the first waiting task whose worktree is free starts. Each task starts at most once in one call. A Markdown file that is not a task is named and skipped.
 
-It prints a line when a task starts and when it ends, then a summary with each task's status and reason, read from the task files. The exit status is 0 when every task is in `review`, 2 when some are blocked, and 1 when some could not go on. With no task to run it says so and exits 0. Ctrl-C stops the running tasks and their agents and leaves them `building`, so the next call continues them.
+It prints a line when a task starts and when it ends, then a summary with each task's status and reason. A blocked task's reason comes from the task file; one that could not go on shows the last line of its log. The exit status is 0 when every task is in `review`, 1 when some could not go on even if another is blocked, and 2 when some are blocked and none could not go on. With no task to run it says so and exits 0. Ctrl-C stops the running tasks and their agents and leaves them `building`, so the next call continues them.
 
 ## The task file
 

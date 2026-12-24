@@ -1,6 +1,6 @@
 # Run several tasks: zhex run many.zhex <folder> [jobs]
-# Exit status: 0 when every task is review, 2 when some are blocked, 1 when
-# some could not go on.
+# Exit status: 0 when every task is review, 1 when some could not go on even
+# if another is blocked, 2 when some are blocked and none could not go on.
 
 use pool
 
