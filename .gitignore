@@ -1,3 +1,6 @@
 *.lock
 *.next
 /task.md
+.env
+.env.*
+!.env.example

@@ -142,6 +142,10 @@ The runner is not a sandbox. The agent runs as you, and `permissions` only answe
 - `task.zhex` — reading and changing the task file.
 - `turn.zhex` — one turn with an agent.
 
+## Keys
+
+Keys for model services go in `.env`, which git ignores. Copy `.env.example` to start. Nothing reads it yet: it is for the API executor.
+
 ## Tests
 
 The tests use a scripted agent, so they need no network and no account. They do need git, `ps`, `kill`, and `mktemp`.
