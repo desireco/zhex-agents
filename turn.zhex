@@ -47,7 +47,20 @@ word ask(started: Open, setup: Setup, instruction: String) -> String
         return err(_timeout("ran longer than", setup.timeout-ms))
     if result.stop-reason != "end_turn"
         return err(error.new("turn-failed", "the turn ended with \"" + result.stop-reason + "\""))
-    buffer.to-text(watch.reply) try
+    _tidy(buffer.to-text(watch.reply) try)
+
+# Every tool call leaves a line break, so a busy turn has long blank runs.
+## > _tidy("\n\n\nLooking.\n\n\n\nFixed.\n\ndone\n") |> text.split("\n") |> text.join("/")
+## Looking.//Fixed.//done
+word _tidy(reply: String) -> String
+    let kept: List<String> = []
+    var blank = false
+    for line in text.split(text.trim(reply), "\n")
+        let empty = text.trim(line) == ""
+        if not (empty and blank)
+            list.append(kept, line)
+        blank = empty
+    text.join(kept, "\n")
 
 word _timeout(what: String, limit-ms: Int) -> Error
     error.new("turn-timeout", "the turn " + what + " " + limit-ms + " ms")
