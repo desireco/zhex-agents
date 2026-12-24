@@ -1,0 +1,577 @@
+# A coding agent of our own: one bash tool, a conversation the model may edit,
+# a meter after every turn, and commands confined by bwrap by default.
+
+use endpoint
+use executor
+use prompt
+use std/process
+
+## Settings for a harness executor. `sessions` is the folder that holds new
+## session folders; "" uses the endpoint setup's folder, or
+## $HOME/.zhex-agents/zhex-sessions when that is empty. `turns`, `run-tokens`
+## and `max-cost` (billionths of a dollar, 0 for none) limit a session.
+## `confine` runs commands under bwrap; `writable` adds writable folders and
+## `hidden` adds folders or files commands cannot read.
+type Settings = record
+    sessions: String = ""
+    turns: Int = 100
+    run-tokens: Int = 200_000
+    max-cost: Int = 0
+    confine: Bool = true
+    writable: List<String> = []
+    hidden: List<String> = []
+
+type _Meter = record
+    turn: Int = 0
+    tokens: Int = 0
+    cost: Int = 0
+    elapsed-ms: Int = 0
+
+type _Sent = choice
+    Got(reply: executor.Reply)
+    Refused
+
+type _Value = choice
+    Value(text: String)
+    Problem(text: String)
+
+type _Edit = record
+    messages: List<endpoint.Message>
+    raw: String
+    edited: Bool
+
+const _output-limit = 20_000
+const _default-timeout = 120
+const _max-timeout = 3600
+
+## An executor that edits files, runs bash in folder, and keeps its session in
+## a folder of its own. setup gives the model service and its key.
+word new(setup: endpoint.Setup, settings: Settings) -> executor.Executor
+    let open = _open(setup, settings, _, _)
+    executor.Executor(setup.name, true, open)
+
+word _open(setup: endpoint.Setup, settings: Settings, session: String, folder: String) -> Result<executor.Talk, Error>
+    if settings.confine and not _bwrap-available()
+        return err(error.new("not-confined", "bwrap is needed to confine commands; install bubblewrap or set confine to false"))
+    let home = _session-folder(setup, settings, session) try
+    _prepare(home) try
+    let transcript = file.join(home, "transcript.json")
+    if not file.exists(transcript)
+        let text = text.replace(prompt.system, "{transcript_path}", transcript)
+        let messages: List<endpoint.Message> = [endpoint.Message(role: "system", content: text)]
+        _save-all(home, messages, _Meter()) try
+    else
+        let raw = file.read(transcript) catch ""
+        let messages = _load-messages(home) try
+        let repaired = _repair(messages)
+        let invalid = match _try-load(raw)
+            case Option.Some(_)
+                false
+            case Option.None
+                true
+        if invalid
+            list.append(repaired, _note("[harness] transcript.json was not valid, so the last good version was restored."))
+        _save-transcript(home, repaired) try
+        _save-last-good(home, repaired) try
+        if not file.exists(file.join(home, "meter.json"))
+            _save-meter(home, _Meter()) try
+    let say = _say(setup, settings, home, folder, _, _)
+    let close = _close(_)
+    ok(executor.Talk(home, say, close))
+
+word _session-folder(setup: endpoint.Setup, settings: Settings, session: String) -> String
+    if session != ""
+        return session
+    let root = _sessions-root(setup, settings) try
+    file.make-folder(root, true) catch problem
+        return err(error.new("harness", "cannot make the session folder: " + error.message(problem)))
+    let id = random.uuid() catch problem
+        return err(error.new("harness", "cannot make a session id: " + error.message(problem)))
+    file.join(root, id)
+
+word _sessions-root(setup: endpoint.Setup, settings: Settings) -> String
+    if settings.sessions != ""
+        return settings.sessions
+    if setup.folder != ""
+        return setup.folder
+    match env.get("HOME")
+        case Option.Some(home)
+            if home != ""
+                return file.join(home, ".zhex-agents/zhex-sessions")
+        case Option.None
+            pass
+    return err(error.new("harness", "set HOME or settings.sessions"))
+
+word _bwrap-available() -> Bool
+    let result = process.run(["bwrap", "--version"], process.ProcessOptions(timeout-ms: 5000)) catch problem
+        return false
+    result.exit-code == 0
+
+word _prepare(home: String) -> Result<Unit, Error>
+    file.make-folder(home, true) try
+    _make-folders(home) try
+    ok()
+
+word _make-folders(home: String) -> Result<Unit, Error>
+    file.make-folder(file.join(home, "outputs"), true) try
+    file.make-folder(file.join(home, "tmp/.cache/go-build"), true) try
+    let placeholder = file.join(home, ".hidden-file")
+    if not file.exists(placeholder)
+        file.write-private("", placeholder) try
+    file.set-mode(placeholder, 0o000) try
+    ok()
+
+word _close(reason: String) -> Unit
+    pass
+
+word _note(content: String) -> endpoint.Message
+    endpoint.Message(role: "user", content: content)
+
+word _write-whole(path: String, content: String) -> Result<Unit, Error>
+    let next = path + ".next"
+    file.write-private(content, next) try
+    file.sync(next) try
+    file.move(next, path, true) try
+    file.sync(file.directory-of(path)) try
+    ok()
+
+word _save-transcript(home: String, messages: List<endpoint.Message>) -> Result<Unit, Error>
+    _write-whole(file.join(home, "transcript.json"), json.encode(messages) try) try
+    ok()
+
+word _save-last-good(home: String, messages: List<endpoint.Message>) -> Result<Unit, Error>
+    _write-whole(file.join(home, "last-good.json"), json.encode(messages) try) try
+    ok()
+
+word _save-meter(home: String, meter: _Meter) -> Result<Unit, Error>
+    _write-whole(file.join(home, "meter.json"), json.encode(meter) try) try
+    ok()
+
+word _save-all(home: String, messages: List<endpoint.Message>, meter: _Meter) -> Result<Unit, Error>
+    _save-transcript(home, messages) try
+    _save-last-good(home, messages) try
+    _save-meter(home, meter) try
+    ok()
+
+word _decode-messages(raw: String) -> List<endpoint.Message>
+    let empty: List<endpoint.Message> = []
+    let messages = json.decode(raw, empty) catch problem
+        return err(error.new("transcript-invalid", error.message(problem)))
+    for message in messages
+        if not list.contains(["system", "user", "assistant", "tool"], message.role)
+            return err(error.new("transcript-invalid", "unknown message role " + message.role))
+    messages
+
+word _try-load(raw: String) -> Option<List<endpoint.Message>>
+    let loaded = _decode-messages(raw) catch problem
+        return Option.None
+    Option.Some(loaded)
+
+word _load-last-good(home: String) -> List<endpoint.Message>
+    let path = file.join(home, "last-good.json")
+    let raw = file.read(path) catch problem
+        return err(error.new("transcript-invalid", "cannot read the last good transcript: " + error.message(problem)))
+    _decode-messages(raw) try
+
+word _load-messages(home: String) -> List<endpoint.Message>
+    let path = file.join(home, "transcript.json")
+    let raw = file.read(path) catch problem
+        return _load-last-good(home) try
+    let loaded = _decode-messages(raw) catch problem
+        return _load-last-good(home) try
+    loaded
+
+word _repair(messages: List<endpoint.Message>) -> List<endpoint.Message>
+    var last = -1
+    for i in range(0, list.length(messages))
+        if messages[i].role == "assistant" and list.length(messages[i].tool-calls) > 0
+            last = i
+    if last < 0
+        return messages
+    let answered: Set<String> = set.new()
+    var i = last + 1
+    while i < list.length(messages)
+        if messages[i].role == "tool"
+            set.add(answered, messages[i].tool-call-id)
+        i = i + 1
+    for call in messages[last].tool-calls
+        if not set.contains(answered, call.id)
+            list.append(messages, endpoint.Message(role: "tool", content: "[no result: the program stopped]", tool-call-id: call.id))
+    messages
+
+word _load-meter(home: String) -> _Meter
+    let path = file.join(home, "meter.json")
+    if not file.exists(path)
+        return _Meter()
+    let raw = file.read(path) catch ""
+    if raw == ""
+        return _Meter()
+    json.decode(raw, _Meter()) catch _Meter()
+
+word _over-limit(settings: Settings, meter: _Meter) -> String
+    if settings.turns > 0 and meter.turn >= settings.turns
+        return "turn limit " + settings.turns
+    if settings.run-tokens > 0 and meter.tokens >= settings.run-tokens
+        return "token limit " + settings.run-tokens
+    if settings.max-cost > 0 and meter.cost >= settings.max-cost
+        return "cost limit " + settings.max-cost
+    ""
+
+word _elapsed(started: Instant) -> Int
+    duration.to-milliseconds(duration.between(started, instant.now()))
+
+word _before-call(home: String, transcript: String, last-written: String, messages: List<endpoint.Message>, edited: Bool) -> _Edit
+    let on-disk = file.read(transcript) catch ""
+    if on-disk == last-written
+        return _Edit(messages, last-written, edited)
+    match _try-load(on-disk)
+        case Option.Some(loaded)
+            _Edit(loaded, on-disk, true)
+        case Option.None
+            list.append(messages, _note("[harness] transcript.json was not valid, so the last good version was restored."))
+            _save-transcript(home, messages) try
+            _save-last-good(home, messages) try
+            _Edit(messages, file.read(transcript) catch "", false)
+
+word _after-tools(home: String, transcript: String, last-written: String, messages: List<endpoint.Message>, results: List<endpoint.Message>, edited: Bool) -> _Edit
+    let on-disk = file.read(transcript) catch ""
+    if on-disk == last-written
+        return _Edit(messages, last-written, edited)
+    match _try-load(on-disk)
+        case Option.Some(loaded)
+            list.append-all(loaded, results)
+            _Edit(loaded, on-disk, true)
+        case Option.None
+            list.append(messages, _note("[harness] transcript.json was not valid, so the last good version was restored."))
+            _Edit(messages, last-written, false)
+
+word _say(setup: endpoint.Setup, settings: Settings, home: String, work: String, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+    let transcript = file.join(home, "transcript.json")
+    var messages = _load-messages(home) try
+    messages = _repair(messages)
+    if words != ""
+        list.append(messages, _note(words))
+    _save-transcript(home, messages) try
+    _save-last-good(home, messages) try
+    var last-written = file.read(transcript) catch ""
+    var meter = _load-meter(home)
+    let started = instant.now()
+    let base-ms = meter.elapsed-ms
+    let tools = _tools()
+    var edited = false
+    while true
+        let reason = _over-limit(settings, meter)
+        if reason != ""
+            return err(error.new("limit-reached", reason))
+        let before = _before-call(home, transcript, last-written, messages, edited) try
+        messages = before.messages
+        last-written = before.raw
+        edited = before.edited
+        let sent = _send(setup, messages, tools, edited, home) try
+        var reply = executor.Reply("")
+        match sent
+            case _Sent.Refused
+                messages = _load-last-good(home) try
+                list.append(messages, _note("[harness] the service refused the edited conversation, so the last good version was restored."))
+                _save-transcript(home, messages) try
+                _save-last-good(home, messages) try
+                last-written = file.read(transcript) catch ""
+                edited = false
+                continue
+            case _Sent.Got(value)
+                reply = value
+        edited = false
+        meter = _Meter(
+            turn: meter.turn + 1,
+            tokens: meter.tokens + reply.tokens,
+            cost: meter.cost + _parse-cost(reply.cost),
+            elapsed-ms: meter.elapsed-ms)
+        list.append(messages, endpoint.Message(role: "assistant", content: reply.words, tool-calls: reply.tool-calls))
+        _save-transcript(home, messages) try
+        last-written = file.read(transcript) catch ""
+        if list.length(reply.tool-calls) == 0
+            meter = _Meter(turn: meter.turn, tokens: meter.tokens, cost: meter.cost, elapsed-ms: base-ms + _elapsed(started))
+            list.append(messages, _note(_meter-line(meter, reply.tokens)))
+            _save-transcript(home, messages) try
+            _save-last-good(home, messages) try
+            _save-meter(home, meter) try
+            return ok(executor.Reply(reply.words, "done", reply.tokens, reply.cost))
+        let results: List<endpoint.Message> = []
+        var call-index = 0
+        for call in reply.tool-calls
+            call-index = call-index + 1
+            let result = _run-tool(call, setup, settings, home, work, meter.turn, call-index)
+            let tool-message = endpoint.Message(role: "tool", content: result, tool-call-id: call.id)
+            list.append(messages, tool-message)
+            list.append(results, tool-message)
+        let after = _after-tools(home, transcript, last-written, messages, results, edited)
+        messages = after.messages
+        last-written = after.raw
+        edited = after.edited
+        meter = _Meter(turn: meter.turn, tokens: meter.tokens, cost: meter.cost, elapsed-ms: base-ms + _elapsed(started))
+        list.append(messages, _note(_meter-line(meter, reply.tokens)))
+        _save-transcript(home, messages) try
+        if not edited
+            _save-last-good(home, messages) try
+        _save-meter(home, meter) try
+        last-written = file.read(transcript) catch ""
+    return err(error.new("harness", "unreachable"))
+
+word _send(setup: endpoint.Setup, messages: List<endpoint.Message>, tools: List<endpoint.Tool>, edited: Bool, home: String) -> _Sent
+    let reply = endpoint.send(setup, messages, tools) catch problem
+        if edited and (error.code(problem) == "endpoint" or error.code(problem) == "too-long")
+            return _Sent.Refused
+        return err(problem)
+    _Sent.Got(reply)
+
+word _tools() -> List<endpoint.Tool>
+    let schema = "{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"},\"timeout_s\":{\"type\":\"integer\",\"description\":\"seconds before the command is killed\"}},\"required\":[\"command\"],\"additionalProperties\":false}"
+    let description = "Run a bash command in the worktree. Returns combined stdout and stderr and the exit status. The command is killed after timeout_s seconds (default 120, at most 3600)."
+    [endpoint.Tool(name: "bash", description: description, parameters: schema)]
+
+word _command-value(value: Json) -> _Value
+    match value
+        case Json.Text(shown)
+            _Value.Value(shown)
+        case _
+            _Value.Problem("bash: missing or invalid command; nothing was run")
+
+word _command-arg(doc: Json) -> _Value
+    match json.field(doc, "command")
+        case Option.Some(value)
+            _command-value(value)
+        case Option.None
+            _Value.Problem("bash: missing or invalid command; nothing was run")
+
+word _timeout-value(value: Json) -> _Value
+    match value
+        case Json.Number(literal)
+            let seconds = text.to-int(literal) catch -1
+            if seconds < 1 or seconds > _max-timeout
+                _Value.Problem("bash: timeout_s must be a whole number from 1 to 3600; nothing was run")
+            else
+                _Value.Value(int.to-string(seconds))
+        case _
+            _Value.Problem("bash: timeout_s must be a whole number from 1 to 3600; nothing was run")
+
+word _timeout-arg(doc: Json) -> _Value
+    match json.field(doc, "timeout_s")
+        case Option.None
+            _Value.Value(int.to-string(_default-timeout))
+        case Option.Some(value)
+            _timeout-value(value)
+
+word _run-tool(call: executor.ToolCall, setup: endpoint.Setup, settings: Settings, home: String, work: String, turn: Int, index: Int) -> String
+    if call.name != "bash"
+        return "unknown tool " + call.name + "; nothing was run"
+    let doc = json.parse(call.arguments) catch problem
+        return "bash: arguments are not valid JSON (" + error.message(problem) + "); nothing was run"
+    let command = match _command-arg(doc)
+        case _Value.Value(shown)
+            shown
+        case _Value.Problem(problem)
+            return problem
+    let timeout-text = match _timeout-arg(doc)
+        case _Value.Value(shown)
+            shown
+        case _Value.Problem(problem)
+            return problem
+    let timeout = text.to-int(timeout-text) catch (_default-timeout)
+    let output-path = file.join(home, "outputs/t" + turn + "_c" + index + ".txt")
+    let argv = _argv(settings, setup, home, work, command)
+    let environment = _environment(setup)
+    let options = process.ProcessOptions(
+        workdir: work,
+        timeout-ms: timeout * 1000,
+        merge-stderr: true,
+        max-bytes: 64_000_000,
+        inherit-env: false,
+        env: environment)
+    let result = process.run(argv, options) catch problem
+        return "bash: could not run the command: " + error.message(problem)
+    file.write(result.stdout, output-path) catch problem
+        console.err("note: could not save output: " + error.message(problem))
+    let shown = _shown-output(result.stdout, output-path)
+    let status = if result.timed-out
+        "[killed after " + timeout + " s]"
+    else
+        "[exit " + result.exit-code + ", " + _seconds(result.duration-ms) + " s]"
+    if text.trim(shown) == ""
+        return status
+    _trim-end-newlines(shown) + "\n" + status
+
+word _seconds(ms: Int) -> String
+    int.to-string(ms / 1000) + "." + int.to-string((ms % 1000) / 100)
+
+word _trim-end-newlines(shown: String) -> String
+    var out = shown
+    while text.length(out) > 0 and text.ends-with(out, "\n")
+        out = text.slice(out, 0, text.length(out) - 1)
+    out
+
+word _shown-output(output: String, path: String) -> String
+    if text.length(output) <= _output-limit
+        return output
+    let head = _output-limit / 2
+    let tail = _output-limit - head
+    let removed = text.length(output) - head - tail
+    text.slice(output, 0, head) + "\n…[" + removed + " chars truncated; full output: " + path + "]…\n" + text.slice(output, text.length(output) - tail)
+
+word _argv(settings: Settings, setup: endpoint.Setup, home: String, work: String, command: String) -> List<String>
+    if not settings.confine
+        return ["bash", "-c", command]
+    let argv: List<String> = [
+        "bwrap",
+        "--die-with-parent",
+        "--new-session",
+        "--unshare-pid",
+        "--unshare-ipc",
+        "--ro-bind", "/", "/",
+        "--dev", "/dev",
+        "--proc", "/proc",
+        "--bind", file.join(home, "tmp"), "/tmp",
+        "--bind", work, work,
+        "--bind", home, home
+    ]
+    for folder in settings.writable
+        if file.exists(folder)
+            list.append(argv, "--bind")
+            list.append(argv, folder)
+            list.append(argv, folder)
+    _hidden-args(argv, settings, home)
+    list.append(argv, "--chdir")
+    list.append(argv, work)
+    list.append(argv, "bash")
+    list.append(argv, "-c")
+    list.append(argv, command)
+    argv
+
+word _default-hidden() -> List<String>
+    [".ssh", ".gnupg", ".aws", ".config/gh", ".codex", ".claude", ".local/share/opencode"]
+
+word _cwd() -> String
+    let result = process.run(["pwd"], process.ProcessOptions(timeout-ms: 5000)) catch problem
+        return "."
+    text.trim(result.stdout)
+
+word _is-folder(path: String) -> Bool
+    let names = file.list(path) catch problem
+        return false
+    true
+
+word _append-suffixes(paths: List<String>, home-dir: String) -> Unit
+    for suffix in _default-hidden()
+        list.append(paths, file.join(home-dir, suffix))
+
+word _append-home-hidden(paths: List<String>) -> Unit
+    match env.get("HOME")
+        case Option.Some(home-dir)
+            if home-dir != ""
+                _append-suffixes(paths, home-dir)
+        case Option.None
+            pass
+
+word _hidden-args(argv: List<String>, settings: Settings, home: String) -> Unit
+    let paths: List<String> = []
+    _append-home-hidden(paths)
+    list.append(paths, file.join(_cwd(), ".env"))
+    for path in settings.hidden
+        list.append(paths, path)
+    let seen: Set<String> = set.new()
+    let placeholder = file.join(home, ".hidden-file")
+    for path in paths
+        if file.exists(path) and not set.contains(seen, path)
+            set.add(seen, path)
+            if _is-folder(path)
+                list.append(argv, "--tmpfs")
+                list.append(argv, path)
+            else
+                list.append(argv, "--ro-bind")
+                list.append(argv, placeholder)
+                list.append(argv, path)
+
+word _environment(setup: endpoint.Setup) -> Map<String, String>
+    let out: Map<String, String> = {}
+    for key, value in env.all()
+        if setup.key-name == "" or key != setup.key-name
+            map.put(out, key, value)
+    map.put(out, "XDG_CACHE_HOME", "/tmp/.cache")
+    map.put(out, "GOCACHE", "/tmp/.cache/go-build")
+    out
+
+word _digits-only(shown: String) -> String
+    var out = ""
+    for i in range(0, text.length(shown))
+        let code = text.code-at(shown, i)
+        if code >= 48 and code <= 57
+            out = out + text.slice(shown, i, i + 1)
+    out
+
+word _pow10(power: Int) -> Int
+    var out = 1
+    for i in range(0, power)
+        out = out * 10
+    out
+
+word _parse-cost(raw: String) -> Int
+    let shown = text.trim(raw)
+    if shown == ""
+        return 0
+    var sign = 1
+    var start = 0
+    if text.starts-with(shown, "-")
+        sign = -1
+        start = 1
+    elif text.starts-with(shown, "+")
+        start = 1
+    let low = text.lower(text.slice(shown, start))
+    let e-at = text.index-of(low, "e")
+    let mantissa = if e-at >= 0
+        text.slice(low, 0, e-at)
+    else
+        low
+    let exponent = if e-at >= 0
+        text.to-int(text.slice(low, e-at + 1)) catch 0
+    else
+        0
+    let dot = text.index-of(mantissa, ".")
+    let whole = if dot >= 0
+        text.slice(mantissa, 0, dot)
+    else
+        mantissa
+    let frac = if dot >= 0
+        text.slice(mantissa, dot + 1)
+    else
+        ""
+    let digits = _digits-only(whole + frac)
+    if digits == ""
+        return 0
+    let value = text.to-int(digits) catch 0
+    if value == 0
+        return 0
+    let power = 9 - text.length(frac) + exponent
+    let scaled = if power >= 0
+        value * _pow10(power)
+    else
+        let divisor = _pow10(0 - power)
+        (value + divisor / 2) / divisor
+    sign * scaled
+
+word _format-cost(cost: Int) -> String
+    let sign = if cost < 0
+        "-"
+    else
+        ""
+    let abs = if cost < 0
+        0 - cost
+    else
+        cost
+    let dollars = abs / 1_000_000_000
+    let frac = abs % 1_000_000_000
+    sign + "$" + dollars + "." + text.pad-left(int.to-string(frac), 9, "0")
+
+word _minutes(ms: Int) -> String
+    int.to-string(ms / 60_000) + "." + int.to-string((ms % 60_000) / 6000)
+
+word _meter-line(meter: _Meter, context: Int) -> String
+    "[meter] turn " + meter.turn + " | context " + context + " tokens | total " + meter.tokens + " tokens | cost " + _format-cost(meter.cost) + " | " + _minutes(meter.elapsed-ms) + " min"

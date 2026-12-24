@@ -3,7 +3,9 @@
 # after every step.
 
 use checks
+use endpoint
 use executor
+use harness
 use known
 use task
 
@@ -59,7 +61,7 @@ word _steps(path: String, job: task.Task, folder: String, given: Option<executor
         case Option.Some(value)
             value
         case Option.None
-            known.agent(job.agent, job.timeout-ms) try
+            _named-agent(job) try
     if not who.edits-files
         return err(_cannot-edit(who))
     let talk = executor.open(who, job.session, folder) try
@@ -91,6 +93,22 @@ word _steps(path: String, job: task.Task, folder: String, given: Option<executor
     else
         "step limit: " + failed
     _finish(path, Outcome("blocked", reason)) try
+
+word _named-agent(job: task.Task) -> executor.Executor
+    if job.agent == "zhex"
+        return _zhex-agent(job)
+    known.agent(job.agent, job.timeout-ms) try
+
+word _zhex-agent(job: task.Task) -> executor.Executor
+    let setup = endpoint.Setup(
+        name: "zhex",
+        address: "https://openrouter.ai/api/v1",
+        model: job.model,
+        key-name: "OPENROUTER_API_KEY",
+        folder: "",
+        timeout-ms: job.timeout-ms)
+    let settings = harness.Settings(confine: job.confine != "off")
+    harness.new(setup, settings)
 
 # What the agent is told after a failed check.
 word _feedback(body: String, verdict: checks.Verdict) -> String
