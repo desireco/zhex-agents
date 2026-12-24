@@ -39,18 +39,14 @@ word _body(work: Job) -> String
         list.append(lines, "- " + command)
     text.trim(text.join(lines, "\n"))
 
-word _new(work: Job, body: String) -> String
-    let fields = {
-        "title": task.quoted(work.name) try,
-        "status": "next",
-        "workdir": task.quoted(work.workdir) try,
+word _settings(work: Job) -> Map<String, String>
+    {
         "agent": task.quoted(work.agent) try,
         "model": task.quoted(work.model) try,
         "thinking": task.quoted(work.thinking) try,
         "permissions": task.quoted(work.permissions) try,
         "step-limit": int.to-string(work.step-limit)
     }
-    task.with-fields("---\n---\n\n" + body + "\n", fields) try
 
 const _feedback = "\n\n## Feedback\n\n> "
 
@@ -65,10 +61,12 @@ word _matches(saved: String, body: String) -> Bool
             return false
     true
 
-word _check(path: String, contents: String, workdir: String, body: String) -> task.Task
+word _check(path: String, contents: String, workdir: String, body: String, who: String) -> task.Task
     let saved = task.parse(contents) try
     if saved.workdir != workdir or not _matches(saved.body, body)
         return err(error.new("job-mismatch", path + " has a different instruction, checks or workdir"))
+    if saved.session != "" and saved.agent != who
+        return err(error.new("job-mismatch", path + " has a session with a different agent"))
     if not list.contains(["next", "building", "review", "blocked"], saved.status)
         return err(error.new("job-status", path + " has status " + saved.status))
     saved
@@ -77,25 +75,72 @@ type _File = record
     path: String
     body: String
     saved: task.Task
-    create: String = ""
+    original: String = ""
+    updated: String = ""
 
-# Check the whole batch before creating any ready tasks.
-word _prepare(context: agent.Context, item: agent.Item, work: Job) -> _File
+# Quote findings so a pasted Done when list cannot add commands.
+word _findings(saved: task.Task, body: String, words: String) -> String
+    if not _finished(saved)
+        return err(error.new("job-again", "expected a job in review or blocked"))
+    let separator = if saved.body == body
+        _feedback
+    else
+        "\n>\n> "
+    separator + text.replace(words, "\n", "\n> ") + "\n"
+
+# Resolve relative paths before deciding whether a saved job belongs to this tree.
+word _tree(path: String, folder: String) -> String
+    task.worktree(folder) catch problem
+        if file.exists(path) and error.code(problem) != "cancelled"
+            return err(error.wrap("job-mismatch", path + ": " + error.message(problem), problem))
+        return err(problem)
+
+word _new(path: String, work: Job, tree: String, body: String) -> _File
+    let fields = _settings(work) try
+    map.put(fields, "title", task.quoted(work.name) try)
+    map.put(fields, "status", "next")
+    map.put(fields, "workdir", task.quoted(tree) try)
+    let contents = task.with-fields("---\n---\n\n" + body + "\n", fields) try
+    _File(path, body, task.parse(contents) try, "", contents)
+
+# Check the whole batch before writing. Feedback and new settings go in one edit.
+word _prepare(context: agent.Context, item: agent.Item, work: Job, feedback: String = "") -> _File
     let path = _path(context, item, work) try
     let body = _body(work) try
-    if file.exists(path)
-        let saved = _check(path, file.read(path) try, work.workdir, body) try
+    let tree = _tree(path, work.workdir) try
+    if not file.exists(path)
+        if feedback != ""
+            return err(error.new("job-again", "no such job " + path))
+        return _new(path, work, tree, body) try
+    let original = file.read(path) try
+    let saved = _check(path, original, tree, body, work.agent) try
+    if feedback == "" and _finished(saved)
         return _File(path, body, saved)
-    let contents = _new(work, body) try
-    _File(path, body, task.parse(contents) try, contents)
+    let fields = _settings(work) try
+    var contents = original
+    if feedback != ""
+        map.put(fields, "status", "next")
+        contents = text.trim(original) + _findings(saved, body, feedback) try
+    let updated = task.with-fields(contents, fields) try
+    _File(path, body, task.parse(updated) try, original, updated)
 
-word _create(entry: _File) -> Unit
-    if entry.create != ""
+word _save(entry: _File) -> Unit
+    if entry.original == entry.updated
+        return
+    if entry.original == ""
         file.make-folder-private(file.directory-of(entry.path), true) try
-        task.replace-file(entry.path, entry.create) try
+    let lock = file.lock(entry.path + ".lock") try
+    defer file.unlock(lock)
+    let changed = if entry.original == ""
+        file.exists(entry.path)
+    else
+        file.read(entry.path) try != entry.original
+    if changed
+        return err(error.new("job-changed", entry.path + " changed before the run"))
+    task.replace-file(entry.path, entry.updated) try
 
 word _after(entry: _File) -> task.Task
-    _check(entry.path, file.read(entry.path) try, entry.saved.workdir, entry.body) try
+    _check(entry.path, file.read(entry.path) try, entry.saved.workdir, entry.body, entry.saved.agent) try
 
 word _finished(saved: task.Task) -> Bool
     saved.status == "review" or saved.status == "blocked"
@@ -107,10 +152,12 @@ word _end(saved: task.Task, reason: String) -> End
 
 ## Run one task in this process. Keep a finished result until explicitly sent back.
 word run(context: agent.Context, item: agent.Item, work: Job) -> End
-    let entry = _prepare(context, item, work) try
+    _run(_prepare(context, item, work) try) try
+
+word _run(entry: _File) -> End
     if _finished(entry.saved)
         return _end(entry.saved, "")
-    _create(entry) try
+    _save(entry) try
     let outcome = loop.run(entry.path) catch problem
         if error.code(problem) == "cancelled"
             return err(problem)
@@ -128,7 +175,7 @@ word run-all(context: agent.Context, item: agent.Item, jobs: List<Job>, at-most:
     let pending: List<pool.Item> = []
     for entry in entries
         if not _finished(entry.saved)
-            _create(entry) try
+            _save(entry) try
             list.append(pending, pool.item(entry.path, entry.saved))
     let runner = pool.runner(context.runner)
     if pool.schedule(pending, runner, at-most) try
@@ -145,23 +192,9 @@ word _pooled(saved: task.Task, path: String, runner: List<String>) -> End
     let hint = "Check context.runner or RUNNER and the task settings."
     _end(saved, "Runner \"" + command + "\" could not finish " + path + ". " + hint + " " + last)
 
-# Quote findings so a pasted Done when list cannot add commands.
-word _reopen(path: String, work: Job, words: String) -> Unit
-    let lock = file.lock(path + ".lock") try
-    defer file.unlock(lock)
-    let body = _body(work) try
-    let original = file.read(path) try
-    let saved = _check(path, original, work.workdir, body) try
-    if not _finished(saved) or text.trim(words) == ""
-        return err(error.new("job-again", "expected feedback for a job in review or blocked"))
-    let separator = if saved.body == body
-        _feedback
-    else
-        "\n>\n> "
-    let contents = task.with-fields(original, {"status": "next"}) try
-    task.replace-file(path, text.trim(contents) + separator + text.replace(text.trim(words), "\n", "\n> ") + "\n") try
-
 ## Add findings to a finished task and continue it in its own session.
 word again(context: agent.Context, item: agent.Item, work: Job, words: String) -> End
-    _reopen(_path(context, item, work) try, work, words) try
-    run(context, item, work) try
+    let feedback = text.trim(words)
+    if feedback == ""
+        return err(error.new("job-again", "expected feedback for the job"))
+    _run(_prepare(context, item, work, feedback) try) try

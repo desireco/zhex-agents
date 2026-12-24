@@ -70,7 +70,11 @@ A job has a `name`, `instruction`, list of `checks` and `workdir`. Its `agent`, 
 
 `job.run` writes an ordinary task file in the agent's home at `jobs/<item id>-<name>.md` and runs it in the current process. The result has `status`, `reason` and `reply`, the last 2,000 characters of the answer. A task in `review` passed its checks. A `blocked` task needs an answer. A run that could not go on returns `building`. Returning an error from the step leaves the item ready to try again.
 
-Keep the item id and job name the same on a retry. A job in `building` continues its session. One in `review` or `blocked` returns its saved result. Changing the instruction, checks or workdir under the same name is an error. To send a finished job back, call `job.again(context, item, work, words) try`. It adds the words as quoted feedback and runs the task again in the same session.
+Keep the item id and job name the same on a retry. The task file stores the full path to the top of the linked worktree. You can name any folder in that worktree. Changing the worktree, instruction or checks under the same name is an error.
+
+A job in `building` continues its session. One in `review` or `blocked` returns its saved result. To send it back, call `job.again(context, item, work, words) try`. It adds the words as quoted feedback and runs the task again in the same session.
+
+Each retry or send-back uses the permissions, model, thinking level and step limit you give it now. You can change the agent until it opens a session. After that, only the same agent can continue the job.
 
 `job.run-all(context, item, jobs, 2) try` runs up to two jobs at once. Give each job a different name. The pool runs jobs in separate processes and keeps jobs in the same worktree apart. Results come back in the order given. Each task has a log beside it.
 

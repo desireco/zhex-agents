@@ -258,3 +258,127 @@ word test-ticket()
     check.true(text.contains(file.read(root + "/work/told") try, "missing case"))
     check.equal(file.read(root + "/work/loads") try, "x")
     check.true(file.exists(root + "/work/fixed"))
+
+word _settings(root: String, first: String) -> Unit
+    _trees(root, ["work"]) try
+    let context = _context(root)
+    let item = agent.Item(1, "ship")
+    let worker = _worker() try
+    let tree = root + "/work"
+    let script = "script: " + first + ", ask"
+    let initial = job.Job("build", script, ["true"], tree, worker, "local/tiny", "low", "allow-once", 4)
+    let retry = job.Job("build", script, ["true"], tree, worker, "glm-latest", "high", "refuse", 1)
+    let stopped = job.run(context, item, initial) try
+    let end = if first == "crash"
+        check.equal(stopped.status, "building")
+        job.run(context, item, retry) try
+    else
+        check.equal(stopped.status, "review")
+        job.again(context, item, retry, "Check the empty case.") try
+    check.equal(end.reply, "answer: no\ndone")
+    check.equal(end.status, "review")
+    let saved = _saved(root + "/jobs/1-build.md") try
+    check.equal(saved.permissions, "refuse")
+    check.equal(saved.model, "glm-latest")
+    check.equal(saved.thinking, "high")
+    check.equal(saved.step-limit, 1)
+    check.equal(file.read(tree + "/loads") try, "x")
+
+## A continued session uses the new permission policy and turn settings.
+word test-retry-settings()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _settings(root, "crash") try
+
+## Feedback goes back in the same session with the current settings.
+word test-again-settings()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _settings(root, "done") try
+
+## The pool can replace an agent before a session opens and lower the turn limit.
+word test-pool-settings()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _trees(root, ["work"]) try
+    let context = _context(root)
+    let item = agent.Item(1, "ship")
+    let tree = root + "/work"
+    let script = "script: working, done"
+    let initial = job.Job("build", script, ["true"], tree, root + "/missing")
+    check.equal((job.run(context, item, initial) try).status, "building")
+    let retry = job.Job(name: "build", instruction: script, checks: ["true"], workdir: tree, agent: _worker() try, step-limit: 1)
+    let end = (job.run-all(context, item, [retry], 1) try)[0]
+    check.equal(end.status, "blocked")
+    check.equal(end.reason, "step limit")
+    check.equal(file.read(tree + "/taken") try, "x")
+
+## A session belongs to the agent that opened it, including on a send-back.
+word test-session-agent()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _trees(root, ["work"]) try
+    let context = _context(root)
+    let item = agent.Item(1, "ship")
+    let tree = root + "/work"
+    let script = "script: crash, done, done"
+    let work = job.Job("build", script, ["true"], tree, _worker() try)
+    let other = job.Job("build", script, ["true"], tree, "env " + work.agent)
+    check.equal((job.run(context, item, work) try).status, "building")
+    _reject(context, item, other)
+    let done = job.run(context, item, work) try
+    check.equal(done.status, "review")
+    let path = root + "/jobs/1-build.md"
+    let before = file.read(path) try
+    var code = ""
+    job.again(context, item, other, "fix it") catch problem
+        code = error.code(problem)
+        done
+    check.equal(code, "job-mismatch")
+    check.equal(file.read(path) try, before)
+
+## The same relative name in another worktree must not reuse the first result.
+word test-relative-workdir()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _trees(root, ["one", "two"]) try
+    _sh(["sh", "testdata/stage-editor.sh", root]) try
+    _sh(["cp", "testdata/test-relative.zhex.in", root + "/relative.zhex"]) try
+    let argv = [_zhex(), "run", root + "/relative.zhex", root, _worker() try]
+    file.make-folder(root + "/one/sub") try
+    check.equal(_sh(argv, root + "/one/sub") try, "review")
+    check.equal(_sh(argv, root + "/two") try, "job-mismatch")
+    check.equal((_saved(root + "/jobs/1-build.md") try).workdir, root + "/one")
+    check.equal(_sh(argv, root + "/one") try, "review")
+    check.equal(file.read(root + "/one/taken") try, "x")
+
+## Three rounds without approval leave the last findings on the blocked item.
+word test-ticket-limit()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _trees(root, ["work"]) try
+    let heard: List<String> = []
+    let last = "Still missing the empty case.\nverdict: changes needed"
+    let reviewer = scripted.new(["first\nverdict: changes needed", "second\nverdict: changes needed", last, "verdict: approve"], heard)
+    let step = ticket-sketch.step(_worker() try, root + "/work", ["true"], _, _, _)
+    let clerk = agent.Agent(name: "ticket", executor: reviewer, step: step)
+    agent.command(clerk, root, ["tell", "script: done, done, done, done"]) try
+    agent.command(clerk, root, ["run"]) try
+    let item = (_items(root) try)[0]
+    check.equal(item.status, "blocked")
+    check.equal(item.result, last)
+    check.equal(list.length(heard), 3)
+    check.equal(file.read(root + "/work/taken") try, "xxx")
+
+## A shorter review limit stops before sending any more work to the builder.
+word test-ticket-one-round()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _trees(root, ["work"]) try
+    let last = "missing case\nverdict: changes needed"
+    let context = agent.Context(scripted.new([last, "verdict: approve"], []), "", root)
+    let item = agent.Item(1, "script: done, done")
+    let end = ticket-sketch.step(_worker() try, root + "/work", ["true"], context, agent.State(), item, 1) try
+    check.equal(end.status, "blocked")
+    check.equal(end.result, last)
+    check.equal(file.read(root + "/work/taken") try, "x")
