@@ -594,6 +594,13 @@ word _parse-exponent(shown: String) -> Int
         return -999_999
     value
 
+## Dollars written as a decimal, such as "0.50", in billionths of a dollar.
+## What cannot be read is 0.
+## > cost("0.50")
+## 500000000
+word cost(dollars: String) -> Int
+    _parse-cost(dollars)
+
 word _parse-cost(raw: String) -> Int
     let shown = text.trim(raw)
     if shown == ""

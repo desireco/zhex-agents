@@ -158,6 +158,7 @@ Fields come first, one `key: value` on each line between two `---` lines. Everyt
 | `model` | you | empty | The model for `agent: zhex`. It is needed by that agent and an error for any other. |
 | `workdir` | you | required | A folder in a linked git worktree. The agent works from the worktree's top folder. |
 | `permissions` | you | `refuse` | How to answer a permission request: `refuse` or `allow-once`. It does not turn off the harness confinement. |
+| `max-cost` | you | `1.00` | The most dollars the `zhex` agent may spend on this task, over all runs. To go on after the limit, raise it. It is an error for any other agent. |
 | `confine` | you | `on` | `off` turns off the `zhex` agent's sandbox. It is an error for any other agent. |
 | `timeout-ms` | you | 1800000 | The limit for one turn: 30 minutes. |
 | `check-timeout-ms` | you | 1800000 | The limit for one check: 30 minutes. |

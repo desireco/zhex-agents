@@ -107,8 +107,10 @@ word _zhex-agent(job: task.Task) -> executor.Executor
         key-name: "OPENROUTER_API_KEY",
         folder: "",
         timeout-ms: job.timeout-ms)
-    let settings = harness.Settings(confine: job.confine != "off")
-    harness.new(setup, settings)
+    let limit = harness.cost(job.max-cost)
+    # The cost is the limit here: tokens and turns cost very different amounts
+    # from one model to another.
+    harness.new(setup, harness.Settings(confine: job.confine != "off", turns: 1000, run-tokens: 0, max-cost: limit))
 
 # What the agent is told after a failed check.
 word _feedback(body: String, verdict: checks.Verdict) -> String

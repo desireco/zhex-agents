@@ -3,6 +3,7 @@
 # The file belongs to the owner. A write changes only the lines it names, and
 # starts from the file as it is at that moment, so an owner's edit is kept.
 
+use harness
 use known
 use std/process
 
@@ -15,6 +16,7 @@ type Task = record
     workdir: String
     permissions: String
     confine: String
+    max-cost: String
     timeout-ms: Int
     check-timeout-ms: Int
     step-limit: Int
@@ -30,7 +32,7 @@ type Parts = record
     body: String
 
 word _known() -> List<String>
-    ["id", "title", "status", "priority", "agent", "model", "workdir", "permissions", "confine", "timeout-ms", "check-timeout-ms", "step-limit", "session", "attempts", "reason", "reply", "checks"]
+    ["id", "title", "status", "priority", "agent", "model", "workdir", "permissions", "confine", "max-cost", "timeout-ms", "check-timeout-ms", "step-limit", "session", "attempts", "reason", "reply", "checks"]
 
 word _invalid(message: String) -> Error
     error.new("task-invalid", message)
@@ -47,6 +49,7 @@ word parse(contents: String) -> Task
         workdir: _get(fields, "workdir", ""),
         permissions: _get(fields, "permissions", "refuse"),
         confine: _get(fields, "confine", "on"),
+        max-cost: _get(fields, "max-cost", "1.00"),
         timeout-ms: _number(fields, "timeout-ms", 1_800_000, 1) try,
         check-timeout-ms: _number(fields, "check-timeout-ms", 1_800_000, 1) try,
         step-limit: _number(fields, "step-limit", 5, 1) try,
@@ -67,12 +70,16 @@ word check-ready(task: Task) -> Result<Unit, Error>
     if task.agent == "zhex"
         if task.model == ""
             return err(_invalid("agent zhex needs a model"))
+        if harness.cost(task.max-cost) <= 0
+            return err(_invalid("max-cost must be dollars above 0, such as 0.50, found \"" + task.max-cost + "\""))
     else
         known.command(task.agent) try
         if task.model != ""
             return err(_invalid("model is only for agent zhex"))
         if task.confine != "on"
             return err(_invalid("confine is only for agent zhex"))
+        if task.max-cost != "1.00"
+            return err(_invalid("max-cost is only for agent zhex"))
     if task.permissions != "refuse" and task.permissions != "allow-once"
         return err(_invalid("permissions must be refuse or allow-once, found \"" + task.permissions + "\""))
     ok()
