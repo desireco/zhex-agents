@@ -1,0 +1,124 @@
+use executor
+use memory
+use std/acp
+
+## The client's work folder and the prompt in progress.
+type Turn = record
+    cwd: String
+    wire: acp.Turn
+    errors: List<Error>
+
+## The requested item's reply and whether work remains after the last step.
+type Answer = record
+    words: String
+    limited: Bool = false
+
+type _Host = record
+    root: String
+    folders: Map<String, String>
+    open: (String) -> Result<Unit, Error>
+    run: (String, Turn, String) -> Result<Answer, Error>
+
+## Serve one agent until the client closes its input.
+word start(name: String, home: String, open: (String) -> Result<Unit, Error>, run: (String, Turn, String) -> Result<Answer, Error>) -> Result<Unit, Error>
+    let root = file.join(home, "sessions")
+    file.make-folder-private(root, true) try
+    let host = _Host(root, {}, open, run)
+    let abilities = Json.Object({"loadSession": Json.Bool(true)})
+    acp.serve(acp.Agent(name, "1", abilities, _new(host, _, _), _prompt(host, _, _), _load(host, _, _))) try
+    ok()
+
+word _failure(problem: Error) -> acp.Reply
+    if error.code(problem) == "file-lock" and error.detail(problem, "reason") == "busy"
+        return acp.Reply.Failure(-32603, "This session is already running. Wait for it to finish, then try again.")
+    acp.Reply.Failure(-32603, error.code(problem) + ": " + error.message(problem))
+
+word _new(host: _Host, conn: acp.Conn, params: Json) -> acp.Reply
+    let id = random.uuid() catch problem
+        return _failure(problem)
+    file.make-folder-private(file.join(host.root, id)) catch problem
+        return _failure(problem)
+    _open(host, id, params, acp.new-session-result(id))
+
+word _missing() -> acp.Reply
+    acp.Reply.Failure(acp.resource-not-found, "no such session")
+
+word _load(host: _Host, turn: acp.Turn, params: Json) -> acp.Reply
+    let id = turn.session-id
+    if text.length(id) != 36 or not memory.valid(id)
+        return _missing()
+    if not file.exists(file.join(host.root, id + "/state.json"))
+        return _missing()
+    _open(host, id, params, Json.Object({}))
+
+word _open(host: _Host, id: String, params: Json, result: Json) -> acp.Reply
+    let open = host.open
+    open(file.join(host.root, id)) catch problem
+        return _failure(problem)
+    map.put(host.folders, id, json.text(params, "cwd") catch ".")
+    acp.Reply.Ok(result)
+
+word _words(params: Json) -> String
+    let parts: List<String> = []
+    for block in json.list(params, "prompt") try
+        if json.text(block, "type") try == "text"
+            list.append(parts, json.text(block, "text") try)
+    if list.length(parts) == 0
+        return err(error.new("prompt", "expected text"))
+    text.join(parts, "\n")
+
+word _prompt(host: _Host, wire: acp.Turn, params: Json) -> acp.Reply
+    let cwd = match host.folders[wire.session-id]
+        case Option.Some(folder)
+            folder
+        case Option.None
+            return _missing()
+    let words = _words(params) catch problem
+        return acp.Reply.Failure(-32602, error.message(problem))
+    let turn = Turn(cwd, wire, [])
+    let run = host.run
+    let reply = run(file.join(host.root, wire.session-id), turn, words) catch problem
+        if acp.turn-cancelled(wire)
+            return acp.Reply.Ok(acp.prompt-result("cancelled"))
+        return _failure(problem)
+    if acp.turn-cancelled(wire)
+        return acp.Reply.Ok(acp.prompt-result("cancelled"))
+    if list.length(turn.errors) > 0
+        return _failure(turn.errors[0])
+    _send(turn, "agent_message_chunk", reply.words) catch problem
+        return _failure(problem)
+    if reply.limited
+        return acp.Reply.Ok(acp.prompt-result("max_turn_requests"))
+    acp.Reply.Ok(acp.prompt-result("end_turn"))
+
+word _send(turn: Turn, kind: String, words: String) -> Result<Unit, Error>
+    acp.emit-update(turn.wire, Json.Object({"sessionUpdate": Json.Text(kind), "content": acp.text-block(words)})) try
+    ok()
+
+## Report a saved step separately from the final reply.
+word progress(turn: Turn, line: String) -> Result<Unit, Error>
+    _send(turn, "agent_thought_chunk", line + "\n") try
+    ok()
+
+## Stop between steps if a reverse request saw a cancel or lost the client.
+word stopped(turn: Turn) -> Bool
+    acp.turn-cancelled(turn.wire) or list.length(turn.errors) > 0
+
+## Pass the executor's choices to the client and return its selection.
+word answer(turn: Turn, question: executor.Question) -> String
+    if stopped(turn)
+        return ""
+    let options: List<Json> = []
+    for i in range(0, list.length(question.choices))
+        let id = question.choices[i]
+        if i < list.length(question.kinds)
+            list.append(options, acp.permission-option(id, id, question.kinds[i]))
+    let call = Json.Object({"toolCallId": Json.Text(random.uuid() catch "permission"), "title": Json.Text(question.words)})
+    let outcome = acp.request-permission(turn.wire, call, options) catch problem
+        list.append(turn.errors, problem)
+        return ""
+    match outcome
+        case acp.PermissionOutcome.Selected(id)
+            id
+        case acp.PermissionOutcome.Cancelled
+            ""

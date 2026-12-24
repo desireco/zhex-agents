@@ -1,3 +1,4 @@
+use std/acp
 # These tests run the live executor against testdata/scripted-agent.zhex. They
 # need mktemp, and Zhex on the PATH or named by the ZHEX environment variable.
 
@@ -80,3 +81,171 @@ word test-a-refusal-that-stops-is-named()
         executor.Reply("")
     check.equal(code, "permission-refused")
     check.true(text.index-of(words, "write a file") >= 0, words)
+
+## Resume an interpreted clerk and keep progress out of its reply.
+word test-served-clerk()
+    let root = scratch() try
+    defer clean(root)
+    let path = sh(["pwd"], ".") try + "/example.zhex"
+    let who = live.new("clerk", ["env", "CLERK_SCRIPT=blocked: missing", zhex(), "run", path, "serve", "-home", root])
+    let answer = executor.choose("reject_once", _)
+    let talk = executor.open(who, "", root) try
+    check.equal((executor.say(talk, "first", answer) try).words, "blocked: missing")
+    executor.close(talk)
+    let again = executor.open(who, talk.session, root) try
+    defer executor.close(again)
+    check.equal((executor.say(again, "second", answer) try).words, "blocked: missing")
+    let state = json.parse(file.read(root + "/sessions/" + talk.session + "/state.json") try) try
+    check.equal(list.length(json.list(state, "items") try), 2)
+
+## A served agent can use another served agent as its executor.
+word test-two-deep()
+    let root = scratch() try
+    defer clean(root)
+    let repo = sh(["pwd"], ".") try
+    file.write(text.join([zhex(), "run", repo + "/example.zhex", "serve", "-home", root + "/inner"], "\n"), root + "/command") try
+    sh(["sh", "testdata/stage-editor.sh", root], ".") try
+    let who = live.new("outer", [zhex(), "run", root + "/test-editor.zhex", "serve", "-home", root])
+    let talk = executor.open(who, "", root) try
+    defer executor.close(talk)
+    let no = executor.choose("reject_once", _)
+    check.equal((executor.say(talk, "file", no) try).words, "filed")
+    check.equal((executor.say(talk, "again", no) try).words, "filed")
+    check.equal(list.length(file.list(root + "/inner/sessions") try), 1)
+
+word _cancel(client: acp.Client, id: String, request: acp.PermissionRequest) -> acp.PermissionOutcome
+    acp.cancel(client, id) catch problem
+        console.err(error.message(problem))
+    acp.PermissionOutcome.Cancelled
+
+word _editor(root: String) -> acp.Client
+    let repo = sh(["pwd"], ".") try
+    file.write(zhex() + "\nrun\n" + repo + "/testdata/scripted-agent.zhex", root + "/command") try
+    sh(["sh", "testdata/stage-editor.sh", root], ".") try
+    let client = acp.spawn([zhex(), "run", root + "/test-editor.zhex", "serve", "-home", root], root, "inherit", 5000) try
+    acp.initialize(client, acp.client-capabilities()) catch problem
+        acp.close(client)
+        return err(problem)
+    client
+
+word _pending(root: String, id: String) -> Unit
+    let state = json.parse(file.read(root + "/sessions/" + id + "/state.json") try) try
+    let items = json.list(state, "items") try
+    check.equal(json.text(items[0], "status") try, "done")
+    check.equal(json.text(items[1], "status") try, "next")
+    check.equal(file.read(root + "/taken") try, "x")
+
+## Cancel while the server waits for a permission.
+word test-served-cancel()
+    let root = scratch() try
+    defer clean(root)
+    let client = _editor(root) try
+    defer acp.close(client)
+    let id = acp.new-session(client, root) try
+    let cancel = _cancel(client, id, _)
+    let result = acp.prompt(client, id, acp.text-prompt("edit"), acp.ignore-update(_), cancel, acp.reject-reverse(_)) try
+    check.equal(result.stop-reason, "cancelled")
+    _pending(root, id) try
+
+word _wait-for-permission(client: acp.Client, id: String) -> Unit
+    let params = Json.Object({"sessionId": Json.Text(id), "prompt": Json.List(acp.text-prompt("edit"))})
+    proc.write-line(client.child, "{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"session/prompt\",\"params\":" + json.encode(params) try + "}") try
+    match proc.read-line(client.child, 5000) try
+        case Option.Some(line)
+            check.equal(json.text(json.parse(line) try, "method") try, "session/request_permission")
+        case Option.None
+            check.true(false, "expected a permission request")
+
+## Close input instead of answering the permission. The saved step survives.
+word test-served-disconnect()
+    let root = scratch() try
+    defer clean(root)
+    let client = _editor(root) try
+    defer acp.close(client)
+    let id = acp.new-session(client, root) try
+    _wait-for-permission(client, id) try
+    proc.close-stdin(client.child)
+    check.equal(proc.wait(client.child, 5000) try, 0)
+    _pending(root, id) try
+
+## A failed step stays next. An unknown or unsafe session never creates a home.
+word test-served-errors()
+    let root = scratch() try
+    defer clean(root)
+    let path = sh(["pwd"], ".") try + "/example.zhex"
+    let who = live.new("clerk", ["env", "CLERK_SCRIPT=fail: tired", zhex(), "run", path, "serve", "-home", root])
+    for id in ["../outside", random.uuid() try]
+        let bad = executor.open(who, id, root) catch problem
+            check.equal(error.detail(problem, "rpc-code"), "-32002")
+            continue
+        executor.close(bad)
+        check.true(false, "unexpected session " + id)
+    check.equal(list.length(file.list(root + "/sessions") try), 0)
+    let talk = executor.open(who, "", root) try
+    defer executor.close(talk)
+    var failure = ""
+    executor.say(talk, "first", executor.choose("reject_once", _)) catch problem
+        failure = error.code(problem)
+        executor.Reply("")
+    check.equal(failure, "acp-error")
+    let state = json.parse(file.read(root + "/sessions/" + talk.session + "/state.json") try) try
+    check.equal(json.text((json.list(state, "items") try)[0], "status") try, "next")
+
+word _observe(root: String, seen: List<String>, update: acp.SessionUpdate) -> Unit
+    let kind = acp.update-kind(update)
+    if kind == "agent_thought_chunk"
+        let path = root + "/sessions/" + update.session-id + "/state.json"
+        list.append(seen, file.read(path) catch "")
+    elif kind == "agent_message_chunk"
+        let content = json.object(update.update, "content") catch (Json.Null)
+        list.append(seen, json.text(content, "text") catch "")
+
+word _allow(request: acp.PermissionRequest) -> acp.PermissionOutcome
+    acp.PermissionOutcome.Selected("yes")
+
+## Report both saved steps, then answer with the first item's result.
+word test-served-progress()
+    let root = scratch() try
+    defer clean(root)
+    let client = _editor(root) try
+    defer acp.close(client)
+    let id = acp.new-session(client, root) try
+    let seen: List<String> = []
+    let watch = _observe(root, seen, _)
+    acp.prompt(client, id, acp.text-prompt("edit"), watch, _allow(_), acp.reject-reverse(_)) try
+    check.equal(list.length(seen), 3)
+    for i in range(0, 2)
+        let items = json.list(json.parse(seen[i]) try, "items") try
+        check.equal(json.text(items[i], "status") try, "done")
+    check.equal(seen[2], "answer: yes\ndone")
+
+## A chain of follow-ups stops at the usual run limit.
+word test-served-limit()
+    let root = scratch() try
+    defer clean(root)
+    let client = _editor(root) try
+    defer acp.close(client)
+    let id = acp.new-session(client, root) try
+    let result = acp.prompt(client, id, acp.text-prompt("chain"), acp.ignore-update(_), _allow(_), acp.reject-reverse(_)) try
+    check.equal(result.stop-reason, "max_turn_requests")
+    let state = json.parse(file.read(root + "/sessions/" + id + "/state.json") try) try
+    let items = json.list(state, "items") try
+    check.equal(json.text(items[19], "status") try, "done")
+    check.equal(json.text(items[20], "status") try, "next")
+
+## Another client cannot prompt a session that is waiting for permission.
+word test-served-busy()
+    let root = scratch() try
+    defer clean(root)
+    let client = _editor(root) try
+    defer acp.close(client)
+    let id = acp.new-session(client, root) try
+    let who = live.new("editor", [zhex(), "run", root + "/test-editor.zhex", "serve", "-home", root])
+    let other = executor.open(who, id, root) try
+    defer executor.close(other)
+    _wait-for-permission(client, id) try
+    var message = ""
+    executor.say(other, "second", executor.choose("reject_once", _)) catch problem
+        message = error.message(problem)
+        executor.Reply("")
+    check.true(text.index-of(message, "session is already running") >= 0, message)

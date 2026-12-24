@@ -1,0 +1,20 @@
+# Test agent for live.test.zhex and loop.test.zhex. It runs the worker named
+# in the command file. stage-editor.sh puts its imports beside it for Zhex.
+
+use agent
+use live
+
+word _step(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+    if item.words == "chain"
+        if item.id < 21
+            list.append(state.items, agent.Item(item.id + 1, "chain"))
+        return ok(agent.Step(state, "link"))
+    let reply = agent.converse(context, state, item) try
+    if item.words == "edit"
+        list.append(reply.state.items, agent.Item(item.id + 1, "follow up"))
+    ok(reply)
+
+## Ask before the first edit, then write in the client's worktree.
+word main()
+    let command = text.split(file.read("command") try, "\n")
+    agent.start(agent.Agent(name: "editor", executor: live.new("worker", command), instructions: "script: ask, fix, fix", step: _step(_, _, _)))

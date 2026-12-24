@@ -1,6 +1,7 @@
 use executor
 use memory
 use skills
+use serve
 
 ## One request. A blocked item's result says why it stopped.
 type Item = record
@@ -24,6 +25,7 @@ type Context = record
     home: String
     note-limit: Int = memory.limit
     skills: String = ""
+    turn: Option<serve.Turn> = Option.None
 
 ## A completed step returns the changed state and a result for the item.
 type Step = record
@@ -61,7 +63,17 @@ word _failed(state: State, item: Item, problem: Error) -> Unit
 
 ## The default step. Continue the conversation and keep its session.
 word converse(context: Context, state: State, item: Item) -> Result<Step, Error>
-    let talk = executor.open(context.executor, state.session, context.home) try
+    let folder = match context.turn
+        case Option.Some(turn)
+            turn.cwd
+        case Option.None
+            context.home
+    let choose = match context.turn
+        case Option.Some(turn)
+            serve.answer(turn, _)
+        case Option.None
+            executor.choose("reject_once", _)
+    let talk = executor.open(context.executor, state.session, folder) try
     defer executor.close(talk)
     let stamp = memory.fingerprint(state.notes) try
     let first = state.session == ""
@@ -69,7 +81,7 @@ word converse(context: Context, state: State, item: Item) -> Result<Step, Error>
     if first
         catalog = skills.catalog(context.skills, context.executor.edits-files)
     let words = memory.prompt(first, context.instructions, catalog, state.notes, stamp != state.told, context.note-limit, item.words)
-    var answer = _ask(talk, state, words) try
+    var answer = _ask(talk, choose, state, words) try
     for turn in range(0, memory.requests)
         if answer.kind == ""
             break
@@ -77,13 +89,12 @@ word converse(context: Context, state: State, item: Item) -> Result<Step, Error>
             skills.body(context.skills, answer.name)
         else
             memory.recall(state.notes, answer.name)
-        answer = _ask(talk, state, extra) try
+        answer = _ask(talk, choose, state, extra) try
     let after = State(state.version, state.items, state.notes, talk.session, memory.fingerprint(state.notes) try)
     ok(Step(after, answer.result))
 
-word _ask(talk: executor.Talk, state: State, words: String) -> memory.Answer
-    let refuse = executor.choose("reject_once", _)
-    let reply = executor.say(talk, words, refuse) try
+word _ask(talk: executor.Talk, choose: (executor.Question) -> String, state: State, words: String) -> memory.Answer
+    let reply = executor.say(talk, words, choose) try
     memory.accept(state.notes, reply.words) try
 
 ## Add or replace a note. The step saves it with the item.
@@ -149,8 +160,8 @@ word _validate(state: State) -> Result<Unit, Error>
             return err(error.new("state-invalid", "unknown status " + item.status))
     ok()
 
-word _show(item: Item) -> Unit
-    print(int.to-string(item.id) + " " + item.status + " " + item.words + " " + item.result)
+word _show(item: Item) -> String
+    int.to-string(item.id) + " " + item.status + " " + item.words + " " + item.result
 
 word _next(state: State) -> Int
     for at in range(0, list.length(state.items))
@@ -170,16 +181,34 @@ word _finish(answer: Step, item: Item) -> Item
             return finished
     return err(error.new("step-invalid", "step lost item " + item.id))
 
-word _run(definition: Agent, home: String, before: State, limit: Int) -> Result<Unit, Error>
+word _report(turn: Option<serve.Turn>, item: Item) -> Bool
+    match turn
+        case Option.Some(client)
+            serve.progress(client, _show(item)) try
+            serve.stopped(client)
+        case Option.None
+            print(_show(item))
+            false
+
+word _result(item: Item) -> String
+    if item.status == "blocked"
+        "blocked: " + item.result
+    else
+        item.result
+
+const _step-limit = 20
+
+word _run(definition: Agent, home: String, before: State, limit: Int, turn: Option<serve.Turn> = Option.None, target: Int = 0) -> Result<serve.Answer, Error>
     let wake = definition.wake
     let step = definition.step
     let failed = definition.failed
     let rest = definition.rest
-    let context = Context(definition.executor, definition.instructions, home, definition.note-limit, definition.skills)
+    let context = Context(definition.executor, definition.instructions, home, definition.note-limit, definition.skills, turn)
     let saved = json.encode(before) try
     var state = wake(before) try
     if json.encode(state) try != saved
         _save(home, state) try
+    var reply = ""
     for count in range(0, limit)
         let at = _next(state)
         if at < 0
@@ -193,13 +222,38 @@ word _run(definition: Agent, home: String, before: State, limit: Int) -> Result<
             return err(problem)
         state = answer.state
         _save(home, state) try
-        _show(finished)
+        if finished.id == target
+            reply = _result(finished)
+        if _report(turn, finished) try
+            return ok(serve.Answer(""))
+    let limited = _next(state) >= 0
     _save(home, rest(state) try) try
-    ok()
+    ok(serve.Answer(reply, limited))
+
+# Receive may reorder the items. Remember their ids before it changes the list.
+word _added(state: State, old: Set<Int>, count: Int) -> Int
+    let added = [item for item in state.items if not set.contains(old, item.id)]
+    if list.length(state.items) != count + 1 or list.length(added) != 1 or added[0].status != "next"
+        return err(error.new("receive", "expected one new next item"))
+    added[0].id
+
+word _prompt(definition: Agent, home: String, turn: serve.Turn, words: String) -> Result<serve.Answer, Error>
+    let lock = file.lock(file.join(home, "state.lock")) try
+    defer file.unlock(lock)
+    let before = _load(definition, home) try
+    let count = list.length(before.items)
+    let old: Set<Int> = set.new()
+    for item in before.items
+        set.add(old, item.id)
+    let receive = definition.receive
+    let state = receive(before, words) try
+    let id = _added(state, old, count) try
+    _save(home, state) try
+    ok(_run(definition, home, state, _step-limit, Option.Some(turn), id) try)
 
 word _limit(args: List<String>) -> Int
     if list.length(args) == 1
-        return 20
+        return _step-limit
     if list.length(args) == 3 and (args[1] == "--step-limit" or args[1] == "-step-limit")
         let limit = text.to-int(args[2]) try
         if limit > 0
@@ -230,7 +284,7 @@ word command(definition: Agent, home: String, args: List<String>) -> Result<Unit
         _run(definition, home, state, limit) try
     elif action == "status"
         for item in state.items
-            _show(item)
+            print(_show(item))
         for name in map.keys(state.notes)
             print("note " + name)
     ok()
@@ -261,5 +315,11 @@ word start(definition: Agent) -> Unit
         i = i + 1
     if home == ""
         home = _default-home(definition.name)
+    if list.length(args) == 1 and args[0] == "serve"
+        let open = command(definition, _, ["init"])
+        let run = _prompt(definition, _, _, _)
+        serve.start(definition.name, home, open, run) catch problem
+            console.fail(error.message(problem))
+        return
     command(definition, home, args) catch problem
         console.fail(error.code(problem) + ": " + error.message(problem))

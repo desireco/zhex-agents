@@ -321,3 +321,21 @@ word test-a-non-editing-executor-is-refused-before-claim()
     check.equal(code, "cannot-edit")
     check.equal(file.read(path) try, before)
     check.equal(field(path, "status") try, "next")
+
+## Drive a compiled editor through the runner twice in the same session.
+word test-served-editor()
+    let root = scratch() try
+    defer clean(root)
+    let repo = sh(["pwd"], ".") try
+    sh(["sh", "testdata/stage-editor.sh", root], ".") try
+    sh([zhex(), "compile", "--target=native", "-o", "bin", root + "/test-editor.zhex"], root) try
+    file.write(zhex() + "\nrun\n" + repo + "/testdata/scripted-agent.zhex", root + "/work/command") try
+    let path = given(root, "edit", "permissions: allow-once\n", "next", "\n## Done when\n\n- test -f fixed\n") try
+    file.write(text.replace(file.read(path) try, "script: edit", "Edit the file."), path) try
+    _with-agent(path, root + "/bin/bin serve --home " + root + "/editor") try
+    check.equal((loop.run(path) try).status, "review")
+    let id = field(path, "session") try
+    file.write(text.replace(file.read(path) try, "status: review", "status: next"), path) try
+    check.equal((loop.run(path) try).status, "review")
+    check.equal(field(path, "session") try, id)
+    check.equal(file.read(root + "/work/taken") try, "xxx")

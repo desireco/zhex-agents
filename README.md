@@ -35,7 +35,7 @@ Each event has a default. Give `agent.Agent` a word for any event you want to ch
 - `init` runs once, when the file is missing. It starts with empty state. Repeating the command keeps your work.
 - `receive` adds the words from `tell` as a new item marked `next`.
 - `wake` leaves the state alone at the start of a run.
-- `step` opens the conversation, sends the item's words and closes it. It sends the instructions once, when the conversation starts. It refuses questions. The reply becomes the result. The next step uses the same session, even on a later run.
+- `step` opens the conversation, sends the item's words and closes it. It sends the instructions once, when the conversation starts. It refuses questions unless you use `serve`. The reply becomes the result. The next step uses the same session, even on a later run.
 - `failed` reports the error. The item stays `next` and the run exits 1.
 - `rest` leaves the state alone when the run finishes its work or reaches its limit.
 
@@ -44,6 +44,24 @@ Events that change state return it. A step gets the executor, instructions and h
 A run takes the first `next` item each time, up to 20 steps by default. It saves each step before printing the result. **An interrupted step runs again.** If a step changes anything outside the state file, make sure it can safely do so twice.
 
 Only your account can read the state file. Only one run can hold the folder. A damaged file or a newer version stops the run. `status` shows the items and the names of the notes.
+
+## Serve an agent
+
+Run `./my-agent serve` or `zhex run example.zhex serve`. The agent speaks the Agent Client Protocol on standard input and output. Keep both streams for the protocol. In your own events, use `console.err` for messages.
+
+To use a compiled agent in a task, put this line in the task file. The command runs from the top of the worktree.
+
+```text
+agent: ./my-agent serve
+```
+
+Each new session gets a folder under the agent's home, `sessions/<id>`. It has its own `state.json` and `state.lock`. Loading the id continues that state. The step's `context.home` is the session folder. The default step opens the executor in the client's work folder and passes permission questions back to the client.
+
+A text prompt adds one item and runs up to 20 steps, the same default as `run`. If work remains at the limit, the stop reason is `max_turn_requests`. The remaining items stay `next`. Only one prompt can run in a session at a time.
+
+Each saved step sends a progress update. The final message gives the new item's result, or `blocked: ` and its reason. A failed step returns a protocol error. Its item stays next.
+
+A cancel takes effect when `std/acp` reads it. During a prompt it reads input while waiting for the client to answer a request, such as a permission. Sending progress does not read input. Once the agent sees a cancel, it finishes the current step, saves it and answers `cancelled`. A long step cannot be interrupted this way. With no request to the client, the whole prompt can finish before the agent reads the cancel.
 
 ## Notes
 
@@ -220,6 +238,7 @@ The runner is not a sandbox. The agent runs as you, and `permissions` only answe
 ## The code
 
 - `agent.zhex` — the state, events and commands for an agent. `example.zhex` runs a scripted clerk.
+- `serve.zhex` — sessions, prompts and permissions over the Agent Client Protocol.
 - `memory.zhex` — notes, prompts and replies.
 - `skills.zhex` — skill folders and their instructions.
 - `runner.zhex` — the command for one task.
