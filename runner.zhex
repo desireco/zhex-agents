@@ -1,11 +1,44 @@
 # Run one task: zhex run runner.zhex <task.md>
+# Also the remote side: runner remote, runner remote-log, runner doctor, and
+# runner machine install <host>.
 # Exit status: 0 for review, 2 for blocked, 1 when the run could not go on.
 
 use loop
+use remote
+
+word _far-run(path: String, on-write: (String) -> Unit) -> remote.Ended
+    let outcome = loop.run-watch(path, on-write) catch problem
+        return remote.Ended("", "", error.code(problem), error.message(problem))
+    remote.Ended(outcome.status, outcome.reason)
+
+word _args() -> List<String>
+    let out: List<String> = []
+    for i in range(0, console.args-count())
+        list.append(out, console.arg(i) catch "")
+    out
 
 word main()
-    let path = console.arg(0) catch
+    let args = _args()
+    if list.length(args) == 0
         console.fail("usage: zhex run runner.zhex <task.md>")
+    let first = args[0]
+    if first == "remote"
+        remote.remote-main(_far-run(_, _)) catch problem
+            console.fail(error.code(problem) + ": " + error.message(problem))
+        return
+    if first == "remote-log"
+        remote.log-main() catch problem
+            console.fail(error.code(problem) + ": " + error.message(problem))
+        return
+    if first == "doctor"
+        remote.doctor-command(args[1:]) catch problem
+            console.fail(error.code(problem) + ": " + error.message(problem))
+        return
+    if first == "machine"
+        remote.install-command(args[1:]) catch problem
+            console.fail(error.code(problem) + ": " + error.message(problem))
+        return
+    let path = first
     let outcome = loop.run(path) catch problem
         console.fail(error.code(problem) + ": " + error.message(problem))
     if outcome.status == "blocked"

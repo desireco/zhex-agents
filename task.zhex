@@ -15,6 +15,7 @@ type Task = record
     model: String
     thinking: String
     workdir: String
+    machine: String
     permissions: String
     confine: String
     max-cost: String
@@ -33,7 +34,7 @@ type Parts = record
     body: String
 
 word _known() -> List<String>
-    ["id", "title", "status", "priority", "agent", "model", "thinking", "workdir", "permissions", "confine", "max-cost", "timeout-ms", "check-timeout-ms", "step-limit", "session", "attempts", "reason", "reply", "checks"]
+    ["id", "title", "status", "priority", "agent", "model", "thinking", "workdir", "machine", "permissions", "confine", "max-cost", "timeout-ms", "check-timeout-ms", "step-limit", "session", "attempts", "reason", "reply", "checks"]
 
 word _invalid(message: String) -> Error
     error.new("task-invalid", message)
@@ -49,6 +50,7 @@ word parse(contents: String) -> Task
         model: _get(fields, "model", ""),
         thinking: _get(fields, "thinking", ""),
         workdir: _get(fields, "workdir", ""),
+        machine: _get(fields, "machine", ""),
         permissions: _get(fields, "permissions", "refuse"),
         confine: _get(fields, "confine", "on"),
         max-cost: _get(fields, "max-cost", "1.00"),

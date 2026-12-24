@@ -7,6 +7,7 @@ use endpoint
 use executor
 use harness
 use known
+use remote
 use task
 
 ## How a run ended: the task's status, and the reason when it is blocked.
@@ -20,17 +21,25 @@ const _report = "When you stop, end your reply with one line that says how the t
 
 const _go-on = "Continue the task. Its instruction has not changed."
 
+word _ignore(path: String) -> Unit
+    pass
+
 ## Run the task at path until it goes to review, is blocked, or a turn fails.
 word run(path: String) -> Outcome
-    _run(path, Option.None) try
+    _run(path, Option.None, _ignore(_)) try
+
+## Run the task at path and call on-write with the path after each change to
+## its file.
+word run-watch(path: String, on-write: (String) -> Unit) -> Outcome
+    _run(path, Option.None, on-write) try
 
 ## Run the task at path with a given executor instead of the agent named in
 ## the task. An executor that cannot edit files is refused before the task is
 ## claimed.
 word run-with(path: String, who: executor.Executor) -> Outcome
-    _run(path, Option.Some(who)) try
+    _run(path, Option.Some(who), _ignore(_)) try
 
-word _run(path: String, given: Option<executor.Executor>) -> Outcome
+word _run(path: String, given: Option<executor.Executor>, on-write: (String) -> Unit) -> Outcome
     let lock = file.lock(path + ".lock") try
     defer file.unlock(lock)
     let contents = file.read(path) try
@@ -40,12 +49,15 @@ word _run(path: String, given: Option<executor.Executor>) -> Outcome
     for name in task.unknown-fields(contents) try
         console.err("note: the runner does not use the field \"" + name + "\"")
     task.check-ready(job) try
+    if job.machine != ""
+        let ended = remote.run-machine(path, job, contents) try
+        return Outcome(ended.status, ended.reason)
     let folder = task.worktree(job.workdir) try
     let conditions = checks.conditions(job.body)
     if list.length(conditions) == 0
         if job.status == "next"
-            _claim(path, "next", {"status": "building", "reason": "", "checks": ""}) try
-        return _finish(path, Outcome("blocked", "the task has no done-condition: list commands under \"## Done when\"")) try
+            _claim(path, "next", {"status": "building", "reason": "", "checks": ""}, on-write) try
+        return _finish(path, Outcome("blocked", "the task has no done-condition: list commands under \"## Done when\""), on-write) try
     let who = match given
         case Option.Some(value)
             value
@@ -57,7 +69,7 @@ word _run(path: String, given: Option<executor.Executor>) -> Outcome
         if _setting-refused(problem)
             return err(problem)
         if job.status == "next"
-            _claim(path, "next", {"status": "building", "reason": "", "checks": ""}) try
+            _claim(path, "next", {"status": "building", "reason": "", "checks": ""}, on-write) try
         return err(problem)
     defer executor.close(talk)
     var changes: Map<String, String> = {}
@@ -68,8 +80,8 @@ word _run(path: String, given: Option<executor.Executor>) -> Outcome
     if talk.session != job.session
         changes = map.put(changes, "session", talk.session)
     if list.length(map.keys(changes)) > 0
-        _claim(path, job.status, changes) try
-    _steps(path, job, folder, talk, conditions) try
+        _claim(path, job.status, changes, on-write) try
+    _steps(path, job, folder, talk, conditions, on-write) try
 
 word _setting-refused(problem: Error) -> Bool
     list.contains(["model-unknown", "thinking-unknown", "not-offered", "acp-invalid-option"], error.code(problem))
@@ -77,7 +89,7 @@ word _setting-refused(problem: Error) -> Bool
 word _cannot-edit(who: executor.Executor) -> Error
     error.new("cannot-edit", "the executor \"" + who.name + "\" cannot edit files; a task needs an executor that edits files")
 
-word _steps(path: String, job: task.Task, folder: String, talk: executor.Talk, conditions: List<String>) -> Outcome
+word _steps(path: String, job: task.Task, folder: String, talk: executor.Talk, conditions: List<String>, on-write: (String) -> Unit) -> Outcome
     if job.permissions == "refuse" and not known.asks(job.agent)
         console.err("note: " + job.agent + " was not seen to ask for permission, so do not count on refuse")
     let kind = answer-kind(job.permissions)
@@ -85,25 +97,25 @@ word _steps(path: String, job: task.Task, folder: String, talk: executor.Talk, c
     var words = job.body
     var failed = ""
     for step in range(1, job.step-limit + 1)
-        let done = _step(path, talk, reply-to, words + "\n\n" + _report, job.attempts + step) try
+        let done = _step(path, talk, reply-to, words + "\n\n" + _report, job.attempts + step, on-write) try
         if done.said.status == "blocked"
-            return _finish(path, done.said) try
+            return _finish(path, done.said, on-write) try
         words = _go-on
         failed = ""
         if done.said.status == "review"
             let verdict = checks.run(conditions, folder, job.check-timeout-ms) try
-            _write(path, {"checks": task.quoted(verdict.summary) try}) try
+            _write(path, {"checks": task.quoted(verdict.summary) try}, on-write) try
             if verdict.passed
-                return _finish(path, done.said) try
+                return _finish(path, done.said, on-write) try
             if verdict.fault != ""
-                return _finish(path, Outcome("blocked", verdict.fault)) try
+                return _finish(path, Outcome("blocked", verdict.fault), on-write) try
             failed = verdict.failed
             words = _feedback(job.body, verdict)
     let reason = if failed == ""
         "step limit"
     else
         "step limit: " + failed
-    _finish(path, Outcome("blocked", reason)) try
+    _finish(path, Outcome("blocked", reason), on-write) try
 
 word _named-agent(job: task.Task) -> executor.Executor
     if job.agent == "zhex"
@@ -144,40 +156,42 @@ word answer-kind(setting: String) -> String
 
 # One turn, written to the file after it ends. The task stays in building:
 # the caller decides what the agent's report means.
-word _step(path: String, talk: executor.Talk, reply-to: (executor.Question) -> String, words: String, attempt: Int) -> _Step
+word _step(path: String, talk: executor.Talk, reply-to: (executor.Question) -> String, words: String, attempt: Int, on-write: (String) -> Unit) -> _Step
     let reply = executor.say(talk, words, reply-to) catch problem
         if error.code(problem) == "permission-refused"
             return _Step(Outcome("blocked", error.message(problem)))
         return err(problem)
     let tail = text.slice(reply.words, text.length(reply.words) - _reply-limit)
-    _write(path, {"attempts": int.to-string(attempt), "reply": task.quoted(tail) try}) try
+    _write(path, {"attempts": int.to-string(attempt), "reply": task.quoted(tail) try}, on-write) try
     _Step(report(reply.words))
 
-word _finish(path: String, outcome: Outcome) -> Outcome
+word _finish(path: String, outcome: Outcome, on-write: (String) -> Unit) -> Outcome
     var changes = {"status": outcome.status}
     if outcome.reason != ""
         map.put(changes, "reason", task.quoted(outcome.reason) try)
-    _write(path, changes) try
+    _write(path, changes, on-write) try
     outcome
 
 # Change the runner's lines in the file as it is now. An owner who moved the
 # task out of building has taken it back, and then nothing is written.
-word _write(path: String, changes: Map<String, String>) -> Result<Unit, Error>
+word _write(path: String, changes: Map<String, String>, on-write: (String) -> Unit) -> Result<Unit, Error>
     let contents = file.read(path) try
     let now = task.parse(contents) try
     if now.status != "building"
         return err(error.new("taken-back", "the task was changed to \"" + now.status + "\" during the run; nothing more was written"))
     task.replace-file(path, task.with-fields(contents, changes) try) try
+    on-write(path)
     ok()
 
 # Claim a task only while it still has the status the run started with. The
 # claim and the session are written together after the session opens.
-word _claim(path: String, expected: String, changes: Map<String, String>) -> Result<Unit, Error>
+word _claim(path: String, expected: String, changes: Map<String, String>, on-write: (String) -> Unit) -> Result<Unit, Error>
     let contents = file.read(path) try
     let now = task.parse(contents) try
     if now.status != expected
         return err(error.new("taken-back", "the task was changed to \"" + now.status + "\" during the run; nothing more was written"))
     task.replace-file(path, task.with-fields(contents, changes) try) try
+    on-write(path)
     ok()
 
 ## What the last line of a reply reports. Only that line counts: an agent may
