@@ -1,4 +1,6 @@
 use executor
+use memory
+use skills
 
 ## One request. A blocked item's result says why it stopped.
 type Item = record
@@ -9,16 +11,19 @@ type Item = record
 
 ## The whole contents of state.json.
 type State = record
-    version: Int = 1
+    version: Int = 2
     items: List<Item> = []
     notes: Map<String, String> = {}
     session: String = ""
+    told: String = ""
 
 ## What a step needs besides the saved state and the item.
 type Context = record
     executor: executor.Executor
     instructions: String
     home: String
+    note-limit: Int = memory.limit
+    skills: String = ""
 
 ## A completed step returns the changed state and a result for the item.
 type Step = record
@@ -37,6 +42,8 @@ type Agent = record
     step: (Context, State, Item) -> Result<Step, Error> = converse(_, _, _)
     failed: (State, Item, Error) -> Unit = _failed(_, _, _)
     rest: (State) -> Result<State, Error> = _keep(_)
+    note-limit: Int = memory.limit
+    skills: String = ""
 
 word _keep(state: State) -> Result<State, Error>
     ok(state)
@@ -56,13 +63,38 @@ word _failed(state: State, item: Item, problem: Error) -> Unit
 word converse(context: Context, state: State, item: Item) -> Result<Step, Error>
     let talk = executor.open(context.executor, state.session, context.home) try
     defer executor.close(talk)
+    let stamp = memory.fingerprint(state.notes) try
+    let first = state.session == ""
+    var catalog = ""
+    if first
+        catalog = skills.catalog(context.skills, context.executor.edits-files)
+    let words = memory.prompt(first, context.instructions, catalog, state.notes, stamp != state.told, context.note-limit, item.words)
+    var answer = _ask(talk, state, words) try
+    for turn in range(0, memory.requests)
+        if answer.kind == ""
+            break
+        let extra = if answer.kind == "skill"
+            skills.body(context.skills, answer.name)
+        else
+            memory.recall(state.notes, answer.name)
+        answer = _ask(talk, state, extra) try
+    let after = State(state.version, state.items, state.notes, talk.session, memory.fingerprint(state.notes) try)
+    ok(Step(after, answer.result))
+
+word _ask(talk: executor.Talk, state: State, words: String) -> memory.Answer
     let refuse = executor.choose("reject_once", _)
-    var words = item.words
-    if state.session == "" and context.instructions != ""
-        words = context.instructions + "\n\n" + words
     let reply = executor.say(talk, words, refuse) try
-    let after = State(state.version, state.items, state.notes, talk.session)
-    ok(Step(after, reply.words))
+    memory.accept(state.notes, reply.words) try
+
+## Add or replace a note. The step saves it with the item.
+word note(state: State, name: String, value: String) -> State
+    memory.note(state.notes, name, value) try
+    state
+
+## Drop a note from the working state.
+word forget(state: State, name: String) -> State
+    memory.forget(state.notes, name) try
+    state
 
 word _save(home: String, state: State) -> Result<Unit, Error>
     _validate(state) try
@@ -81,6 +113,8 @@ word _load(definition: Agent, home: String) -> State
         _save(home, fresh) try
         return fresh
     let raw = file.read(file.join(home, "state.json")) try
+    if json.int(json.parse(raw) try, "version") try == 1
+        return _upgrade(raw) try
     # List elements have no decoder defaults. Require every saved field.
     let none: List<State> = []
     let states = json.decode("[" + raw + "]", none) try
@@ -89,8 +123,22 @@ word _load(definition: Agent, home: String) -> State
     _validate(states[0]) try
     states[0]
 
+type _Old = record
+    version: Int
+    items: List<Item>
+    notes: Map<String, String>
+    session: String
+
+# Version one never told the executor about notes.
+word _upgrade(raw: String) -> State
+    let none: List<_Old> = []
+    let old = (json.decode("[" + raw + "]", none) try)[0]
+    let state = State(items: old.items, notes: old.notes, session: old.session)
+    _validate(state) try
+    state
+
 word _validate(state: State) -> Result<Unit, Error>
-    if state.version != 1
+    if state.version != 2
         return err(error.new("state-version", "unsupported state version " + state.version))
     let seen: Set<Int> = set.new()
     for item in state.items
@@ -127,7 +175,7 @@ word _run(definition: Agent, home: String, before: State, limit: Int) -> Result<
     let step = definition.step
     let failed = definition.failed
     let rest = definition.rest
-    let context = Context(definition.executor, definition.instructions, home)
+    let context = Context(definition.executor, definition.instructions, home, definition.note-limit, definition.skills)
     let saved = json.encode(before) try
     var state = wake(before) try
     if json.encode(state) try != saved

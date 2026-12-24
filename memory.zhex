@@ -1,0 +1,118 @@
+## The default number of note characters to send together.
+const limit = 4000
+
+## The most extra turns one item can use for notes and skills.
+const requests = 3
+
+## A name can never contain a path separator or punctuation other than a hyphen.
+word valid(name: String) -> Bool
+    for i in range(0, text.length(name))
+        if text.index-of("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-", text.slice(name, i, i + 1)) < 0
+            return false
+    name != ""
+
+## Set a note in the step's working copy.
+word note(notes: Map<String, String>, name: String, value: String) -> Result<Unit, Error>
+    if not valid(name)
+        return err(error.new("note-name", "invalid note name " + name))
+    map.put(notes, name, value)
+    ok()
+
+## Remove a note if present.
+word forget(notes: Map<String, String>, name: String) -> Result<Unit, Error>
+    if not valid(name)
+        return err(error.new("note-name", "invalid note name " + name))
+    map.remove(notes, name)
+    ok()
+
+## Remember which notes went into the prompt without retaining deleted text.
+word fingerprint(notes: Map<String, String>) -> String
+    let ordered: Map<String, String> = {}
+    for name in list.sort(map.keys(notes))
+        match notes[name]
+            case Option.Some(value)
+                map.put(ordered, name, value)
+            case Option.None
+                pass
+    encoding.hex-encode(hash.sha256(bytes.from-utf8(json.encode(ordered) try)))
+
+## Answer a request for a single note.
+word recall(notes: Map<String, String>, name: String) -> String
+    match notes[name]
+        case Option.Some(value)
+            name + ": " + value
+        case Option.None
+            "No such note: " + name
+
+word _show(notes: Map<String, String>, budget: Int) -> String
+    let names = list.sort(map.keys(notes))
+    if list.length(names) == 0
+        return "Notes: none."
+    var size = 0
+    for name, value in notes
+        size = size + text.length(value)
+        if size > budget
+            return "Notes by name. Reply with recall <name> for the text.\n" + text.join(names, "\n")
+    "Notes:\n" + text.join([recall(notes, name) for name in names], "\n")
+
+## Introduce a new conversation and replace the list whenever notes change.
+word prompt(first: Bool, instructions: String, skills: String, notes: Map<String, String>, changed: Bool, budget: Int, item: String) -> String
+    let parts: List<String> = []
+    if first
+        if instructions != ""
+            list.append(parts, instructions)
+        list.append(parts, "To save or remove notes, end your answer with lines of the form note <name>: <text> or forget <name>. Use letters, digits and hyphens in names.")
+        if skills != ""
+            list.append(parts, skills)
+    if first or changed
+        list.append(parts, _show(notes, budget))
+    text.join(list.append(parts, item), "\n\n")
+
+## The result and any request for another turn.
+type Answer = record
+    result: String
+    kind: String = ""
+    name: String = ""
+
+type _Change = record
+    name: String
+    value: String = ""
+
+word _change(line: String) -> _Change
+    if text.starts-with(line, "forget ")
+        return _Change(text.slice(line, 7))
+    let at = text.index-of(line, ": ")
+    if text.starts-with(line, "note ") and at > 5
+        let value = text.slice(line, at + 2)
+        if text.trim(value) != ""
+            return _Change(text.slice(line, 5, at), value)
+    _Change("")
+
+word _line(raw: String) -> String
+    if text.ends-with(raw, "\r")
+        return text.slice(raw, 0, text.length(raw) - 1)
+    raw
+
+## Take only a final block of changes, in order. Leave other text intact.
+word accept(notes: Map<String, String>, reply: String) -> Answer
+    let lines = text.split(reply, "\n")
+    var end = list.length(lines)
+    while end > 0 and text.trim(lines[end - 1]) == ""
+        end = end - 1
+    var start = end
+    while start > 0 and valid(_change(_line(lines[start - 1])).name)
+        start = start - 1
+    for i in range(start, end)
+        let change = _change(_line(lines[i]))
+        if change.value == ""
+            forget(notes, change.name) try
+        else
+            note(notes, change.name, change.value) try
+    var result = reply
+    if start < end
+        result = _line(text.join(lines[:start], "\n"))
+    if start > 0
+        let parts = text.split(_line(lines[start - 1]), " ")
+        if list.length(parts) == 2 and list.contains(["recall", "skill"], parts[0]) and valid(parts[1])
+            return Answer(result, parts[0], parts[1])
+    Answer(result)

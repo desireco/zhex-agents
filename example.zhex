@@ -16,6 +16,7 @@ word _file(context: agent.Context, state: agent.State, item: agent.Item) -> Resu
     if text.starts-with(answer.result, "blocked: ")
         return ok(agent.Step(answer.state, text.slice(answer.result, 9), "blocked"))
     if answer.result == "wait"
+        agent.note(answer.state, "draft", item.words) try
         file.write(item.words, file.join(context.home, "waiting")) try
         return ok(agent.Step(answer.state, read-line("") try))
     ok(answer)
