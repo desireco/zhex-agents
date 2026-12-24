@@ -1,0 +1,223 @@
+use executor
+
+## One request. A blocked item's result says why it stopped.
+type Item = record
+    id: Int
+    words: String
+    status: String = "next"
+    result: String = ""
+
+## The whole contents of state.json.
+type State = record
+    version: Int = 1
+    items: List<Item> = []
+    notes: Map<String, String> = {}
+    session: String = ""
+
+## What a step needs besides the saved state and the item.
+type Context = record
+    executor: executor.Executor
+    instructions: String
+    home: String
+
+## A completed step returns the changed state and a result for the item.
+type Step = record
+    state: State
+    result: String
+    status: String = "done"
+
+## An agent and the six events it handles.
+type Agent = record
+    name: String
+    executor: executor.Executor
+    instructions: String = ""
+    init: (State) -> Result<State, Error> = _keep(_)
+    receive: (State, String) -> Result<State, Error> = _receive(_, _)
+    wake: (State) -> Result<State, Error> = _keep(_)
+    step: (Context, State, Item) -> Result<Step, Error> = converse(_, _, _)
+    failed: (State, Item, Error) -> Unit = _failed(_, _, _)
+    rest: (State) -> Result<State, Error> = _keep(_)
+
+word _keep(state: State) -> Result<State, Error>
+    ok(state)
+
+word _receive(state: State, words: String) -> Result<State, Error>
+    var id = 1
+    for item in state.items
+        if item.id >= id
+            id = item.id + 1
+    list.append(state.items, Item(id, words))
+    ok(state)
+
+word _failed(state: State, item: Item, problem: Error) -> Unit
+    console.err("item " + item.id + " failed: " + error.message(problem))
+
+word _refuse(question: executor.Question) -> String
+    for i in range(0, list.length(question.kinds))
+        if question.kinds[i] == "reject_once" and i < list.length(question.choices)
+            return question.choices[i]
+    ""
+
+## The default step. Continue the conversation and keep its session.
+word converse(context: Context, state: State, item: Item) -> Result<Step, Error>
+    let talk = executor.open(context.executor, state.session, context.home) try
+    defer executor.close(talk)
+    let refuse = _refuse(_)
+    var words = item.words
+    if state.session == "" and context.instructions != ""
+        words = context.instructions + "\n\n" + words
+    let reply = executor.say(talk, words, refuse) try
+    let after = State(state.version, state.items, state.notes, talk.session)
+    ok(Step(after, reply.words))
+
+word _save(home: String, state: State) -> Result<Unit, Error>
+    _validate(state) try
+    let path = file.join(home, "state.json")
+    let next = path + ".next"
+    file.write-private(json.encode(state) try, next) try
+    file.sync(next) try
+    file.move(next, path, true) try
+    file.sync(home) try
+    ok()
+
+word _load(definition: Agent, home: String) -> State
+    if not list.contains(file.list(home) try, "state.json")
+        let init = definition.init
+        let fresh = init(State()) try
+        _save(home, fresh) try
+        return fresh
+    let raw = file.read(file.join(home, "state.json")) try
+    # List elements have no decoder defaults. Require every saved field.
+    let none: List<State> = []
+    let states = json.decode("[" + raw + "]", none) try
+    if list.length(states) != 1
+        return err(error.new("state-invalid", "expected one state"))
+    _validate(states[0]) try
+    states[0]
+
+word _validate(state: State) -> Result<Unit, Error>
+    if state.version != 1
+        return err(error.new("state-version", "unsupported state version " + state.version))
+    let seen: Set<Int> = set.new()
+    for item in state.items
+        if item.id < 1 or set.contains(seen, item.id)
+            return err(error.new("state-invalid", "invalid or repeated item id " + item.id))
+        set.add(seen, item.id)
+        if not list.contains(["next", "done", "blocked"], item.status)
+            return err(error.new("state-invalid", "unknown status " + item.status))
+    ok()
+
+word _show(item: Item) -> Unit
+    print(int.to-string(item.id) + " " + item.status + " " + item.words + " " + item.result)
+
+word _next(state: State) -> Int
+    for at in range(0, list.length(state.items))
+        if state.items[at].status == "next"
+            return at
+    -1
+
+# A step can change notes or add work. Find the original item by id.
+word _finish(answer: Step, item: Item) -> Item
+    if answer.status != "done" and (answer.status != "blocked" or text.trim(answer.result) == "")
+        return err(error.new("step-invalid", "expected done or blocked with a reason"))
+    let items = answer.state.items
+    for at in range(0, list.length(items))
+        if items[at].id == item.id
+            let finished = Item(item.id, item.words, answer.status, answer.result)
+            items[at] = finished
+            return finished
+    return err(error.new("step-invalid", "step lost item " + item.id))
+
+word _run(definition: Agent, home: String, before: State, limit: Int) -> Result<Unit, Error>
+    let wake = definition.wake
+    let step = definition.step
+    let failed = definition.failed
+    let rest = definition.rest
+    let context = Context(definition.executor, definition.instructions, home)
+    let saved = json.encode(before) try
+    var state = wake(before) try
+    if json.encode(state) try != saved
+        _save(home, state) try
+    for count in range(0, limit)
+        let at = _next(state)
+        if at < 0
+            break
+        let item = state.items[at]
+        let answer = step(context, state, item) catch problem
+            failed(state, item, problem)
+            return err(problem)
+        let finished = _finish(answer, item) catch problem
+            failed(state, item, problem)
+            return err(problem)
+        state = answer.state
+        _save(home, state) try
+        _show(finished)
+    _save(home, rest(state) try) try
+    ok()
+
+word _limit(args: List<String>) -> Int
+    if list.length(args) == 1
+        return 20
+    if list.length(args) == 3 and (args[1] == "--step-limit" or args[1] == "-step-limit")
+        let limit = text.to-int(args[2]) try
+        if limit > 0
+            return limit
+    return err(error.new("usage", "run [--step-limit <positive number>]"))
+
+## Run one command under the home folder's lock.
+word command(definition: Agent, home: String, args: List<String>) -> Result<Unit, Error>
+    if home == "" or list.length(args) == 0
+        return err(error.new("usage", "expected init, tell, run or status"))
+    let action = args[0]
+    var limit = 0
+    if action == "run"
+        limit = _limit(args) try
+    elif action == "tell"
+        if list.length(args) < 2
+            return err(error.new("usage", "expected tell <words>"))
+    elif (action != "init" and action != "status") or list.length(args) != 1
+        return err(error.new("usage", "expected init, tell <words>, run or status"))
+    file.make-folder(home, true) try
+    let lock = file.lock(file.join(home, "state.lock")) try
+    defer file.unlock(lock)
+    let state = _load(definition, home) try
+    if action == "tell"
+        let receive = definition.receive
+        _save(home, receive(state, text.join(args[1:], " ")) try) try
+    elif action == "run"
+        _run(definition, home, state, limit) try
+    elif action == "status"
+        for item in state.items
+            _show(item)
+        for name in map.keys(state.notes)
+            print("note " + name)
+    ok()
+
+word _default-home(name: String) -> String
+    match env.get("HOME")
+        case Option.Some(folder)
+            if folder != ""
+                return file.join(folder, ".zhex-agents/" + name)
+        case Option.None
+            pass
+    console.fail("set HOME or give --home <folder>")
+
+## The entry point for an agent program.
+word start(definition: Agent) -> Unit
+    let args: List<String> = []
+    var home = ""
+    var i = 0
+    while i < console.args-count()
+        let part = console.arg(i) catch ""
+        if part == "--home" or part == "-home"
+            i = i + 1
+            home = console.arg(i) catch ""
+            if home == ""
+                console.fail("expected --home <folder>")
+        else
+            list.append(args, part)
+        i = i + 1
+    if home == ""
+        home = _default-home(definition.name)
+    command(definition, home, args) catch problem
+        console.fail(error.code(problem) + ": " + error.message(problem))

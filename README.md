@@ -5,6 +5,46 @@ You write a task file. The runner starts an agent, gives it the task, and keeps 
 
 You need Zhex, git, and at least one coding agent, signed in: OpenCode, Codex, Claude Code or Pi.
 
+## Write an agent
+
+This agent needs no account. Save it beside `agent.zhex`.
+
+```zhex
+use agent
+use scripted
+
+## File one request per run.
+word main()
+    let who = scripted.new(["filed"], [])
+    agent.start(agent.Agent(name: "clerk", executor: who))
+```
+
+Try the longer example from this folder.
+
+```bash
+zhex run example.zhex init
+zhex run example.zhex tell "File the receipt"
+zhex run example.zhex run
+zhex run example.zhex status
+```
+
+The clerk keeps its items, notes and session in `~/.zhex-agents/clerk/state.json`. A compiled agent takes `--home <folder>` and `run --step-limit <number>`. With `zhex run`, use `-home` and `-step-limit`. Zhex reserves flags that start with two dashes.
+
+Each event has a default. Give `agent.Agent` a word for any event you want to change.
+
+- `init` runs once, when the file is missing. It starts with empty state. Repeating the command keeps your work.
+- `receive` adds the words from `tell` as a new item marked `next`.
+- `wake` leaves the state alone at the start of a run.
+- `step` opens the conversation, sends the item's words and closes it. It puts the instructions before the first request, with a blank line between them. It refuses questions. The reply becomes the result. The next step uses the same session, even on a later run.
+- `failed` reports the error. The item stays `next` and the run exits 1.
+- `rest` leaves the state alone when the run finishes its work or reaches its limit.
+
+Events that change state return it. A step gets the executor, instructions and home in its context. Return `agent.Step(state, reply)` to finish the item or `agent.Step(state, reason, "blocked")` to block it and go on.
+
+A run takes the first `next` item each time, up to 20 steps by default. It saves each step before printing the result. **An interrupted step runs again.** If a step changes anything outside the state file, make sure it can safely do so twice.
+
+Only your account can read the state file. Only one run can hold the folder. A damaged file or a newer version stops the run. `status` shows the items and the names of the notes.
+
 ## Run a task
 
 Give the agent a linked worktree, never your main checkout:
@@ -132,6 +172,7 @@ The runner is not a sandbox. The agent runs as you, and `permissions` only answe
 
 ## The code
 
+- `agent.zhex` — the state, events and commands for an agent. `example.zhex` runs a scripted clerk.
 - `runner.zhex` — the command for one task.
 - `many.zhex` — the command that runs several tasks.
 - `pool.zhex` — the many-task scheduler.
@@ -151,3 +192,10 @@ zhex test .
 ```
 
 If `zhex` is not on your PATH, name it: `ZHEX=/path/to/zhex /path/to/zhex test .`
+
+To run the command tests against a compiled clerk, set `AGENT_BINARY` to the binary inside the output folder.
+
+```bash
+zhex compile --target=native -o /tmp/lifecycle-448-native example.zhex
+AGENT_BINARY=/tmp/lifecycle-448-native/lifecycle-448-native zhex test agent.test.zhex
+```
