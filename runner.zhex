@@ -1,12 +1,14 @@
-# Run one turn of an agent task: zhex run runner.zhex <task.json> [instruction]
+# Run one task: zhex run runner.zhex <task.md>
+# Exit status: 0 for review, 2 for blocked, 1 when the run could not go on.
 
-use turn
+use loop
 
 word main()
     let path = console.arg(0) catch
-        console.fail("usage: zhex run runner.zhex <task.json> [instruction]")
-    let instruction = console.arg(1) catch ""
-    let task = turn.run(path, instruction) catch problem
+        console.fail("usage: zhex run runner.zhex <task.md>")
+    let outcome = loop.run(path) catch problem
         console.fail(error.code(problem) + ": " + error.message(problem))
-    print("session " + task.session + ", attempt " + task.attempts + ", " + task.ended)
-    print(task.reply)
+    if outcome.status == "blocked"
+        print("blocked: " + outcome.reason)
+        console.exit(2)
+    print(outcome.status)

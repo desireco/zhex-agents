@@ -1,5 +1,5 @@
-# An agent that follows a script: the instruction names what it does. It needs
-# no network and no account.
+# An agent that follows a script in its instruction. It needs no network and no
+# account.
 
 use std/acp
 
@@ -14,14 +14,33 @@ word on-load(turn: acp.Turn, params: Json) -> acp.Reply
     console.err("resumed")
     acp.Reply.Ok(Json.Null)
 
+# An instruction whose first line is `script: a, b, c` is kept in the work
+# folder. Each turn takes the next word of it, in this process or a later one.
+word next-order(words: String) -> String
+    let first = text.split(words, "\n")[0]
+    if text.starts-with(first, "script: ")
+        file.write(text.slice(first, 8), "script") try
+    let orders = text.split(file.read("script") try, ", ")
+    let taken = text.length(file.read("taken") catch "")
+    file.write("x", "taken", true) try
+    file.write(first + "\n", "heard", true) try
+    orders[taken]
+
+# Change the task file beside the work folder, as an owner might mid-turn.
+word owner-edits(old: String, new: String) -> Result<Unit, Error>
+    let path = "../task.md"
+    file.write(text.replace(file.read(path) try, old, new), path) try
+    ok()
+
 word on-prompt(turn: acp.Turn, params: Json) -> acp.Reply
-    let order = prompt-text(params) catch ""
+    let order = next-order(prompt-text(params) catch "") catch problem
+        return acp.Reply.Failure(1, error.message(problem))
     if order == "crash"
         console.exit(3)
     elif order == "refuse"
         return acp.Reply.Ok(acp.prompt-result("refusal"))
     elif order == "ask"
-        say(turn, "answer: " + ask(turn))
+        say(turn, "answer: " + ask(turn) + "\ndone")
     elif order == "chatter"
         for n in range(0, 40)
             say(turn, "still going ")
@@ -32,9 +51,24 @@ word on-prompt(turn: acp.Turn, params: Json) -> acp.Reply
             let line = read-line("") catch
                 console.exit(0)
     elif order == "long"
-        say(turn, text.repeat("a", 3000) + "END")
+        say(turn, text.repeat("a", 3000) + "\ndone")
+    elif order == "tool"
+        say(turn, "Checking first.")
+        emit(turn, Json.Object({"sessionUpdate": Json.Text("tool_call"), "toolCallId": Json.Text("t1"), "title": Json.Text("look")}))
+        say(turn, "done")
+    elif order == "blocked"
+        say(turn, "blocked: which key: old or \"new\"?")
+    elif order == "corrected"
+        say(turn, "done\nNo, one test still fails.")
+    elif order == "owner-edits"
+        owner-edits("title: Try", "title: Edited") catch problem
+            console.err(error.message(problem))
+        say(turn, "done")
+    elif order == "owner-stops"
+        owner-edits("status: building", "status: ready") catch problem
+            console.err(error.message(problem))
+        say(turn, "done")
     else
-        say(turn, "did: ")
         say(turn, order)
     acp.Reply.Ok(acp.prompt-result("end_turn"))
 
@@ -42,8 +76,10 @@ word prompt-text(params: Json) -> String
     json.text((json.list(params, "prompt") try)[0], "text") try
 
 word say(turn: acp.Turn, words: String) -> Unit
-    let chunk = Json.Object({"sessionUpdate": Json.Text("agent_message_chunk"), "content": acp.text-block(words)})
-    acp.emit-update(turn, chunk) catch problem
+    emit(turn, Json.Object({"sessionUpdate": Json.Text("agent_message_chunk"), "content": acp.text-block(words)}))
+
+word emit(turn: acp.Turn, update: Json) -> Unit
+    acp.emit-update(turn, update) catch problem
         console.err(error.message(problem))
 
 word ask(turn: acp.Turn) -> String

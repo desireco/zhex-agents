@@ -1,0 +1,104 @@
+# The loop over one task: claim it, take turns until the agent reports or the
+# step limit is reached, and write the task file after every step.
+
+use task
+use turn
+
+## How a run ended: the task's status, and the reason when it is blocked.
+type Outcome = record
+    status: String
+    reason: String = ""
+
+const _reply-limit = 2000
+
+const _report = "When you stop, end your reply with one line that says how the task stands. Write `done` if every part of it is finished. Write `blocked: ` and the reason if you cannot go on without the owner. If work remains that you can do, write `continue`."
+
+const _go-on = "Continue the task. Its instruction has not changed."
+
+## Run the task at path until it goes to review, is blocked, or a turn fails.
+word run(path: String) -> Outcome
+    let lock = file.lock(path + ".lock") try
+    defer file.unlock(lock)
+    let contents = file.read(path) try
+    let job = task.parse(contents) try
+    if job.status != "next" and job.status != "building"
+        return err(error.new("not-next", "the task is \"" + job.status + "\"; a run takes only a task that is next or building"))
+    for name in task.unknown-fields(contents) try
+        console.err("note: the runner does not use the field \"" + name + "\"")
+    task.check-ready(job) try
+    let folder = task.worktree(job.workdir) try
+    if job.status == "next"
+        task.replace-file(path, task.with-fields(contents, {"status": "building", "reason": ""}) try) try
+    _steps(path, job, turn.Setup(job.agent, folder, job.permissions, job.timeout-ms)) try
+
+word _steps(path: String, job: task.Task, setup: turn.Setup) -> Outcome
+    var session = job.session
+    var words = job.body
+    for step in range(1, job.step-limit + 1)
+        let done = _step(path, setup, session, words + "\n\n" + _report, job.attempts + step, step == job.step-limit) try
+        if done.outcome.status != "building"
+            return done.outcome
+        session = done.session
+        words = _go-on
+    return err(error.new("step-limit", "the step limit was passed"))
+
+type _Step = record
+    session: String
+    outcome: Outcome
+
+# One turn, written to the file before it starts and after it ends.
+word _step(path: String, setup: turn.Setup, session: String, words: String, attempt: Int, last: Bool) -> _Step
+    let started = turn.open(setup, session) try
+    defer turn.close(started)
+    if started.session != session
+        _write(path, {"session": started.session}) try
+    let reply = turn.ask(started, setup, words) try
+    let outcome = _judge(reply, last)
+    let tail = text.slice(reply, text.length(reply) - _reply-limit)
+    var changes = {"status": outcome.status, "attempts": int.to-string(attempt), "reply": task.quoted(tail) try}
+    if outcome.reason != ""
+        map.put(changes, "reason", task.quoted(outcome.reason) try)
+    _write(path, changes) try
+    _Step(started.session, outcome)
+
+# Change the runner's lines in the file as it is now. An owner who moved the
+# task out of building has taken it back, and then nothing is written.
+word _write(path: String, changes: Map<String, String>) -> Result<Unit, Error>
+    let contents = file.read(path) try
+    let now = task.parse(contents) try
+    if now.status != "building"
+        return err(error.new("taken-back", "the task was changed to \"" + now.status + "\" during the run; nothing more was written"))
+    task.replace-file(path, task.with-fields(contents, changes) try) try
+    ok()
+
+word _judge(reply: String, last: Bool) -> Outcome
+    let said = report(reply)
+    if said.status == "building" and last
+        Outcome("blocked", "step limit")
+    else
+        said
+
+## What the last line of a reply reports. Only that line counts: an agent may
+## write "done" and then find that it was wrong.
+## > report("All good.\n\ndone").status
+## review
+## > report("done\nNo, one test still fails.").status
+## building
+## > report("I need a key.\n**blocked: no key**").reason
+## no key
+word report(reply: String) -> Outcome
+    let lines = text.split(text.trim(reply), "\n")
+    let line = text.trim(text.replace(text.replace(lines[-1], "*", ""), "`", ""))
+    let plain = text.lower(line)
+    if plain == "done" or plain == "done."
+        Outcome("review")
+    elif plain == "blocked" or plain == "blocked."
+        Outcome("blocked", "the agent gave no reason")
+    elif text.starts-with(plain, "blocked:")
+        let reason = text.trim(text.slice(line, 8))
+        if reason == ""
+            Outcome("blocked", "the agent gave no reason")
+        else
+            Outcome("blocked", reason)
+    else
+        Outcome("building")
