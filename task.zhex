@@ -13,6 +13,7 @@ type Task = record
     priority: Option<Int>
     agent: String
     model: String
+    thinking: String
     workdir: String
     permissions: String
     confine: String
@@ -32,7 +33,7 @@ type Parts = record
     body: String
 
 word _known() -> List<String>
-    ["id", "title", "status", "priority", "agent", "model", "workdir", "permissions", "confine", "max-cost", "timeout-ms", "check-timeout-ms", "step-limit", "session", "attempts", "reason", "reply", "checks"]
+    ["id", "title", "status", "priority", "agent", "model", "thinking", "workdir", "permissions", "confine", "max-cost", "timeout-ms", "check-timeout-ms", "step-limit", "session", "attempts", "reason", "reply", "checks"]
 
 word _invalid(message: String) -> Error
     error.new("task-invalid", message)
@@ -46,6 +47,7 @@ word parse(contents: String) -> Task
         priority: _priority(fields) try,
         agent: _get(fields, "agent", "opencode"),
         model: _get(fields, "model", ""),
+        thinking: _get(fields, "thinking", ""),
         workdir: _get(fields, "workdir", ""),
         permissions: _get(fields, "permissions", "refuse"),
         confine: _get(fields, "confine", "on"),
@@ -70,12 +72,12 @@ word check-ready(task: Task) -> Result<Unit, Error>
     if task.agent == "zhex"
         if task.model == ""
             return err(_invalid("agent zhex needs a model"))
+        if task.thinking != "" and not list.contains(["low", "medium", "high"], task.thinking)
+            return err(_invalid("thinking for agent zhex must be low, medium or high, found \"" + task.thinking + "\""))
         if harness.cost(task.max-cost) <= 0
             return err(_invalid("max-cost must be dollars above 0, such as 0.50, found \"" + task.max-cost + "\""))
     else
         known.command(task.agent) try
-        if task.model != ""
-            return err(_invalid("model is only for agent zhex"))
         if task.confine != "on"
             return err(_invalid("confine is only for agent zhex"))
         if task.max-cost != "1.00"

@@ -41,22 +41,11 @@ word _run(path: String, given: Option<executor.Executor>) -> Outcome
         console.err("note: the runner does not use the field \"" + name + "\"")
     task.check-ready(job) try
     let folder = task.worktree(job.workdir) try
-    match given
-        case Option.Some(who)
-            if not who.edits-files
-                return err(_cannot-edit(who))
-        case Option.None
-            pass
-    if job.status == "next"
-        task.replace-file(path, task.with-fields(contents, {"status": "building", "reason": "", "checks": ""}) try) try
-    if list.length(checks.conditions(job.body)) == 0
+    let conditions = checks.conditions(job.body)
+    if list.length(conditions) == 0
+        if job.status == "next"
+            _claim(path, "next", {"status": "building", "reason": "", "checks": ""}) try
         return _finish(path, Outcome("blocked", "the task has no done-condition: list commands under \"## Done when\"")) try
-    _steps(path, job, folder, given) try
-
-word _cannot-edit(who: executor.Executor) -> Error
-    error.new("cannot-edit", "the executor \"" + who.name + "\" cannot edit files; a task needs an executor that edits files")
-
-word _steps(path: String, job: task.Task, folder: String, given: Option<executor.Executor>) -> Outcome
     let who = match given
         case Option.Some(value)
             value
@@ -64,13 +53,33 @@ word _steps(path: String, job: task.Task, folder: String, given: Option<executor
             _named-agent(job) try
     if not who.edits-files
         return err(_cannot-edit(who))
-    let talk = executor.open(who, job.session, folder) try
+    let talk = executor.open(who, job.session, folder) catch problem
+        if _setting-refused(problem)
+            return err(problem)
+        if job.status == "next"
+            _claim(path, "next", {"status": "building", "reason": "", "checks": ""}) try
+        return err(problem)
     defer executor.close(talk)
+    var changes: Map<String, String> = {}
+    if job.status == "next"
+        changes = map.put(changes, "status", "building")
+        changes = map.put(changes, "reason", "")
+        changes = map.put(changes, "checks", "")
     if talk.session != job.session
-        _write(path, {"session": talk.session}) try
+        changes = map.put(changes, "session", talk.session)
+    if list.length(map.keys(changes)) > 0
+        _claim(path, job.status, changes) try
+    _steps(path, job, folder, talk, conditions) try
+
+word _setting-refused(problem: Error) -> Bool
+    list.contains(["model-unknown", "thinking-unknown", "not-offered", "acp-invalid-option"], error.code(problem))
+
+word _cannot-edit(who: executor.Executor) -> Error
+    error.new("cannot-edit", "the executor \"" + who.name + "\" cannot edit files; a task needs an executor that edits files")
+
+word _steps(path: String, job: task.Task, folder: String, talk: executor.Talk, conditions: List<String>) -> Outcome
     let kind = answer-kind(job.permissions)
     let reply-to = executor.choose(kind, _)
-    let conditions = checks.conditions(job.body)
     var words = job.body
     var failed = ""
     for step in range(1, job.step-limit + 1)
@@ -97,7 +106,7 @@ word _steps(path: String, job: task.Task, folder: String, given: Option<executor
 word _named-agent(job: task.Task) -> executor.Executor
     if job.agent == "zhex"
         return _zhex-agent(job)
-    known.agent(job.agent, job.timeout-ms) try
+    known.agent(job.agent, known.Choice(timeout-ms: job.timeout-ms, model: job.model, thinking: job.thinking)) try
 
 word _zhex-agent(job: task.Task) -> executor.Executor
     let setup = endpoint.Setup(
@@ -106,7 +115,8 @@ word _zhex-agent(job: task.Task) -> executor.Executor
         model: job.model,
         key-name: "OPENROUTER_API_KEY",
         folder: "",
-        timeout-ms: job.timeout-ms)
+        timeout-ms: job.timeout-ms,
+        thinking: job.thinking)
     let limit = harness.cost(job.max-cost)
     # The cost is the limit here: tokens and turns cost very different amounts
     # from one model to another.
@@ -154,6 +164,16 @@ word _write(path: String, changes: Map<String, String>) -> Result<Unit, Error>
     let contents = file.read(path) try
     let now = task.parse(contents) try
     if now.status != "building"
+        return err(error.new("taken-back", "the task was changed to \"" + now.status + "\" during the run; nothing more was written"))
+    task.replace-file(path, task.with-fields(contents, changes) try) try
+    ok()
+
+# Claim a task only while it still has the status the run started with. The
+# claim and the session are written together after the session opens.
+word _claim(path: String, expected: String, changes: Map<String, String>) -> Result<Unit, Error>
+    let contents = file.read(path) try
+    let now = task.parse(contents) try
+    if now.status != expected
         return err(error.new("taken-back", "the task was changed to \"" + now.status + "\" during the run; nothing more was written"))
     task.replace-file(path, task.with-fields(contents, changes) try) try
     ok()

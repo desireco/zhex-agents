@@ -72,7 +72,7 @@ word stop(child: Proc) -> Unit
 word no(question: executor.Question) -> String
     ""
 
-word setup(address: String, root: String, model: String = "test-model", key-name: String = "", timeout-ms: Int = 2000, max-tokens: Int = 64, retries: Int = 0, retry-ms: Int = 1, name: String = "test-endpoint", run-tokens: Int = 200_000) -> endpoint.Setup
+word setup(address: String, root: String, model: String = "test-model", key-name: String = "", timeout-ms: Int = 2000, max-tokens: Int = 64, retries: Int = 0, retry-ms: Int = 1, name: String = "test-endpoint", run-tokens: Int = 200_000, thinking: String = "") -> endpoint.Setup
     endpoint.Setup(
         name: name,
         address: address,
@@ -83,7 +83,8 @@ word setup(address: String, root: String, model: String = "test-model", key-name
         max-tokens: max-tokens,
         run-tokens: run-tokens,
         retries: retries,
-        retry-ms: retry-ms)
+        retry-ms: retry-ms,
+        thinking: thinking)
 
 word say-once(config: endpoint.Setup, session: String, words: String) -> executor.Reply
     let who = endpoint.new(config)
@@ -197,6 +198,21 @@ word test-default-limits()
     let defaults = endpoint.Setup("n", "http://127.0.0.1:1", "m", "", "folder")
     check.equal(defaults.max-tokens, 0)
     check.equal(defaults.run-tokens, 200_000)
+    check.equal(defaults.thinking, "")
+
+word test-thinking-is-sent-as-reasoning()
+    let root = scratch() try
+    defer clean(root)
+    let srv = start(root, "ok", "thinking") try
+    defer stop(srv.child)
+    check.equal((say-once(setup(srv.address, root), "", "hi") try).words, "Hello")
+    check.false(has-field(first-request(srv) try, "reasoning"))
+    let picked = setup(srv.address, root, "test-model", "", 2000, 64, 0, 1, "test-endpoint", 200_000, "high")
+    check.equal((say-once(picked, "", "hi") try).words, "Hello")
+    let raw = text.trim(file.read(srv.log) try)
+    let request = json.parse(text.split(raw, "\n")[1]) try
+    let reasoning = json.object(request, "reasoning") try
+    check.equal(json.text(reasoning, "effort") try, "high")
 
 word test-send-messages-with-tools()
     let root = scratch() try

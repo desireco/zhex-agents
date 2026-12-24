@@ -14,7 +14,7 @@ use std/sse
 ## tokens one reply may use, 0 to leave the field out. `run-tokens` is the most
 ## tokens all turns of one executor value may use together, over all its
 ## conversations. `retries` and `retry-ms` bound how a busy service is tried
-## again.
+## again. `thinking` is sent as the reasoning effort when it is not empty.
 type Setup = record
     name: String
     address: String
@@ -26,6 +26,7 @@ type Setup = record
     run-tokens: Int = 200_000
     retries: Int = 3
     retry-ms: Int = 500
+    thinking: String = ""
 
 ## One message sent to the service. `role` is "system", "user", "assistant"
 ## or "tool". An assistant message may carry `tool-calls`. A "tool" message
@@ -226,6 +227,8 @@ word _body(setup: Setup, messages: List<Message>, tools: List<Tool>) -> String
     }
     if setup.max-tokens > 0
         map.put(fields, "max_tokens", Json.Number(int.to-string(setup.max-tokens)))
+    if setup.thinking != ""
+        map.put(fields, "reasoning", Json.Object({"effort": Json.Text(setup.thinking)}))
     if list.length(tools) > 0
         let specs: List<Json> = []
         for tool in tools

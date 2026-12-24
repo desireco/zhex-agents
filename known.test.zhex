@@ -1,0 +1,13 @@
+use known
+
+word test-known-agent-defaults()
+    let who = known.agent("codex") try
+    check.equal(who.name, "codex")
+    let chosen = known.agent("codex", known.Choice(model: "gpt-6.2-astra", thinking: "high")) try
+    check.equal(chosen.name, "codex")
+
+word test-known-choice-defaults()
+    let picked = known.Choice()
+    check.equal(picked.timeout-ms, 1_800_000)
+    check.equal(picked.model, "")
+    check.equal(picked.thinking, "")

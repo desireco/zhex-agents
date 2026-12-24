@@ -13,14 +13,16 @@ type _Watch = record
     refused: List<String>
 
 ## An executor named `name` that starts `command` and gives each turn
-## `timeout-ms` before it is stopped. It edits files in the folder `open` gets.
-word new(name: String, command: List<String>, timeout-ms: Int = 1_800_000) -> executor.Executor
-    let open = _open(command, timeout-ms, _, _)
+## `timeout-ms` before it is stopped. `model` and `thinking` choose the
+## harness's model and thinking level when they are not empty; empty lets the
+## harness decide. It edits files in the folder `open` gets.
+word new(name: String, command: List<String>, timeout-ms: Int = 1_800_000, model: String = "", thinking: String = "") -> executor.Executor
+    let open = _open(command, timeout-ms, model, thinking, _, _)
     executor.Executor(name, true, open)
 
-word _open(command: List<String>, timeout-ms: Int, session: String, folder: String) -> Result<executor.Talk, Error>
+word _open(command: List<String>, timeout-ms: Int, model: String, thinking: String, session: String, folder: String) -> Result<executor.Talk, Error>
     let client = acp.spawn(command, folder, "inherit", timeout-ms) try
-    let id = _open-session(client, session, folder) catch problem
+    let id = _open-session(client, session, folder, model, thinking) catch problem
         acp.close(client)
         return err(_named(problem, timeout-ms))
     let say = _say(client, id, timeout-ms, _, _)
@@ -59,16 +61,164 @@ word _named(problem: Error, limit-ms: Int) -> Error
         problem
 
 # Start a session, or resume the one the task names, and return its id.
-word _open-session(client: acp.Client, session: String, folder: String) -> String
+word _open-session(client: acp.Client, session: String, folder: String, model: String, thinking: String) -> String
     let info = acp.initialize(client, acp.client-capabilities()) try
+    var id = session
     if session == ""
-        return acp.new-session(client, folder) try
-    if not _can-resume(info)
-        return err(error.new("no-resume", info.agent-name + " cannot resume a session"))
-    let skip = acp.ignore-update(_)
-    let refuse = acp.reject-reverse(_)
-    acp.load-session(client, session, folder, [], skip, refuse) try
-    session
+        id = acp.new-session(client, folder) try
+    else
+        if not _can-resume(info)
+            return err(error.new("no-resume", info.agent-name + " cannot resume a session"))
+        let skip = acp.ignore-update(_)
+        let refuse = acp.reject-reverse(_)
+        acp.load-session(client, session, folder, [], skip, refuse) try
+    _configure(client, id, model, thinking) try
+    id
+
+# Set the model first, then the thinking level, each by category, and say
+# which values are in use.
+word _configure(client: acp.Client, session: String, model: String, thinking: String) -> Result<Unit, Error>
+    if model != ""
+        _apply(client, session, "model", model, "model-unknown", "model") try
+    if thinking != ""
+        _apply(client, session, "thought_level", thinking, "thinking-unknown", "thinking") try
+    _announce(client, session)
+    ok()
+
+word _apply(client: acp.Client, session: String, category: String, wanted: String, code: String, label: String) -> Result<Unit, Error>
+    let options = acp.config-options(client, session)
+    match _by-category(options, category)
+        case Option.None
+            return err(error.new("not-offered", "the agent offers no " + label + " option"))
+        case Option.Some(option)
+            let value = _resolve(option, wanted, code, label) try
+            acp.set-config-option(client, session, option.id, value) try
+            ok()
+
+word _by-category(options: List<acp.ConfigOption>, category: String) -> Option<acp.ConfigOption>
+    for option in options
+        if option.category == category
+            return Option.Some(option)
+    Option.None
+
+word _resolve(option: acp.ConfigOption, wanted: String, code: String, label: String) -> Result<String, Error>
+    let exact = _matching(option.values, wanted, 0)
+    if list.length(exact) == 1
+        return ok(exact[0])
+    if list.length(exact) > 1
+        return err(_several(code, label, wanted, exact))
+    let folded = _matching(option.values, wanted, 1)
+    if list.length(folded) == 1
+        return ok(folded[0])
+    if list.length(folded) > 1
+        return err(_several(code, label, wanted, folded))
+    let suffix = _matching(option.values, wanted, 2)
+    if list.length(suffix) == 1
+        return ok(suffix[0])
+    if list.length(suffix) > 1
+        return err(_several(code, label, wanted, suffix))
+    err(_unknown(code, label, wanted, option))
+
+word _matching(values: List<acp.ConfigValue>, wanted: String, mode: Int) -> List<String>
+    let found: List<String> = []
+    let low = text.lower(wanted)
+    for allowed in values
+        let value = allowed.value
+        let hit = if mode == 0
+            value == wanted
+        elif mode == 1
+            text.lower(value) == low
+        else
+            text.ends-with(text.lower(value), "/" + low)
+        if hit
+            list.append(found, value)
+    found
+
+word _several(code: String, label: String, wanted: String, matches: List<String>) -> Error
+    error.new(code, label + " \"" + wanted + "\" matches several offered values: " + text.join(_first-five(matches), ", "))
+
+word _unknown(code: String, label: String, wanted: String, option: acp.ConfigOption) -> Error
+    let names = _closest(option.values, wanted)
+    if list.length(names) == 0
+        return error.new(code, label + " \"" + wanted + "\" is not offered; the agent offers no " + label + " values")
+    error.new(code, label + " \"" + wanted + "\" is not offered; closest: " + text.join(names, ", "))
+
+type _Rank = record
+    value: String
+    score: Int
+
+word _closest(values: List<acp.ConfigValue>, wanted: String) -> List<String>
+    let ranked: List<_Rank> = []
+    for allowed in values
+        let item = _Rank(allowed.value, _score(allowed.value, wanted))
+        var at = list.length(ranked)
+        for i in range(0, list.length(ranked))
+            if item.score < ranked[i].score
+                at = i
+                break
+        list.insert(ranked, at, item)
+    let out: List<String> = []
+    for i in range(0, list.length(ranked))
+        if i >= 5
+            break
+        list.append(out, ranked[i].value)
+    out
+
+word _first-five(values: List<String>) -> List<String>
+    let out: List<String> = []
+    for i in range(0, list.length(values))
+        if i >= 5
+            break
+        list.append(out, values[i])
+    out
+
+word _score(allowed: String, wanted: String) -> Int
+    let a = text.lower(allowed)
+    let w = text.lower(wanted)
+    if text.starts-with(a, w)
+        return 0 + (text.length(a) - text.length(w))
+    let inside = text.index-of(a, w)
+    if inside >= 0
+        return 100 + inside + (text.length(a) - text.length(w))
+    if text.index-of(w, a) >= 0
+        return 200 + (text.length(w) - text.length(a))
+    let prefix = _common-prefix(a, w)
+    let suffix = _common-suffix(a, w)
+    300 - prefix * 10 - suffix * 5 + _abs(text.length(a) - text.length(w))
+
+word _common-prefix(a: String, b: String) -> Int
+    var n = 0
+    while n < text.length(a) and n < text.length(b) and text.slice(a, n, n + 1) == text.slice(b, n, n + 1)
+        n = n + 1
+    n
+
+word _common-suffix(a: String, b: String) -> Int
+    var n = 0
+    while n < text.length(a) and n < text.length(b) and text.slice(a, text.length(a) - n - 1, text.length(a) - n) == text.slice(b, text.length(b) - n - 1, text.length(b) - n)
+        n = n + 1
+    n
+
+word _abs(n: Int) -> Int
+    if n < 0
+        0 - n
+    else
+        n
+
+word _announce(client: acp.Client, session: String)
+    let options = acp.config-options(client, session)
+    let parts: List<String> = []
+    match _by-category(options, "model")
+        case Option.Some(option)
+            list.append(parts, "model: " + option.current-value)
+        case Option.None
+            pass
+    match _by-category(options, "thought_level")
+        case Option.Some(option)
+            list.append(parts, "thinking: " + option.current-value)
+        case Option.None
+            pass
+    if list.length(parts) > 0
+        console.err(text.join(parts, ", "))
 
 word _can-resume(info: acp.AgentInfo) -> Bool
     json.bool(info.agent-capabilities, "loadSession") catch false

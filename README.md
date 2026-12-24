@@ -55,7 +55,7 @@ To use a compiled agent in a task, put this line in the task file. The command r
 agent: ./my-agent serve
 ```
 
-Each new session gets a folder under the agent's home, `sessions/<id>`. It has its own `state.json` and `state.lock`. Loading the id continues that state. The step's `context.home` is the session folder. The default step opens the executor in the client's work folder and passes permission questions back to the client.
+Each new session gets a folder under the agent's home, `sessions/<id>`. It has its own `state.json` and `state.lock`. Loading the id continues that state. The step's `context.home` is the session folder. The default step opens the executor in the client's work folder and passes permission questions back to the client. A task's `model` and `thinking` reach a served agent the same way as any other: through the session config options it offers.
 
 A text prompt adds one item and runs up to 20 steps, the same default as `run`. If work remains at the limit, the stop reason is `max_turn_requests`. The remaining items stay `next`. Only one prompt can run in a session at a time.
 
@@ -155,7 +155,8 @@ Fields come first, one `key: value` on each line between two `---` lines. Everyt
 | `priority` | you | none | Lower numbers start first in `many.zhex`; tasks without one last. |
 | `status` | both | required | See below. |
 | `agent` | you | `opencode` | A known agent, or the whole command that starts one. See below. |
-| `model` | you | empty | The model for `agent: zhex`. It is needed by that agent and an error for any other. |
+| `model` | you | empty | The model to use. Empty lets the agent's harness decide. Needed by `agent: zhex`. |
+| `thinking` | you | empty | The thinking level to use. Empty lets the agent's harness decide. For `agent: zhex`, one of `low`, `medium` or `high`. |
 | `workdir` | you | required | A folder in a linked git worktree. The agent works from the worktree's top folder. |
 | `permissions` | you | `refuse` | How to answer a permission request: `refuse` or `allow-once`. It does not turn off the harness confinement. |
 | `max-cost` | you | `1.00` | The most dollars the `zhex` agent may spend on this task, over all runs. To go on after the limit, raise it. It is an error for any other agent. |
@@ -185,11 +186,13 @@ Every agent except `zhex` is driven over the [Agent Client Protocol](https://age
 
 Any other agent that speaks the protocol works by its command, for example `agent: my-agent --acp`. That includes one you write in Zhex with `std/acp`.
 
+A task's `model` and `thinking` choose the model and thinking level for that agent only, never for the harness's own settings. Empty lets the harness decide. Each time a session is opened or continued, the model is set first and then the thinking level, each found by its config option category (`model` or `thought_level`), not by its id. A value is matched as offered, without regard to case, or as the end of exactly one offered value after a `/`. If several match, the run fails and names them. An unknown value fails with `model-unknown` or `thinking-unknown` and up to five close offered values; an agent that offers no such option fails with `not-offered`. A wrong value stops the run before the first instruction, and the task file is left as it was, status included, so you can correct it and run it again. Each run's log has one line on stderr saying which model and thinking level are in use, including the harness's own; an option the agent does not offer and nobody asked for is left out.
+
 A task keeps its session with the agent that started it. To hand it to another agent, clear `session` as well.
 
 ### The zhex agent
 
-`agent: zhex` runs the harness in `harness.zhex`. It needs `model`. It calls OpenRouter at `https://openrouter.ai/api/v1` with `OPENROUTER_API_KEY`. Its sessions are folders under `~/.zhex-agents/zhex-sessions`; the task's `session` field holds the folder path. A session folder has `context/transcript.json`, `outputs/`, `tmp/`, `last-good.json` and `meter.json`. Only `context/` and `tmp/` are writable by commands; `outputs/` is readable, and `last-good.json` and `meter.json` are not writable.
+`agent: zhex` runs the harness in `harness.zhex`. It needs `model`. Its `thinking` is `low`, `medium` or `high` and is sent to the service as `"reasoning": {"effort": "<level>"}`; empty leaves it out. It calls OpenRouter at `https://openrouter.ai/api/v1` with `OPENROUTER_API_KEY`. Its sessions are folders under `~/.zhex-agents/zhex-sessions`; the task's `session` field holds the folder path. A session folder has `context/transcript.json`, `outputs/`, `tmp/`, `last-good.json` and `meter.json`. Only `context/` and `tmp/` are writable by commands; `outputs/` is readable, and `last-good.json` and `meter.json` are not writable.
 
 It has one tool, `bash`, with `command` and `timeout_s` (120 by default, at most 3600). A result has the output, then `[exit N, T s]` or `[killed after T s]`. Bad arguments are answered to the model as an error, and nothing runs. Output over 20,000 characters keeps its beginning and end; the whole output is in `outputs/`, and the result names the file.
 
@@ -219,9 +222,9 @@ A conversation keeps its session id and stays open between turns. `say(words, an
 
 The session id is only text to the program that keeps it. A coding agent keeps the conversation itself; an endpoint has none, so our side stores it. An executor's failures use the runner's codes: `not-signed-in`, `turn-timeout`, `permission-refused` and `turn-failed`.
 
-`known.agent("codex")` gives the executor for a known agent. `live.zhex` makes one from any command that speaks the Agent Client Protocol. `scripted.zhex` is an executor for tests.
+`known.agent("codex")` gives the executor for a known agent, using the harness's own model and thinking level. Pass a `known.Choice` to choose them or the time limit: `known.agent("codex", known.Choice(model: "gpt-6.2-astra", thinking: "high"))`. Its `timeout-ms` defaults to 30 minutes, and its `model` and `thinking` default to empty. `live.zhex` makes an executor from any command that speaks the Agent Client Protocol; its `new` takes the name, command, time limit, model and thinking level, with the last three optional. `scripted.zhex` is an executor for tests.
 
-`endpoint.zhex` calls a model service directly over the OpenAI chat completions format. An `endpoint.Setup` holds a name, an address, a model, the name of the key variable, a folder for conversations, a time limit, and token limits for a reply and a run, with defaults for the rest. `max-tokens` limits one reply and 0 leaves it out of the request. `run-tokens` limits all turns of one executor value together, over all its conversations. It streams each reply and saves the conversation to one owner-only file per session after each whole reply. Tool calls come back in `executor.Reply` for the harness to act on, and `tokens` and `cost` say what the service used. Failures use `not-signed-in`, `no-credit`, `busy`, `too-long`, `cut-short`, `turn-timeout`, `limit-reached`, or `endpoint`. A busy service is tried again within the setup's retry limit, waiting as long as `Retry-After` says or longer each time, unless that wait would pass the turn's time limit. It cannot edit files, so `loop.run-with` refuses it before a task is claimed.
+`endpoint.zhex` calls a model service directly over the OpenAI chat completions format. An `endpoint.Setup` holds a name, an address, a model, the name of the key variable, a folder for conversations, a time limit, token limits for a reply and a run, and a thinking level sent as OpenRouter's reasoning effort, with defaults for the rest. `max-tokens` limits one reply and 0 leaves it out of the request. `run-tokens` limits all turns of one executor value together, over all its conversations. It streams each reply and saves the conversation to one owner-only file per session after each whole reply. Tool calls come back in `executor.Reply` for the harness to act on, and `tokens` and `cost` say what the service used. Failures use `not-signed-in`, `no-credit`, `busy`, `too-long`, `cut-short`, `turn-timeout`, `limit-reached`, or `endpoint`. A busy service is tried again within the setup's retry limit, waiting as long as `Retry-After` says or longer each time, unless that wait would pass the turn's time limit. It cannot edit files, so `loop.run-with` refuses it before a task is claimed.
 
 `endpoint.send(setup, messages, tools)` sends a list of `endpoint.Message` values with `endpoint.Tool` definitions and returns the reply, keeping no conversation. A message can carry `tool-calls`, or be a `tool` message with its `tool-call-id`. The conversation executor uses `endpoint.send` too. `harness.zhex` makes an executor that edits files from an endpoint setup and `harness.Settings`.
 

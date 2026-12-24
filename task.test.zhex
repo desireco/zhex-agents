@@ -75,15 +75,29 @@ word test-model-and-confine-fields()
     let job = task.parse(_zhex) try
     check.equal(job.agent, "zhex")
     check.equal(job.model, "openai/test-model")
+    check.equal(job.thinking, "")
     check.equal(job.confine, "off")
     task.check-ready(job) try
     check.equal((task.parse(sample) try).model, "")
+    check.equal((task.parse(sample) try).thinking, "")
     check.equal((task.parse(sample) try).confine, "on")
     check.equal(task.unknown-fields(_zhex) try, [])
 
+word test-model-and-thinking-for-every-agent()
+    let with-thinking = text.replace(_zhex, "model: openai/test-model\n", "model: openai/test-model\nthinking: high\n")
+    let job = task.parse(with-thinking) try
+    check.equal(job.thinking, "high")
+    task.check-ready(job) try
+    check.equal(task.unknown-fields(with-thinking) try, [])
+    let opencode = "---\nstatus: next\nagent: opencode\nmodel: gpt-6.2-astra\nthinking: high\nworkdir: /w\n---\n\nDo it.\n"
+    let ready = task.parse(opencode) try
+    check.equal(ready.model, "gpt-6.2-astra")
+    check.equal(ready.thinking, "high")
+    task.check-ready(ready) try
+
 word test-zhex-task-settings-are-checked()
     check-fails("---\nstatus: next\nagent: zhex\nworkdir: /w\n---\n\nDo it.\n", "needs a model")
-    check-fails("---\nstatus: next\nagent: opencode\nmodel: m\nworkdir: /w\n---\n\nDo it.\n", "model is only for agent zhex")
+    check-fails("---\nstatus: next\nagent: zhex\nmodel: m\nthinking: extreme\nworkdir: /w\n---\n\nDo it.\n", "thinking")
     check-fails("---\nstatus: next\nagent: opencode\nmax-cost: 2\nworkdir: /w\n---\n\nDo it.\n", "max-cost is only for agent zhex")
     check-fails("---\nstatus: next\nagent: zhex\nmodel: m\nmax-cost: lots\nworkdir: /w\n---\n\nDo it.\n", "max-cost must be dollars above 0")
     check-fails("---\nstatus: next\nagent: opencode\nconfine: off\nworkdir: /w\n---\n\nDo it.\n", "confine is only for agent zhex")

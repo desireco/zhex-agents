@@ -233,6 +233,122 @@ word test-served-limit()
     check.equal(json.text(items[19], "status") try, "done")
     check.equal(json.text(items[20], "status") try, "next")
 
+type _Failure = record
+    code: String
+    message: String
+
+word open-failure(who: executor.Executor, session: String, folder: String) -> _Failure
+    let talk = executor.open(who, session, folder) catch problem
+        return _Failure(error.code(problem), error.message(problem))
+    executor.close(talk)
+    _Failure("", "")
+
+word scripted-argv() -> List<String>
+    let repo = sh(["pwd"], ".") try
+    [zhex(), "run", repo + "/testdata/scripted-agent.zhex"]
+
+word test-model-and-thinking-are-applied()
+    let root = scratch() try
+    defer clean(root)
+    let suffix = live.new("scripted", scripted-argv() try, 10_000, "glm-latest", "high")
+    let talk = executor.open(suffix, "", root) try
+    check.equal((executor.say(talk, "script: one, two", executor.choose("allow_once", _)) try).words, "one")
+    executor.close(talk)
+    let folded = live.new("scripted", scripted-argv() try, 10_000, "OpenAI/GPT-6.2-Mini", "HIGH")
+    let second = executor.open(folded, "", root) try
+    check.equal((executor.say(second, "Continue", executor.choose("allow_once", _)) try).words, "two")
+    executor.close(second)
+
+word test-thinking-level-depends-on-the-model()
+    let root = scratch() try
+    defer clean(root)
+    let argv = scripted-argv() try
+    let wrong = open-failure(live.new("scripted", argv, 10_000, "local/tiny", "high"), "", root)
+    check.equal(wrong.code, "thinking-unknown")
+    let talk = executor.open(live.new("scripted", argv, 10_000, "local/tiny", "LOW"), "", root) try
+    executor.close(talk)
+
+word test-bad-values-name-what-is-close()
+    let root = scratch() try
+    defer clean(root)
+    let argv = scripted-argv() try
+    let missing = open-failure(live.new("scripted", argv, 10_000, "gpt-6.2-astr", ""), "", root)
+    check.equal(missing.code, "model-unknown")
+    check.true(text.index-of(missing.message, "gpt-6.2-astra") >= 0, missing.message)
+    let several = open-failure(live.new("scripted", argv, 10_000, "shared-model", ""), "", root)
+    check.equal(several.code, "model-unknown")
+    check.true(text.index-of(several.message, "alpha/shared-model") >= 0, several.message)
+    check.true(text.index-of(several.message, "beta/shared-model") >= 0, several.message)
+    let none = open-failure(live.new("scripted", argv, 10_000, "zzz-nothing", ""), "", root)
+    check.equal(none.code, "model-unknown")
+    let at = text.index-of(none.message, "closest: ")
+    check.true(at >= 0, none.message)
+    let listed = text.split(text.slice(none.message, at + 9), ", ")
+    check.true(list.length(listed) <= 5, none.message)
+    let bad-thinking = open-failure(live.new("scripted", argv, 10_000, "openai/gpt-6.2-mini", "medium"), "", root)
+    check.equal(bad-thinking.code, "thinking-unknown")
+    check.true(text.index-of(bad-thinking.message, "medium") >= 0, bad-thinking.message)
+
+word test-session-continued-gets-settings-again()
+    let root = scratch() try
+    defer clean(root)
+    let argv = scripted-argv() try
+    let talk = executor.open(live.new("scripted", argv, 10_000, "glm-latest", "high"), "", root) try
+    let id = talk.session
+    check.equal((executor.say(talk, "script: one, two", executor.choose("allow_once", _)) try).words, "one")
+    executor.close(talk)
+    let wrong = open-failure(live.new("scripted", argv, 10_000, "local/tiny", "high"), id, root)
+    check.equal(wrong.code, "thinking-unknown")
+    let again = executor.open(live.new("scripted", argv, 10_000, "local/tiny", "low"), id, root) try
+    check.equal((executor.say(again, "Continue", executor.choose("allow_once", _)) try).words, "two")
+    executor.close(again)
+
+word test-missing-options-are-named()
+    let root = scratch() try
+    defer clean(root)
+    let repo = sh(["pwd"], ".") try
+    let path = repo + "/example.zhex"
+    let model-who = live.new("clerk", ["env", "CLERK_SCRIPT=ok", zhex(), "run", path, "serve", "-home", root + "/clerk1"], 10_000, "some-model", "")
+    let model = open-failure(model-who, "", root)
+    check.equal(model.code, "not-offered")
+    check.true(text.index-of(model.message, "model") >= 0, model.message)
+    let thinking-who = live.new("clerk", ["env", "CLERK_SCRIPT=ok", zhex(), "run", path, "serve", "-home", root + "/clerk2"], 10_000, "", "high")
+    let thinking = open-failure(thinking-who, "", root)
+    check.equal(thinking.code, "not-offered")
+    check.true(text.index-of(thinking.message, "thinking") >= 0, thinking.message)
+    let plain = executor.open(live.new("clerk", ["env", "CLERK_SCRIPT=ok", zhex(), "run", path, "serve", "-home", root + "/clerk3"]), "", root) try
+    check.true(plain.session != "", "a plain session opens")
+    executor.close(plain)
+
+const _probe = "use executor\nuse live\n\nword main()\n    let root = console.arg(0) catch \".\"\n    let timeout = text.to-int(console.arg(1) catch \"10000\") catch 10000\n    let model = console.arg(2) catch \"\"\n    let thinking = console.arg(3) catch \"\"\n    let command = text.split(file.read(root + \"/command\") try, \"\\n\")\n    let who = live.new(\"agent\", command, timeout, model, thinking)\n    let talk = executor.open(who, \"\", root) catch problem\n        console.err(\"open \" + error.code(problem) + \": \" + error.message(problem))\n        console.exit(1)\n    executor.close(talk)\n"
+
+word probe(root: String, command: List<String>, model: String, thinking: String) -> process.ProcessResult
+    let repo = sh(["pwd"], ".") try
+    file.write(text.join(command, "\n"), root + "/command") try
+    file.write(file.read(repo + "/executor.zhex") try, root + "/executor.zhex") try
+    file.write(file.read(repo + "/live.zhex") try, root + "/live.zhex") try
+    file.write(_probe, root + "/probe.zhex") try
+    process.run([zhex(), "run", root + "/probe.zhex", root, "10000", model, thinking], process.ProcessOptions(workdir: root)) try
+
+word test-the-log-line-shows-model-and-level()
+    let root = scratch() try
+    defer clean(root)
+    let repo = sh(["pwd"], ".") try
+    let command = [zhex(), "run", repo + "/testdata/scripted-agent.zhex"]
+    let plain = probe(root, command, "", "") try
+    check.equal(plain.exit-code, 0, plain.stderr)
+    check.true(text.index-of(plain.stderr, "openai/gpt-6.2-astra") >= 0, plain.stderr)
+    check.true(text.index-of(plain.stderr, "medium") >= 0, plain.stderr)
+    check.equal(list.length(text.split(text.trim(plain.stderr), "\n")), 1, plain.stderr)
+    let picked = probe(root, command, "glm-latest", "high") try
+    check.equal(picked.exit-code, 0, picked.stderr)
+    check.true(text.index-of(picked.stderr, "nexus-fireworks/accounts/fireworks/routers/glm-latest") >= 0, picked.stderr)
+    check.true(text.index-of(picked.stderr, "high") >= 0, picked.stderr)
+    let clerk = [zhex(), "run", repo + "/example.zhex", "serve", "-home", root + "/clerk"]
+    let silent = probe(root, clerk, "", "") try
+    check.equal(silent.exit-code, 0, silent.stderr)
+    check.equal(text.trim(silent.stderr), "")
+
 ## Another client cannot prompt a session that is waiting for permission.
 word test-served-busy()
     let root = scratch() try

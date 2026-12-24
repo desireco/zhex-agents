@@ -3,8 +3,85 @@
 
 use std/acp
 
+const _default-model = "openai/gpt-6.2-astra"
+const _default-thinking = "medium"
+
+word _models() -> List<String>
+    [
+        "nexus-fireworks/accounts/fireworks/routers/glm-latest",
+        "openai/gpt-6.2-astra",
+        "openai/gpt-6.2-mini",
+        "local/tiny",
+        "local/small",
+        "acme/alpha-one",
+        "acme/alpha-two",
+        "acme/beta-one",
+        "acme/beta-two",
+        "acme/gamma-one",
+        "alpha/shared-model",
+        "beta/shared-model"
+    ]
+
+word _levels(model: String) -> List<String>
+    if model == "local/tiny"
+        ["low"]
+    elif model == "local/small"
+        ["low", "medium"]
+    elif model == "openai/gpt-6.2-mini"
+        ["low", "high"]
+    else
+        ["low", "medium", "high"]
+
+word _state-text(conn: acp.Conn, key: String, fallback: String) -> String
+    match conn.state[key]
+        case Option.Some(value)
+            match value
+                case Json.Text(shown)
+                    shown
+                case _
+                    fallback
+        case Option.None
+            fallback
+
+word _model(conn: acp.Conn) -> String
+    _state-text(conn, "model", _default-model)
+
+word _thinking(conn: acp.Conn) -> String
+    _state-text(conn, "thinking", _default-thinking)
+
+word _values(values: List<String>) -> List<Json>
+    [acp.config-value(value, value) for value in values]
+
+word _options(conn: acp.Conn) -> List<Json>
+    let model = _model(conn)
+    let thinking = _thinking(conn)
+    let model-option = acp.config-option("llm", "Model", "model", model, _values(_models()))
+    let thinking-option = acp.config-option("effort", "Thinking", "thought_level", thinking, _values(_levels(model)))
+    [model-option, thinking-option]
+
 word on-new(conn: acp.Conn, params: Json) -> acp.Reply
-    acp.Reply.Ok(acp.new-session-result("scripted-1"))
+    map.put(conn.state, "model", Json.Text(_default-model))
+    map.put(conn.state, "thinking", Json.Text(_default-thinking))
+    acp.Reply.Ok(acp.new-session-result-with-options("scripted-1", _options(conn)))
+
+word on-set-config-option(turn: acp.Turn, params: Json) -> acp.Reply
+    let config-id = json.text(params, "configId") catch ""
+    let value = json.text(params, "value") catch ""
+    if config-id == "llm"
+        if not list.contains(_models(), value)
+            return acp.Reply.Failure(-32602, "model was not offered")
+        map.put(turn.conn.state, "model", Json.Text(value))
+        let levels = _levels(value)
+        if not list.contains(levels, _thinking(turn.conn))
+            map.put(turn.conn.state, "thinking", Json.Text(levels[0]))
+        acp.Reply.Ok(acp.config-options-result(_options(turn.conn)))
+    elif config-id == "effort"
+        if not list.contains(_levels(_model(turn.conn)), value)
+            return acp.Reply.Failure(-32602, "thinking was not offered")
+        map.put(turn.conn.state, "thinking", Json.Text(value))
+        acp.Reply.Ok(acp.config-options-result(_options(turn.conn)))
+    else
+        acp.Reply.Failure(-32602, "no such config option")
 
 # Resuming replays old text, as real agents do. It must not reach the reply.
 word on-load(turn: acp.Turn, params: Json) -> acp.Reply
@@ -14,7 +91,7 @@ word on-load(turn: acp.Turn, params: Json) -> acp.Reply
     file.write("x", "loads", true) catch problem
         console.err(error.message(problem))
     console.err("resumed")
-    acp.Reply.Ok(Json.Null)
+    acp.Reply.Ok(acp.config-options-result(_options(turn.conn)))
 
 # An instruction whose first line is `script: a, b, c` is kept in the work
 # folder. Each turn takes the next word of it, in this process or a later one.
@@ -111,5 +188,13 @@ word main()
     let new = on-new(_, _)
     let prompt = on-prompt(_, _)
     let load = on-load(_, _)
+    let set-option = on-set-config-option(_, _)
     let abilities = Json.Object({"loadSession": Json.Bool(true)})
-    acp.serve(acp.Agent("scripted", "1", abilities, new, prompt, load)) try
+    acp.serve(acp.Agent(
+        name: "scripted",
+        version: "1",
+        capabilities: abilities,
+        on-new-session: new,
+        on-prompt: prompt,
+        on-load-session: load,
+        on-set-config-option: Option.Some(set-option))) try

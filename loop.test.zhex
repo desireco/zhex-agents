@@ -159,6 +159,25 @@ word test-bad-setup-is-not-claimed()
     file.write(text.replace(good, root + "/work", root), path) try
     expect-untouched(path, "not-a-worktree") try
 
+word test-bad-model-or-level-is-not-claimed()
+    let root = scratch() try
+    defer clean(root)
+    expect-untouched(given(root, "done", "model: no-such-model\n") try, "model-unknown") try
+    expect-untouched(given(root, "done", "model: local/tiny\nthinking: high\n") try, "thinking-unknown") try
+    expect-untouched(given(root, "done", "model: no-such-model\n", "building") try, "model-unknown") try
+    let zhex-path = given(root, "done", "model: some-model\nthinking: extreme\n") try |> _with-agent("zhex") try
+    expect-untouched(zhex-path, "task-invalid") try
+
+word test-model-and-thinking-reach-a-served-agent()
+    let root = scratch() try
+    defer clean(root)
+    let path = given(root, "done", "model: glm-latest\nthinking: high\n") try
+    let ran = process.run([zhex(), "run", "runner.zhex", path], process.ProcessOptions()) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    check.equal(field(path, "status") try, "review")
+    check.true(text.index-of(ran.stderr, "nexus-fireworks/accounts/fireworks/routers/glm-latest") >= 0, ran.stderr)
+    check.true(text.index-of(ran.stderr, "high") >= 0, ran.stderr)
+
 word test-second-run-is-refused()
     let root = scratch() try
     defer clean(root)

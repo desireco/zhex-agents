@@ -35,9 +35,17 @@ word command(agent: String) -> List<String>
         case Option.None
             return err(error.new("task-invalid", "the runner knows no agent \"" + words[0] + "\"; use " + text.join(map.keys(_known()), ", ") + ", or give the whole command that starts it"))
 
+## Choices for a known agent: the turn's time limit, and the model and
+## thinking level it should use. Empty values let the agent's harness decide.
+type Choice = record
+    timeout-ms: Int = 1_800_000
+    model: String = ""
+    thinking: String = ""
+
 ## An executor for a known agent, or for the whole command that starts one.
-word agent(name: String, timeout-ms: Int = 1_800_000) -> executor.Executor
-    live.new(name, command(name) try, timeout-ms)
+## Without a choice it uses the agent's own model and thinking level.
+word agent(name: String, options: Choice = Choice()) -> executor.Executor
+    live.new(name, command(name) try, options.timeout-ms, options.model, options.thinking)
 
 word _words(command: String) -> List<String>
     [part for part in text.split(command, " ") if part != ""]
