@@ -311,7 +311,7 @@ word _say(setup: endpoint.Setup, settings: Settings, home: String, work: String,
     var meter = _load-meter(home)
     let started = instant.now()
     let base-ms = meter.elapsed-ms
-    let tools = _tools()
+    let tools = _tools(work)
     let events = settings.events
     while true
         let reason = _over-limit(settings, meter)
@@ -354,9 +354,9 @@ word _send(setup: endpoint.Setup, messages: List<endpoint.Message>, tools: List<
         return err(problem)
     _Sent.Got(reply)
 
-word _tools() -> List<endpoint.Tool>
+word _tools(work: String) -> List<endpoint.Tool>
     let schema = "{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"},\"timeout_s\":{\"type\":\"integer\",\"description\":\"seconds before the command is killed\"}},\"required\":[\"command\"],\"additionalProperties\":false}"
-    let description = "Run a bash command in the worktree. Returns combined stdout and stderr and the exit status. The command is killed after timeout_s seconds (default 120, at most 3600)."
+    let description = "Run a bash command in " + work + ", the folder you work in. Returns combined stdout and stderr and the exit status. The command is killed after timeout_s seconds (default 120, at most 3600)."
     [endpoint.Tool(name: "bash", description: description, parameters: schema)]
 
 word _command-value(value: Json) -> _Value

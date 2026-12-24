@@ -18,6 +18,10 @@ word _known() -> Map<String, String>
         "pi": "npx -y pi-acp@0.0.36"
     }
 
+## The names of the known agents, in order.
+word names() -> List<String>
+    list.sort(map.keys(_known()))
+
 ## The command that starts agent, as a list of arguments. One word is the name
 ## of a known agent, unless it is a path; anything longer is a whole command.
 ## > command("pi") try |> text.join(" ")
