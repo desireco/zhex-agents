@@ -12,7 +12,8 @@ use std/process
 ## and `max-cost` (billionths of a dollar, 0 for none) limit a session.
 ## `confine` runs commands under bwrap; `writable` adds writable folders and
 ## `hidden` adds folders or files commands cannot read. `keep-env` names
-## secret-named environment variables to pass to commands anyway.
+## secret-named environment variables to pass to commands anyway. `events`
+## receives text, commands and usage as they happen.
 type Settings = record
     sessions: String = ""
     turns: Int = 100
@@ -22,6 +23,7 @@ type Settings = record
     writable: List<String> = []
     hidden: List<String> = []
     keep-env: List<String> = []
+    events: (executor.Event) -> Unit = executor.ignore(_)
 
 type _Meter = record
     turn: Int = 0
@@ -261,9 +263,9 @@ word _after-tools(home: String, transcript: String, last-written: String, messag
             list.append(messages, _note("[harness] transcript.json was not valid, so the last good version was restored."))
             _Edit(messages, last-written, false)
 
-word _turn(setup: endpoint.Setup, tools: List<endpoint.Tool>, home: String, transcript: String, state: _Edit) -> _Turned
+word _turn(setup: endpoint.Setup, tools: List<endpoint.Tool>, home: String, transcript: String, state: _Edit, events: (executor.Event) -> Unit) -> _Turned
     let before = _before-call(home, transcript, state.raw, state.messages, state.edited) try
-    let sent = _send(setup, before.messages, tools, before.edited, home) try
+    let sent = _send(setup, before.messages, tools, before.edited, home, events) try
     match sent
         case _Sent.Refused
             _Turned.Refused
@@ -316,13 +318,14 @@ word _say(setup: endpoint.Setup, settings: Settings, home: String, work: String,
     let started = instant.now()
     let base-ms = meter.elapsed-ms
     let tools = _tools()
+    let events = settings.events
     while true
         let reason = _over-limit(settings, meter)
         if reason != ""
             return err(error.new("limit-reached", reason))
         var refused = false
         var reply = executor.Reply("")
-        let turned = _turn(setup, tools, home, transcript, state) try
+        let turned = _turn(setup, tools, home, transcript, state, events) try
         match turned
             case _Turned.Refused
                 refused = true
@@ -339,16 +342,19 @@ word _say(setup: endpoint.Setup, settings: Settings, home: String, work: String,
             elapsed-ms: meter.elapsed-ms)
         if list.length(reply.tool-calls) == 0
             meter = _Meter(turn: meter.turn, tokens: meter.tokens, cost: meter.cost, elapsed-ms: base-ms + _elapsed(started))
-            return ok(_finish-answer(home, state, reply, meter) try)
+            let finished = _finish-answer(home, state, reply, meter) try
+            events(executor.Event.Usage(reply.tokens, meter.tokens, _format-cost(meter.cost), meter.elapsed-ms))
+            return ok(finished)
         let results = _results(reply.tool-calls, setup, settings, home, work, meter.turn) try
         list.append-all(state.messages, results)
         state = _after-tools(home, transcript, state.raw, state.messages, results, state.edited)
         meter = _Meter(turn: meter.turn, tokens: meter.tokens, cost: meter.cost, elapsed-ms: base-ms + _elapsed(started))
+        events(executor.Event.Usage(reply.tokens, meter.tokens, _format-cost(meter.cost), meter.elapsed-ms))
         state = _saved-turn(home, transcript, state, meter, reply.tokens) try
     return err(error.new("harness", "unreachable"))
 
-word _send(setup: endpoint.Setup, messages: List<endpoint.Message>, tools: List<endpoint.Tool>, edited: Bool, home: String) -> _Sent
-    let reply = endpoint.send(setup, messages, tools) catch problem
+word _send(setup: endpoint.Setup, messages: List<endpoint.Message>, tools: List<endpoint.Tool>, edited: Bool, home: String, events: (executor.Event) -> Unit) -> _Sent
+    let reply = endpoint.send(setup, messages, tools, events) catch problem
         if edited and (error.code(problem) == "endpoint" or error.code(problem) == "too-long")
             return _Sent.Refused
         return err(problem)
@@ -408,6 +414,7 @@ word _run-tool(call: executor.ToolCall, setup: endpoint.Setup, settings: Setting
             return ok(problem)
     let timeout = text.to-int(timeout-text) catch (_default-timeout)
     let output-path = file.join(home, "outputs/t" + turn + "_c" + index + ".txt")
+    let events = settings.events
     let argv = _argv(settings, setup, home, work, command)
     let environment = _environment(setup, settings)
     let options = process.ProcessOptions(
@@ -417,10 +424,14 @@ word _run-tool(call: executor.ToolCall, setup: endpoint.Setup, settings: Setting
         max-bytes: 64_000_000,
         inherit-env: false,
         env: environment)
+    events(executor.Event.CommandStarted(command))
     let result = process.run(argv, options) catch problem
         if error.code(problem) == "cancelled"
+            events(executor.Event.CommandEnded(command, "[cancelled]", ""))
             return err(problem)
-        return ok("bash: could not run the command: " + error.message(problem))
+        let message = "bash: could not run the command: " + error.message(problem)
+        events(executor.Event.CommandEnded(command, "[failed]", message))
+        return ok(message)
     file.write(result.stdout, output-path) catch problem
         console.err("note: could not save output: " + error.message(problem))
     let shown = _shown-output(result.stdout, output-path)
@@ -428,6 +439,7 @@ word _run-tool(call: executor.ToolCall, setup: endpoint.Setup, settings: Setting
         "[killed after " + timeout + " s]"
     else
         "[exit " + result.exit-code + ", " + _seconds(result.duration-ms) + " s]"
+    events(executor.Event.CommandEnded(command, status, result.stdout))
     if text.trim(shown) == ""
         return ok(status)
     ok(_trim-end-newlines(shown) + "\n" + status)

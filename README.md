@@ -109,6 +109,30 @@ Each saved step sends a progress update. The final message gives the new item's 
 
 A cancel takes effect when `std/acp` reads it. During a prompt it reads input while waiting for the client to answer a request, such as a permission. Sending progress does not read input. Once the agent sees a cancel, it finishes the current step, saves it and answers `cancelled`. A long step cannot be interrupted this way. With no request to the client, the whole prompt can finish before the agent reads the cancel.
 
+## Chat in the terminal
+
+Run `zhex run chat.zhex` in the folder you want to work in. Type a request and watch the agent work. The screen starts the same command again as a worker; set `CHAT_WORKER` to another command, such as a compiled chat or a copy of `chat.zhex` elsewhere.
+
+The screen is a plain scrolling terminal. What the model says stays in the scrollback. A command it runs is one line, with its result folded away. Only the last lines, the input line and the meter are redrawn. The meter shows the size of the conversation, total tokens, cost and time. `NO_COLOR` turns off colours. Control characters in model or command text are shown as safe text.
+
+You can type while the agent works. The message is shown as waiting and given to the executor when its present turn ends. The harness does not take it between its own steps. The screen waits for a key with `terminal.read-key` and for a line from the worker with `proc.read-line`, in turn, a few milliseconds each. Both keep what has not arrived, so no new word is needed.
+
+Ctrl-C stops the present turn and keeps the conversation. A second Ctrl-C ends the program. On an empty line with nothing running, Ctrl-C or Ctrl-D ends the chat. Questions show their choices with numbers and wait for one. Enter alone grants nothing. The terminal is restored on every way out, including a failed worker.
+
+The commands are `/help`, `/output` for the whole output of the last command, and `/quit`. No other slash commands are sent to the executor.
+
+Choose the executor with `--agent`, `--model` and `--thinking`, as in a task file. Under `zhex run`, put them after `--`:
+
+```bash
+zhex run chat.zhex -- --agent codex --model gpt-6.2-astra
+zhex run chat.zhex -- --agent zhex --model openrouter-model
+zhex run chat.zhex -- --agent codex --continue
+```
+
+The default agent is `opencode`. `--agent zhex` needs `--model` and works confined in the present folder, which must be in a git repository. `--continue` takes up the last conversation of this folder with the same agent. Conversations are kept in `~/.zhex-agents/chat`, readable only by their owner.
+
+When output is not a terminal there is no screen. The program makes one request from the arguments or from standard input, prints the reply as plain text, and its exit status says how it went.
+
 ## Notes
 
 A step can call `agent.note(state, "drawer", "seven") try` or `agent.forget(state, "drawer") try`. Both change the notes and return the state. They write nothing to disk. The run saves the notes with the finished item. The items and their results stay in `state.items` until you remove them.
@@ -271,6 +295,8 @@ The session id is only text to the program that keeps it. A coding agent keeps t
 
 `known.agent("codex")` gives the executor for a known agent, using the harness's own model and thinking level. Pass a `known.Choice` to choose them or the time limit: `known.agent("codex", known.Choice(model: "gpt-6.2-astra", thinking: "high"))`. Its `timeout-ms` defaults to 30 minutes, and its `model` and `thinking` default to empty. `live.zhex` makes an executor from any command that speaks the Agent Client Protocol; its `new` takes the name, command, time limit, model and thinking level, with the last three optional. `scripted.zhex` is an executor for tests.
 
+An executor can report what happens while it works with an `executor.Event`: text that arrived, a command that started, a command that ended with its status and output, and usage. Give a word that receives events in `known.Choice(events: ...)` for a live agent or `harness.Settings(events: ...)` for the harness. The default word ignores them. The endpoint sends its text as it arrives.
+
 `endpoint.zhex` calls a model service directly over the OpenAI chat completions format. An `endpoint.Setup` holds a name, an address, a model, the name of the key variable, a folder for conversations, a time limit, token limits for a reply and a run, and a thinking level sent as OpenRouter's reasoning effort, with defaults for the rest. `max-tokens` limits one reply and 0 leaves it out of the request. `run-tokens` limits all turns of one executor value together, over all its conversations. It streams each reply and saves the conversation to one owner-only file per session after each whole reply. Tool calls come back in `executor.Reply` for the harness to act on, and `tokens` and `cost` say what the service used. Failures use `not-signed-in`, `no-credit`, `busy`, `too-long`, `cut-short`, `turn-timeout`, `limit-reached`, or `endpoint`. A busy service is tried again within the setup's retry limit, waiting as long as `Retry-After` says or longer each time, unless that wait would pass the turn's time limit. It cannot edit files, so `loop.run-with` refuses it before a task is claimed.
 
 `endpoint.send(setup, messages, tools)` sends a list of `endpoint.Message` values with `endpoint.Tool` definitions and returns the reply, keeping no conversation. A message can carry `tool-calls`, or be a `tool` message with its `tool-call-id`. The conversation executor uses `endpoint.send` too. `harness.zhex` makes an executor that edits files from an endpoint setup and `harness.Settings`.
@@ -312,6 +338,8 @@ For the `zhex` agent, commands are confined by default, but that confinement is 
 ## The code
 
 - `agent.zhex` — the state, events and commands for an agent. `example.zhex` runs a scripted clerk.
+- `chat.zhex` — the terminal chat command and its worker.
+- `screen.zhex` — the pure words that decide what the chat screen draws.
 - `job.zhex` — tasks an agent hands out from a step.
 - `serve.zhex` — sessions, prompts and permissions over the Agent Client Protocol.
 - `memory.zhex` — notes, prompts and replies.
@@ -337,7 +365,7 @@ Keys for model services go in `.env`, which git ignores. Copy `.env.example` to 
 
 ## Tests
 
-The tests use a scripted agent, a scripted executor, and a stand-in chat server on `127.0.0.1`, so they need no outside network and no account or real key. They do need git, `ps`, `kill`, `stat`, `mktemp`, `ln`, `realpath`, and `bwrap`.
+The tests use a scripted agent, a scripted executor, and a stand-in chat server on `127.0.0.1`, so they need no outside network and no account or real key. They do need git, `ps`, `kill`, `stat`, `mktemp`, `ln`, `realpath`, `bwrap`, and `python3` for the terminal tests.
 
 The runner and the harness build into one native binary:
 

@@ -5,20 +5,20 @@ use executor
 
 ## A scripted executor. `replies` are used one after the other, over all of its
 ## conversations; "fail: <words>" fails that turn. What it is told is added to
-## `heard`.
-word new(replies: List<String>, heard: List<String>) -> executor.Executor
-    let open = _open(replies, heard, _, _)
+## `heard`. `events` receives each reply as text.
+word new(replies: List<String>, heard: List<String>, events: (executor.Event) -> Unit = executor.ignore(_)) -> executor.Executor
+    let open = _open(replies, heard, events, _, _)
     executor.Executor("scripted", false, open)
 
-word _open(replies: List<String>, heard: List<String>, session: String, folder: String) -> Result<executor.Talk, Error>
-    let say = _say(replies, heard, _, _)
+word _open(replies: List<String>, heard: List<String>, events: (executor.Event) -> Unit, session: String, folder: String) -> Result<executor.Talk, Error>
+    let say = _say(replies, heard, events, _, _)
     let close = _close(_)
     var id = session
     if session == ""
         id = "scripted-1"
     ok(executor.Talk(id, say, close))
 
-word _say(replies: List<String>, heard: List<String>, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+word _say(replies: List<String>, heard: List<String>, events: (executor.Event) -> Unit, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
     if list.length(replies) == 0
         return err(error.new("script-ended", "the script has no more replies"))
     list.append(heard, words)
@@ -26,6 +26,8 @@ word _say(replies: List<String>, heard: List<String>, words: String, answer: (ex
     list.remove-at(replies, 0)
     if text.starts-with(next, "fail: ")
         return err(error.new("turn-failed", text.slice(next, 6)))
+    if next != ""
+        events(executor.Event.Text(next))
     ok(executor.Reply(next))
 
 word _close(reason: String) -> Unit

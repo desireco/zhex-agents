@@ -15,6 +15,7 @@ use std/sse
 ## tokens all turns of one executor value may use together, over all its
 ## conversations. `retries` and `retry-ms` bound how a busy service is tried
 ## again. `thinking` is sent as the reasoning effort when it is not empty.
+## `events` receives text as it arrives.
 type Setup = record
     name: String
     address: String
@@ -27,6 +28,7 @@ type Setup = record
     retries: Int = 3
     retry-ms: Int = 500
     thinking: String = ""
+    events: (executor.Event) -> Unit = executor.ignore(_)
 
 ## One message sent to the service. `role` is "system", "user", "assistant"
 ## or "tool". An assistant message may carry `tool-calls`. A "tool" message
@@ -62,10 +64,10 @@ word new(setup: Setup) -> executor.Executor
 
 ## Send messages with tools to the service and return the reply. It keeps no
 ## conversation.
-word send(setup: Setup, messages: List<Message>, tools: List<Tool>) -> executor.Reply
+word send(setup: Setup, messages: List<Message>, tools: List<Tool>, events: (executor.Event) -> Unit = executor.ignore(_)) -> executor.Reply
     let key = _key(setup) try
     let started = instant.now()
-    _complete(setup, key, messages, tools, started) try
+    _complete(setup, key, messages, tools, started, events) try
 
 word _open(setup: Setup, used: List<Int>, session: String, folder: String) -> Result<executor.Talk, Error>
     if session != "" and not _valid-session(session)
@@ -106,7 +108,8 @@ word _say(setup: Setup, used: List<Int>, path: String, messages: List<Message>, 
         return err(error.new("limit-reached", "the executor has used " + used[0] + " of its " + setup.run-tokens + " run tokens"))
     let next: List<Message> = [message for message in messages]
     list.append(next, Message(role: "user", content: words))
-    let reply = send(setup, next, []) catch problem
+    let started = instant.now()
+    let reply = send(setup, next, [], setup.events) catch problem
         return err(problem)
     used[0] = used[0] + reply.tokens
     list.append(next, Message(role: "assistant", content: reply.words, tool-calls: reply.tool-calls))
@@ -115,6 +118,9 @@ word _say(setup: Setup, used: List<Int>, path: String, messages: List<Message>, 
     while list.length(messages) > 0
         list.remove-at(messages, 0)
     list.append-all(messages, next)
+    let spent = duration.to-milliseconds(duration.between(started, instant.now()))
+    let events = setup.events
+    events(executor.Event.Usage(reply.tokens, reply.tokens, reply.cost, spent))
     ok(reply)
 
 word _close(reason: String) -> Unit
@@ -243,10 +249,10 @@ word _remaining(started: Instant, limit-ms: Int) -> Int
 word _timeout(limit-ms: Int) -> Error
     error.new("turn-timeout", "the turn ran longer than " + limit-ms + " ms")
 
-word _complete(setup: Setup, key: String, messages: List<Message>, tools: List<Tool>, started: Instant) -> executor.Reply
+word _complete(setup: Setup, key: String, messages: List<Message>, tools: List<Tool>, started: Instant, events: (executor.Event) -> Unit) -> executor.Reply
     var attempt = 0
     while true
-        let reply = _attempt(setup, key, messages, tools, started) catch problem
+        let reply = _attempt(setup, key, messages, tools, started, events) catch problem
             if error.code(problem) == "busy"
                 let wait = _wait-ms(problem, setup, attempt)
                 let left = _remaining(started, setup.timeout-ms)
@@ -271,7 +277,7 @@ word _wait-ms(problem: Error, setup: Setup, attempt: Int) -> Int
             return given
     setup.retry-ms * (attempt + 1)
 
-word _attempt(setup: Setup, key: String, messages: List<Message>, tools: List<Tool>, started: Instant) -> executor.Reply
+word _attempt(setup: Setup, key: String, messages: List<Message>, tools: List<Tool>, started: Instant, events: (executor.Event) -> Unit) -> executor.Reply
     var headers = http.header-set(http.headers-new(), "content-type", "application/json")
     if key != ""
         headers = http.header-set(headers, "authorization", "Bearer " + key)
@@ -288,7 +294,7 @@ word _attempt(setup: Setup, key: String, messages: List<Message>, tools: List<To
     defer http.body-close(response.body)
     if not http.is-ok(response)
         return err(_http-error(response, setup, key))
-    _stream(setup, response, key, started) try
+    _stream(setup, response, key, started, events) try
 
 word _fetch-error(problem: Error, limit-ms: Int, key: String) -> Error
     if error.code(problem) == "cancelled"
@@ -619,7 +625,7 @@ word _finished(out: Buffer, tools: List<_Tool>, tokens: Int, cost: String, finis
         list.append(calls, executor.ToolCall(tool.id, tool.name, tool.arguments))
     executor.Reply(words: words, tokens: tokens, cost: cost, tool-calls: calls)
 
-word _stream(setup: Setup, response: http.Response, key: String, started: Instant) -> executor.Reply
+word _stream(setup: Setup, response: http.Response, key: String, started: Instant, events: (executor.Event) -> Unit) -> executor.Reply
     let out = buffer.new()
     let tools: List<_Tool> = []
     var tokens = 0
@@ -633,6 +639,7 @@ word _stream(setup: Setup, response: http.Response, key: String, started: Instan
                 let piece = _event-text(doc)
                 if piece != ""
                     buffer.append(out, piece)
+                    events(executor.Event.Text(piece))
                 _event-tools(doc, tools)
                 match _event-usage(doc)
                     case Option.Some(usage)
