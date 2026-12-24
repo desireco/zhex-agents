@@ -26,6 +26,7 @@ type Context = record
     note-limit: Int = memory.limit
     skills: String = ""
     turn: Option<serve.Turn> = Option.None
+    runner: List<String> = []
 
 ## A completed step returns the changed state and a result for the item.
 type Step = record
@@ -46,6 +47,7 @@ type Agent = record
     rest: (State) -> Result<State, Error> = _keep(_)
     note-limit: Int = memory.limit
     skills: String = ""
+    runner: List<String> = []
 
 word _keep(state: State) -> Result<State, Error>
     ok(state)
@@ -203,7 +205,7 @@ word _run(definition: Agent, home: String, before: State, limit: Int, turn: Opti
     let step = definition.step
     let failed = definition.failed
     let rest = definition.rest
-    let context = Context(definition.executor, definition.instructions, home, definition.note-limit, definition.skills, turn)
+    let context = Context(definition.executor, definition.instructions, home, definition.note-limit, definition.skills, turn, definition.runner)
     let saved = json.encode(before) try
     var state = wake(before) try
     if json.encode(state) try != saved

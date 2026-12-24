@@ -45,6 +45,37 @@ A run takes the first `next` item each time, up to 20 steps by default. It saves
 
 Only your account can read the state file. Only one run can hold the folder. A damaged file or a newer version stops the run. `status` shows the items and the names of the notes.
 
+### Hand out work
+
+A planning step can append items to `state.items`. Give each a fresh positive id. Return the state with the step. The run takes the new items in turn. The plan and each item count toward the same step limit.
+
+Use `job` to give a coding task to another agent. This step gives the item's words to Codex in a linked worktree.
+
+```zhex
+use agent
+use job
+
+## Finish the item when its checks pass.
+word build(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+    let work = job.Job("build", item.words, ["just check", "just test"], "/work/app", "codex")
+    let end = job.run(context, item, work) try
+    if end.status == "building"
+        return err(error.new("build", end.reason))
+    if end.status == "blocked"
+        return ok(agent.Step(state, end.reason, "blocked"))
+    ok(agent.Step(state, end.reply))
+```
+
+A job has a `name`, `instruction`, list of `checks` and `workdir`. Its `agent`, `model`, `thinking`, `permissions` and `step-limit` have the same defaults as a task file. Put the commands in `checks`. The runner sends failures back to the builder with the output. The job's step limit counts turns of the builder.
+
+`job.run` writes an ordinary task file in the agent's home at `jobs/<item id>-<name>.md` and runs it in the current process. The result has `status`, `reason` and `reply`, the last 2,000 characters of the answer. A task in `review` passed its checks. A `blocked` task needs an answer. A run that could not go on returns `building`. Returning an error from the step leaves the item ready to try again.
+
+Keep the item id and job name the same on a retry. A job in `building` continues its session. One in `review` or `blocked` returns its saved result. Changing the instruction, checks or workdir under the same name is an error. To send a finished job back, call `job.again(context, item, work, words) try`. It adds the words as quoted feedback and runs the task again in the same session.
+
+`job.run-all(context, item, jobs, 2) try` runs up to two jobs at once. Give each job a different name. The pool runs jobs in separate processes and keeps jobs in the same worktree apart. Results come back in the order given. Each task has a log beside it.
+
+The pool starts `zhex run runner.zhex` from the current folder, or the command in `RUNNER`. To start the agent elsewhere, set `runner` on `agent.Agent` to a list such as `["zhex", "run", "/work/zhex-agents/runner.zhex"]` or `["/work/bin/runner"]`. The step gets that list in `context.runner`. A nonempty list takes precedence over `RUNNER`.
+
 ### A reviewer
 
 `reviewer.zhex` is a complete agent that reviews a change in a git repository. It fetches the change itself, asks Codex about it, and changes nothing.
@@ -277,6 +308,7 @@ For the `zhex` agent, commands are confined by default, but that confinement is 
 ## The code
 
 - `agent.zhex` — the state, events and commands for an agent. `example.zhex` runs a scripted clerk.
+- `job.zhex` — tasks an agent hands out from a step.
 - `serve.zhex` — sessions, prompts and permissions over the Agent Client Protocol.
 - `memory.zhex` — notes, prompts and replies.
 - `skills.zhex` — skill folders and their instructions.

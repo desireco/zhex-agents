@@ -1,0 +1,26 @@
+use agent
+use executor
+use job
+
+## Give the ticket to a builder. Ask the agent's own executor to review each change.
+word step(builder: String, tree: String, checks: List<String>, context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+    let build = job.Job("build", item.words, checks, tree, builder)
+    var end = job.run(context, item, build) try
+    while end.status == "review"
+        let verdict = _review(context.executor, build.workdir, item.words, end.reply) try
+        let last = text.split(text.trim(verdict), "\n")[-1]
+        if last == "verdict: approve"
+            return ok(agent.Step(state, end.reply))
+        if last != "verdict: changes needed"
+            return ok(agent.Step(state, "missing review verdict", "blocked"))
+        end = job.again(context, item, build, verdict) try
+    if end.status == "blocked"
+        return ok(agent.Step(state, end.reason, "blocked"))
+    err(error.new("building", end.reason))
+
+word _review(who: executor.Executor, tree: String, ticket: String, reply: String) -> String
+    let talk = executor.open(who, "", tree) try
+    defer executor.close(talk)
+    let rules = "Review the changes in this worktree. Do not edit files. End with verdict: approve or verdict: changes needed."
+    let words = rules + "\n\n" + ticket + "\n\nBuilder's reply:\n" + reply
+    (executor.say(talk, words, executor.choose("reject_once", _)) try).words
