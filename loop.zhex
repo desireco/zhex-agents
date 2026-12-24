@@ -91,7 +91,7 @@ word _steps(path: String, job: task.Task, folder: String, talk: executor.Talk, c
         words = _go-on
         failed = ""
         if done.said.status == "review"
-            let verdict = checks.run(conditions, folder, job.check-timeout-ms) try
+            let verdict = checks.run(conditions, folder, job.check-timeout-ms, _check-rules(job) try) try
             _write(path, {"checks": task.quoted(verdict.summary) try}) try
             if verdict.passed
                 return _finish(path, done.said) try
@@ -104,6 +104,12 @@ word _steps(path: String, job: task.Task, folder: String, talk: executor.Talk, c
     else
         "step limit: " + failed
     _finish(path, Outcome("blocked", reason)) try
+
+word _check-rules(job: task.Task) -> checks.Rules
+    checks.Rules(
+        confine: job.check-confine == "on",
+        writable: task.check-writable-folders(job.check-writable) try,
+        network: job.check-network != "off")
 
 word _named-agent(job: task.Task) -> executor.Executor
     if job.agent == "zhex"

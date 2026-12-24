@@ -172,6 +172,9 @@ Fields come first, one `key: value` on each line between two `---` lines. Everyt
 | `permissions` | you | `refuse` | How to answer a permission request: `refuse` or `allow-once`. It does not turn off the harness confinement. |
 | `max-cost` | you | `1.00` | The most dollars the `zhex` agent may spend on this task, over all runs. To go on after the limit, raise it. It is an error for any other agent. |
 | `confine` | you | `on` | `off` turns off the `zhex` agent's sandbox. It is an error for any other agent. |
+| `check-confine` | you | `on` for `zhex` unless `confine: off`, else `off` | `on` runs the checks under `bwrap`; `off` runs them as you. |
+| `check-writable` | you | empty | Folders a confined check may write, separated by spaces. Each is absolute or starts with `~/`. |
+| `check-network` | you | `on` | `off` removes the network from a confined check with `--unshare-net`; loopback `127.0.0.1` still works inside. |
 | `timeout-ms` | you | 1800000 | The limit for one turn: 30 minutes. |
 | `check-timeout-ms` | you | 1800000 | The limit for one check: 30 minutes. |
 | `step-limit` | you | 5 | The most turns in one run. |
@@ -213,7 +216,7 @@ It ends when the model answers without a tool call. Limits are 100 turns, `run-t
 
 Commands are confined by default with `bwrap`. A command can write only in the worktree, `context/` and `tmp/`. `writable` adds folders. `hidden` adds folders or files a command cannot read; by default these are `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/gh`, `~/.codex`, `~/.claude`, `~/.local/share/opencode`, and any `.env` in the folder the program was started in, when they exist. `/run` is a fresh temporary folder, with only the system resolver bound back. The key's variable, socket variables, and every variable whose name has `KEY`, `TOKEN`, `SECRET`, `PASSWORD` or `CREDENTIAL` are removed from the command's environment, confined or not; `keep-env` names secret-named variables to pass anyway. `XDG_CACHE_HOME` and `GOCACHE` point under `/tmp`. Without `bwrap` the harness refuses to start with `not-confined`, unless `confine` is false or the task says `confine: off`. The `.git` of a linked worktree is outside the worktree and stays read-only, so the model cannot commit; the prompt says so.
 
-The confinement is not a full boundary. A command can use the network and can read any file that is not hidden. The checks under `## Done when` run outside the confinement, with whatever the model wrote in the worktree.
+The confinement is not a full boundary. A command can use the network and can read any file that is not hidden. Checks under `## Done when` run confined by default as well; see The checks. Set `check-confine: off` to run them as you.
 
 The prompt is FreeHand's, changed only where this harness differs. FreeHand's copyright and MIT licence are in `THIRD_PARTY.md`.
 
@@ -250,6 +253,12 @@ List the commands that decide whether the task is done under `## Done when`, one
 
 A task needs at least one check; without any it is `blocked` before the agent starts. Commands are split on spaces and run without a shell, so pipes and quotes do not work. Put those in a script.
 
+Checks run as you unless they are confined. A confined check runs under `bwrap` in the worktree. It may write in the worktree, in its own temporary folder mounted at `/tmp` that lasts for the run, and in the folders named by `check-writable`. The rest of the disk is read-only, the hidden paths listed for the harness are hidden, and the worktree's `.git` stays read-only, so a check that needs git to write gets a clear failure from git. `check-network: off` takes the network away; `127.0.0.1` still works inside because bwrap brings loopback up. `GOCACHE` points under `/tmp` unless `~/.cache/go-build` is named in `check-writable`, when it points there. Caches such as `~/.cache/go-build` and `~/go` are read-only unless named.
+
+`check-confine` defaults to `on` when `agent` is `zhex` and `confine` is not `off`, and to `off` for every other agent. Only the `zhex` agent is confined by default. OpenCode, Codex, Claude Code and Pi are not confined by the runner, and their checks are not confined unless `check-confine: on`. Codex's own sandbox ends where the checks begin. When a check is to be confined and `bwrap` is missing, the task is not claimed and the error says to install bubblewrap or set `check-confine: off`.
+
+The summary in the task file is the same as before, except that a confined check is marked `(confined)`.
+
 The agent can edit anything in the worktree, including the scripts and tests your checks run. Look for that when you review.
 
 ## How a run ends
@@ -272,7 +281,7 @@ The agent is asked to end its reply with a line `done`, `blocked: <reason>` or `
 
 The runner is not a sandbox. The agent runs as you, and `permissions` only answers the requests an agent sends. Give an agent only work you would let it do in your account.
 
-For the `zhex` agent, commands are confined by default, but that confinement is not a full boundary. A command can use the network and can read any file that is not hidden. The checks under `## Done when` run outside it, with whatever the model wrote in the worktree.
+For the `zhex` agent, commands are confined by default, but that confinement is not a full boundary. A command can use the network and can read any file that is not hidden. Checks under `## Done when` are confined by default too, but checks for other agents are not unless `check-confine: on`. The agent can still change the scripts and tests the checks run. Look for that when you review.
 
 ## The code
 
@@ -284,11 +293,12 @@ For the `zhex` agent, commands are confined by default, but that confinement is 
 - `many.zhex` — the command that runs several tasks.
 - `pool.zhex` — the many-task scheduler.
 - `loop.zhex` — the claim, the turns and the report.
-- `checks.zhex` — the done-conditions.
+- `checks.zhex` — the done-conditions, run confined when the task says so.
 - `known.zhex` — the agents known by name.
 - `executor.zhex` — the shape of everything that can answer a request.
 - `live.zhex` — the executor for any agent over the Agent Client Protocol.
 - `endpoint.zhex` — the executor and `send` word for a chat completions model service.
+- `sandbox.zhex` — the bwrap confinement: folders, hidden paths and the environment without secrets.
 - `harness.zhex` — the coding agent: bash, transcript, meter, limits and confinement.
 - `prompt.zhex` — the harness system prompt, adapted from FreeHand.
 - `THIRD_PARTY.md` — FreeHand's copyright and licence.

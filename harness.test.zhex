@@ -717,7 +717,7 @@ word test-a-cancelled-model-call-ends-the-turn()
 const _probe = "use harness\nuse endpoint\nuse executor\n\nword no(question: executor.Question) -> String\n    \"\"\n\nword main()\n    let address = console.arg(0) catch \"\"\n    let root = console.arg(1) catch \"\"\n    let session = console.arg(2) catch \"\"\n    let work = console.arg(3) catch \"\"\n    let keyname = console.arg(4) catch \"\"\n    let confined = (console.arg(5) catch \"on\") == \"on\"\n    let setup = endpoint.Setup(name: \"probe\", address: address, model: \"test-model\", key-name: keyname, folder: root + \"/chats\", timeout-ms: 5000, max-tokens: 64, retries: 0, retry-ms: 1)\n    let settings = harness.Settings(sessions: root + \"/sessions\", turns: 10, run-tokens: 200000, confine: confined)\n    let who = harness.new(setup, settings)\n    let talk = executor.open(who, session, work) catch problem\n        console.err(error.code(problem) + \": \" + error.message(problem))\n        console.exit(1)\n    let reply = executor.say(talk, \"go\", no(_)) catch problem\n        console.err(error.code(problem) + \": \" + error.message(problem))\n        executor.close(talk)\n        console.exit(1)\n    print(reply.words)\n    executor.close(talk)\n"
 
 word copy-modules(root: String) -> Result<Unit, Error>
-    for name in ["executor.zhex", "endpoint.zhex", "prompt.zhex", "harness.zhex"]
+    for name in ["executor.zhex", "endpoint.zhex", "prompt.zhex", "sandbox.zhex", "harness.zhex"]
         file.write(file.read(repo() try + "/" + name) try, root + "/" + name) try
     file.write(_probe, root + "/probe.zhex") try
     ok()

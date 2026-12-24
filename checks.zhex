@@ -1,6 +1,7 @@
 # Done-conditions: the project's own commands, which decide whether a task the
 # agent calls done really is.
 
+use sandbox
 use std/process
 
 ## What running the conditions gave. `passed` is true when all of them passed.
@@ -13,6 +14,18 @@ type Verdict = record
     failed: String
     output: String
     summary: String
+
+## How to run checks. `confine` runs them under bwrap, `writable` adds folders
+## they may write, and `network` false removes the network while keeping
+## loopback.
+type Rules = record
+    confine: Bool = false
+    writable: List<String> = []
+    network: Bool = true
+
+type _Run = record
+    box: Option<sandbox.Box>
+    environment: Map<String, String>
 
 const _output-limit = 4000
 
@@ -35,16 +48,88 @@ word conditions(body: String) -> List<String>
 
 ## Run the commands in folder, in order, and stop at the first that fails.
 ## Only a cancelled run is an error; every other outcome is a verdict.
-word run(commands: List<String>, folder: String, timeout-ms: Int) -> Verdict
+word run(commands: List<String>, folder: String, timeout-ms: Int, rules: Rules = Rules()) -> Verdict
+    if not rules.confine
+        return _run(commands, folder, timeout-ms, _Run(Option.None, {})) try
+    if not sandbox.available()
+        return err(error.new("not-confined", "bwrap is needed to confine checks; install bubblewrap or set check-confine to off"))
+    let root = _scratch() try
+    defer _clean(root)
+    let box = _box(root, folder, rules) try
+    _run(commands, folder, timeout-ms, _Run(Option.Some(box), _environment(rules))) try
+
+word _scratch() -> String
+    let id = random.uuid() try
+    let path = file.join(_temp-root(), "zhex-checks-" + id)
+    file.make-folder-private(path, true) try
+    path
+
+word _temp-root() -> String
+    match env.get("TMPDIR")
+        case Option.Some(value)
+            if value != ""
+                return value
+        case Option.None
+            pass
+    "/tmp"
+
+word _clean(root: String) -> Unit
+    file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+
+word _box(root: String, folder: String, rules: Rules) -> sandbox.Box
+    let temp = file.join(root, "tmp")
+    file.make-folder-private(temp, true) try
+    let placeholder = file.join(root, ".hidden-file")
+    sandbox.make-placeholder(placeholder) try
+    for path in rules.writable
+        if not file.exists(path)
+            file.make-folder(path, true) try
+    sandbox.Box(
+        work: folder,
+        temp: temp,
+        placeholder: placeholder,
+        writable: rules.writable,
+        network: rules.network)
+
+word _environment(rules: Rules) -> Map<String, String>
+    sandbox.environment("", [], _go-cache(rules.writable))
+
+word _home() -> String
+    match env.get("HOME")
+        case Option.Some(home)
+            if home != ""
+                return home
+        case Option.None
+            pass
+    ""
+
+word _go-cache(writable: List<String>) -> String
+    let home = _home()
+    if home == ""
+        return ""
+    let cache = file.join(home, ".cache/go-build")
+    for folder in writable
+        if folder == "/" or folder == cache or text.starts-with(cache, folder + "/")
+            return cache
+    ""
+
+word _run(commands: List<String>, folder: String, timeout-ms: Int, run: _Run) -> Verdict
     let summary: List<String> = []
     for command in commands
         console.err("check: " + command)
-        let argv = [part for part in text.split(command, " ") if part != ""]
-        let options = process.ProcessOptions(workdir: folder, timeout-ms: timeout-ms, merge-stderr: true, max-bytes: 64_000_000)
+        let parts = [part for part in text.split(command, " ") if part != ""]
+        let argv = _argv(run, parts)
+        let options = _options(folder, timeout-ms, run)
         let result = process.run(argv, options) catch problem
             if error.code(problem) == "cancelled"
                 return err(problem)
-            let fault = "`" + command + "` could not run: " + error.message(problem)
+            let fault = _mark("`" + command + "` could not run: " + error.message(problem), run)
+            list.append(summary, fault)
+            return Verdict(false, fault, "", "", text.join(summary, "\n"))
+        let missing = _exec-missing(result, run)
+        if missing != ""
+            let fault = _mark("`" + command + "` could not run: " + missing, run)
             list.append(summary, fault)
             return Verdict(false, fault, "", "", text.join(summary, "\n"))
         if result.timed-out or result.exit-code != 0
@@ -52,9 +137,47 @@ word run(commands: List<String>, folder: String, timeout-ms: Int) -> Verdict
                 "`" + command + "` ran longer than " + timeout-ms + " ms"
             else
                 "`" + command + "` failed with exit status " + result.exit-code
+            let marked = _mark(how, run)
             let output = text.trim(result.stdout)
             let end = text.slice(output, text.length(output) - _output-limit)
-            list.append(summary, how + "\n" + end)
-            return Verdict(false, "", how, end, text.join(summary, "\n"))
-        list.append(summary, "`" + command + "` passed")
+            list.append(summary, marked + "\n" + end)
+            return Verdict(false, "", marked, end, text.join(summary, "\n"))
+        list.append(summary, _mark("`" + command + "` passed", run))
     Verdict(true, "", "", "", text.join(summary, "\n"))
+
+word _argv(run: _Run, parts: List<String>) -> List<String>
+    match run.box
+        case Option.Some(box)
+            sandbox.argv(box, parts)
+        case Option.None
+            parts
+
+word _options(folder: String, timeout-ms: Int, run: _Run) -> process.ProcessOptions
+    match run.box
+        case Option.Some(_)
+            process.ProcessOptions(workdir: folder, timeout-ms: timeout-ms, merge-stderr: true, max-bytes: 64_000_000, inherit-env: false, env: run.environment)
+        case Option.None
+            process.ProcessOptions(workdir: folder, timeout-ms: timeout-ms, merge-stderr: true, max-bytes: 64_000_000)
+
+word _confined(run: _Run) -> Bool
+    match run.box
+        case Option.Some(_)
+            true
+        case Option.None
+            false
+
+word _exec-missing(result: process.ProcessResult, run: _Run) -> String
+    if not _confined(run)
+        return ""
+    if result.timed-out or result.exit-code != 1
+        return ""
+    let shown = text.trim(result.stdout)
+    if not text.starts-with(shown, "bwrap: execvp ")
+        return ""
+    text.split(shown, "\n")[0]
+
+word _mark(line: String, run: _Run) -> String
+    if _confined(run)
+        line + " (confined)"
+    else
+        line

@@ -5,6 +5,7 @@
 
 use harness
 use known
+use sandbox
 use std/process
 
 ## The settings and state read from a task file.
@@ -20,6 +21,9 @@ type Task = record
     max-cost: String
     timeout-ms: Int
     check-timeout-ms: Int
+    check-confine: String
+    check-writable: String
+    check-network: String
     step-limit: Int
     session: String
     attempts: Int
@@ -33,7 +37,7 @@ type Parts = record
     body: String
 
 word _known() -> List<String>
-    ["id", "title", "status", "priority", "agent", "model", "thinking", "workdir", "permissions", "confine", "max-cost", "timeout-ms", "check-timeout-ms", "step-limit", "session", "attempts", "reason", "reply", "checks"]
+    ["id", "title", "status", "priority", "agent", "model", "thinking", "workdir", "permissions", "confine", "max-cost", "timeout-ms", "check-timeout-ms", "check-confine", "check-writable", "check-network", "step-limit", "session", "attempts", "reason", "reply", "checks"]
 
 word _invalid(message: String) -> Error
     error.new("task-invalid", message)
@@ -42,18 +46,23 @@ word _invalid(message: String) -> Error
 word parse(contents: String) -> Task
     let parts = split(contents) try
     let fields = parts.fields
+    let agent = _get(fields, "agent", "opencode")
+    let confine = _get(fields, "confine", "on")
     let task = Task(
         status: _get(fields, "status", ""),
         priority: _priority(fields) try,
-        agent: _get(fields, "agent", "opencode"),
+        agent: agent,
         model: _get(fields, "model", ""),
         thinking: _get(fields, "thinking", ""),
         workdir: _get(fields, "workdir", ""),
         permissions: _get(fields, "permissions", "refuse"),
-        confine: _get(fields, "confine", "on"),
+        confine: confine,
         max-cost: _get(fields, "max-cost", "1.00"),
         timeout-ms: _number(fields, "timeout-ms", 1_800_000, 1) try,
         check-timeout-ms: _number(fields, "check-timeout-ms", 1_800_000, 1) try,
+        check-confine: _check-confine(fields, agent, confine),
+        check-writable: _get(fields, "check-writable", ""),
+        check-network: _get(fields, "check-network", "on"),
         step-limit: _number(fields, "step-limit", 5, 1) try,
         session: _get(fields, "session", ""),
         attempts: _number(fields, "attempts", 0, 0) try,
@@ -69,6 +78,13 @@ word check-ready(task: Task) -> Result<Unit, Error>
         return err(_invalid("the task has no instruction below its fields"))
     if task.confine != "on" and task.confine != "off"
         return err(_invalid("confine must be on or off, found \"" + task.confine + "\""))
+    if task.check-confine != "on" and task.check-confine != "off"
+        return err(_invalid("check-confine must be on or off, found \"" + task.check-confine + "\""))
+    if task.check-network != "on" and task.check-network != "off"
+        return err(_invalid("check-network must be on or off, found \"" + task.check-network + "\""))
+    let _folders = check-writable-folders(task.check-writable) try
+    if task.check-confine == "on" and not sandbox.available()
+        return err(error.new("not-confined", "bwrap is needed to confine checks; install bubblewrap or set check-confine to off"))
     if task.agent == "zhex"
         if task.model == ""
             return err(_invalid("agent zhex needs a model"))
@@ -85,6 +101,52 @@ word check-ready(task: Task) -> Result<Unit, Error>
     if task.permissions != "refuse" and task.permissions != "allow-once"
         return err(_invalid("permissions must be refuse or allow-once, found \"" + task.permissions + "\""))
     ok()
+
+## The folders in a check-writable value, separated by spaces. Each folder is
+## absolute or starts with ~/, which stands for HOME.
+word check-writable-folders(raw: String) -> List<String>
+    let folders: List<String> = []
+    for part in text.split(raw, " ")
+        if part != ""
+            list.append(folders, _writable-folder(part) try)
+    folders
+
+word _writable-folder(part: String) -> String
+    if text.starts-with(part, "~/")
+        return _expand-home(part) try
+    if text.starts-with(part, "/")
+        return _trim-slash(part)
+    return err(_invalid("check-writable folders must be absolute or start with ~/, found \"" + part + "\""))
+
+word _expand-home(part: String) -> String
+    let home = _home()
+    if home == ""
+        return err(_invalid("check-writable uses ~/ but HOME is not set"))
+    file.join(home, text.slice(part, 2))
+
+word _home() -> String
+    match env.get("HOME")
+        case Option.Some(value)
+            if value != ""
+                return value
+        case Option.None
+            pass
+    ""
+
+word _trim-slash(path: String) -> String
+    var out = path
+    while text.length(out) > 1 and text.ends-with(out, "/")
+        out = text.slice(out, 0, text.length(out) - 1)
+    out
+
+word _check-confine(fields: Map<String, String>, agent: String, confine: String) -> String
+    let given = _get(fields, "check-confine", "")
+    if given != ""
+        return given
+    if agent == "zhex" and confine != "off"
+        "on"
+    else
+        "off"
 
 ## Names in the frontmatter that the runner does not use, for a warning: a
 ## misspelled setting would otherwise go unnoticed.
