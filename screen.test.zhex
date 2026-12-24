@@ -1,0 +1,87 @@
+use screen
+
+word test-control-characters-are-shown-harmlessly()
+    check.equal(screen.clean("a\x1b[31mb\r\tc\x7fd"), "a^[[31mb^M^Ic^?d")
+    check.equal(screen.clean("line1\nline2"), "line1\nline2")
+    check.equal(screen.clean("x\u009by"), "x?y")
+
+word test-wrap-and-clip-to-the-window()
+    check.equal(screen.wrap("abcdefghij", 4), ["abcd", "efgh", "ij"])
+    check.equal(screen.wrap("a\n\nbc", 4), ["a", "", "bc"])
+    check.equal(screen.clip("abcdef", 4), "abc…")
+    check.equal(screen.one-line("a\nb", 10), "a b")
+
+word test-drain-keeps-the-unfinished-line()
+    let one = screen.drain("one\ntwo\nthree", 10)
+    check.equal(one.done, ["one", "two"])
+    check.equal(one.tail, "three")
+    let two = screen.drain("abcdefgh", 4)
+    check.equal(two.done, ["abcd"])
+    check.equal(two.tail, "efgh")
+    let three = screen.drain("one\n", 10)
+    check.equal(three.done, ["one"])
+    check.equal(three.tail, "")
+
+word test-editing-keys()
+    check.equal(screen.edit("ab", "c"), "abc")
+    check.equal(screen.edit("abc", "\x7f"), "ab")
+    check.equal(screen.edit("ab", "\x1b[A"), "ab")
+    check.equal(screen.edit("ab", "\r"), "ab")
+    check.equal(screen.edit("ab", "\x15"), "")
+
+word test-answers-are-numbers()
+    let ask = screen.Ask("allow?", ["yes", "no"])
+    check.equal(screen.answer(ask, ""), Option.None)
+    check.equal(screen.answer(ask, "2"), Option.Some("no"))
+    check.equal(screen.answer(ask, " 1 "), Option.Some("yes"))
+    check.equal(screen.answer(ask, "9"), Option.None)
+    check.equal(screen.answer(ask, "x"), Option.None)
+
+word test-meter-line-has-all-four-parts()
+    let meter = screen.Meter(context: 12, tokens: 34, cost: "$0.50", elapsed-ms: 90_000)
+    let plain = screen.meter-line(meter, 200, false)
+    for part in ["context 12 tokens", "total 34 tokens", "cost $0.50", "1.5 min"]
+        check.true(text.index-of(plain, part) >= 0, plain)
+    check.false(text.index-of(plain, "\x1b[") >= 0, "no colours when disabled")
+    check.true(text.index-of(screen.meter-line(meter, 200, true), "\x1b[") >= 0)
+    check.true(text.length(screen.meter-line(meter, 20, false)) <= 20)
+
+word test-live-lines-fit-a-narrow-window()
+    let view = screen.View(
+        cols: 10,
+        rows: 6,
+        input: "abc",
+        reply: "abcdefghij",
+        meter: screen.Meter())
+    let lines = screen.live-lines(view)
+    check.true(list.length(lines) <= 5, "keeps the meter in view")
+    for line in lines
+        check.true(text.length(line) <= 9, line)
+    check.true(text.index-of(lines[-1], "context") >= 0, lines[-1])
+    check.true(text.index-of(lines[-2], "> abc") >= 0, lines[-2])
+
+word test-live-lines-show-waiting-command-and-choices()
+    let waiting = screen.View(cols: 40, rows: 12, waiting: ["later"], meter: screen.Meter())
+    let shown = screen.live-lines(waiting)
+    check.true(list.any(shown, _has("waiting: later", _)))
+    let command = screen.View(cols: 40, rows: 12, command: "echo hi", meter: screen.Meter())
+    check.true(list.any(screen.live-lines(command), _has("$ echo hi", _)))
+    let ask = screen.View(cols: 40, rows: 12, ask: Option.Some(screen.Ask("allow outside?", ["yes", "no"])), meter: screen.Meter())
+    let asked = screen.live-lines(ask)
+    check.true(list.any(asked, _has("? allow outside?", _)))
+    check.true(list.any(asked, _has("1. yes", _)))
+    check.true(list.any(asked, _has("2. no", _)))
+    let line = screen.command-line("echo hi", "[exit 0, 0.0 s]", 80)
+    check.equal(line, "$ echo hi  [exit 0, 0.0 s]")
+
+word _has(needle: String, line: String) -> Bool
+    text.index-of(line, needle) >= 0
+
+word test-drawing-redraws-only-the-live-part()
+    let lines = ["one", "two"]
+    let frame = screen.draw(lines, 2)
+    check.true(text.starts-with(frame, "\x1b[2A\r\x1b[J"), frame)
+    check.true(text.ends-with(frame, "two\r\n"), frame)
+    check.false(text.index-of(frame, "\x1b[2m") >= 0, "no colour in the frame")
+    check.equal(screen.erase(3), "\x1b[3A\r\x1b[J")
+    check.true(text.starts-with(screen.draw(lines, 0), "\r\x1b[J"))

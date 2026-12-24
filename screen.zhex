@@ -1,0 +1,217 @@
+# The pure side of the chat screen: safe text, wrapping, the live lines, key
+# editing, answers and the control sequences that redraw them. No terminal is
+# needed to test these words.
+
+## A question waiting for one of its numbered choices.
+type Ask = record
+    words: String
+    choices: List<String>
+
+## The four parts of the meter: conversation size, total tokens, cost and time.
+type Meter = record
+    context: Int = 0
+    tokens: Int = 0
+    cost: String = ""
+    elapsed-ms: Int = 0
+
+## Everything the live part of the screen shows.
+type View = record
+    cols: Int = 80
+    rows: Int = 24
+    color: Bool = false
+    input: String = ""
+    waiting: List<String> = []
+    reply: String = ""
+    command: String = ""
+    ask: Option<Ask> = Option.None
+    meter: Meter = Meter()
+
+## Show control characters as harmless caret text. Newlines stay line breaks.
+word clean(input: String) -> String
+    let out = buffer.new()
+    for i in range(0, text.length(input))
+        let code = text.code-at(input, i)
+        if code == 10
+            buffer.append(out, "\n")
+        elif code == 127
+            buffer.append(out, "^?")
+        elif code < 32
+            buffer.append(out, "^" + text.from-code-points([code + 64]))
+        elif code >= 128 and code <= 159
+            buffer.append(out, "?")
+        else
+            buffer.append(out, text.slice(input, i, i + 1))
+    buffer.to-text-lossy(out)
+
+## Keep the beginning of text that fits width, with an ellipsis when cut.
+word clip(input: String, width: Int) -> String
+    if width <= 0
+        return ""
+    if text.length(input) <= width
+        return input
+    if width == 1
+        return "…"
+    text.slice(input, 0, width - 1) + "…"
+
+## Break text into lines no longer than width, keeping its line breaks.
+word wrap(input: String, width: Int) -> List<String>
+    let size = if width < 1
+        1
+    else
+        width
+    let out: List<String> = []
+    for line in text.split(input, "\n")
+        if line == ""
+            list.append(out, "")
+            continue
+        var at = 0
+        while at < text.length(line)
+            var end = at + size
+            if end > text.length(line)
+                end = text.length(line)
+            list.append(out, text.slice(line, at, end))
+            at = end
+    out
+
+## Text on one line, with controls shown safely and cut to width.
+word one-line(input: String, width: Int) -> String
+    clip(text.replace(clean(input), "\n", " "), width)
+
+## Take the finished lines from a streaming buffer and keep the unfinished
+## tail, so only the tail stays in the live area.
+word drain(input: String, width: Int) -> (done: List<String>, tail: String)
+    let parts = text.split(clean(input), "\n")
+    let done: List<String> = []
+    for line in parts[:list.length(parts) - 1]
+        list.append-all(done, wrap(line, width))
+    let tail-parts = wrap(parts[-1], width)
+    if list.length(tail-parts) > 1
+        list.append-all(done, tail-parts[:list.length(tail-parts) - 1])
+    (done: done, tail: tail-parts[-1])
+
+## One command line, with its status at the end and no output.
+word command-line(command: String, status: String, width: Int) -> String
+    if status == ""
+        return clip("$ " + one-line(command, width), width)
+    let suffix = "  " + one-line(status, width)
+    if width > text.length(suffix) + 3
+        return clip("$ " + one-line(command, width - text.length(suffix)) + suffix, width)
+    clip("$ " + one-line(command, width), width)
+
+## The lines of a question and its numbered choices.
+word question-lines(ask: Ask, width: Int) -> List<String>
+    let out: List<String> = []
+    let words-width = if width > 2
+        width - 2
+    else
+        1
+    let words = wrap(clean(ask.words), words-width)
+    for i in range(0, list.length(words))
+        let prefix = if i == 0
+            "? "
+        else
+            "  "
+        list.append(out, clip(prefix + words[i], width))
+    for i in range(0, list.length(ask.choices))
+        let prefix = "  " + (i + 1) + ". "
+        let room = if width > text.length(prefix)
+            width - text.length(prefix)
+        else
+            1
+        list.append(out, clip(prefix + one-line(ask.choices[i], room), width))
+    out
+
+## The meter line: conversation size, total tokens, cost and time.
+word meter-line(meter: Meter, width: Int, color: Bool) -> String
+    let cost = if meter.cost == ""
+        "$0"
+    else
+        meter.cost
+    let minutes = int.to-string(meter.elapsed-ms / 60_000) + "." + int.to-string((meter.elapsed-ms % 60_000) / 6000)
+    let shown = clip("context " + meter.context + " tokens | total " + meter.tokens + " tokens | cost " + cost + " | " + minutes + " min", width)
+    if color
+        "\x1b[2m" + shown + "\x1b[0m"
+    else
+        shown
+
+word _fit(lines: List<String>, cap: Int) -> List<String>
+    if list.length(lines) <= cap
+        return lines
+    list.slice(lines, list.length(lines) - cap, list.length(lines))
+
+## The lines in the live area: reply tail, waiting messages, running command,
+## question, input and meter. It never grows taller than the window.
+word live-lines(view: View) -> List<String>
+    let width = if view.cols > 1
+        view.cols - 1
+    else
+        1
+    let rows = if view.rows > 0
+        view.rows
+    else
+        24
+    let cap = if rows > 1
+        rows - 1
+    else
+        1
+    let lines: List<String> = []
+    if view.reply != ""
+        list.append(lines, clip(one-line(view.reply, width), width))
+    for message in view.waiting
+        list.append(lines, clip("waiting: " + one-line(message, width), width))
+    if view.command != ""
+        list.append(lines, clip("$ " + one-line(view.command, width), width))
+    match view.ask
+        case Option.Some(ask)
+            list.append-all(lines, question-lines(ask, width))
+        case Option.None
+            pass
+    let prefix = match view.ask
+        case Option.Some(_)
+            "answer> "
+        case Option.None
+            "> "
+    list.append(lines, clip(prefix + clean(view.input), width))
+    list.append(lines, meter-line(view.meter, width, view.color))
+    _fit(lines, cap)
+
+## Clear previous live lines and draw these lines, each ending a line.
+word draw(lines: List<String>, previous: Int) -> String
+    let out = buffer.new()
+    buffer.append(out, erase(previous))
+    for line in lines
+        buffer.append(out, line + "\r\n")
+    buffer.to-text-lossy(out)
+
+## Move up over the live area and clear it.
+word erase(previous: Int) -> String
+    if previous > 0
+        "\x1b[" + previous + "A\r\x1b[J"
+    else
+        "\r\x1b[J"
+
+## Change the input line for one key. Control keys other than Backspace and
+## Ctrl-U are left for the screen loop.
+word edit(input: String, key: String) -> String
+    if key == "\x7f" or key == "\b"
+        if text.length(input) == 0
+            return ""
+        return text.slice(input, 0, text.length(input) - 1)
+    if key == "\x15"
+        return ""
+    if text.length(key) != 1
+        return input
+    let code = text.code-at(key, 0)
+    if code >= 32 and code != 127 and not (code >= 128 and code <= 159)
+        return input + key
+    input
+
+## Turn a number typed for a question into its choice. Enter alone gives none.
+word answer(ask: Ask, input: String) -> Option<String>
+    let shown = text.trim(input)
+    if shown == ""
+        return Option.None
+    let number = text.to-int(shown) catch -1
+    if number < 1 or number > list.length(ask.choices)
+        return Option.None
+    Option.Some(ask.choices[number - 1])

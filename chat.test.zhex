@@ -1,0 +1,318 @@
+# Chat tests. They need mktemp, python3 and Zhex on the PATH or named by the
+# ZHEX environment variable. They need no network, account or key.
+
+use std/process
+
+word zhex() -> String
+    match env.get("ZHEX")
+        case Option.Some(path)
+            path
+        case Option.None
+            "zhex"
+
+word sh(argv: List<String>, folder: String) -> String
+    let result = process.run(argv, process.ProcessOptions(workdir: folder)) try
+    if result.exit-code != 0
+        return err(error.new("setup", argv[0] + " failed: " + result.stderr))
+    text.trim(result.stdout)
+
+word repo() -> String
+    sh(["pwd"], ".") try
+
+word scratch() -> String
+    sh(["mktemp", "-d", "-p", "/tmp"], ".") try
+
+word clean(root: String) -> Unit
+    file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+
+word _project(root: String) -> String
+    let project = root + "/project"
+    file.make-folder(project) try
+    sh(["sh", repo() try + "/testdata/stage-editor.sh", project], repo() try) try
+    file.write(file.read(repo() try + "/testdata/chat-scripted.zhex.in") try, project + "/chat-scripted.zhex") try
+    project
+
+word _worker(project: String) -> String
+    zhex() + " run " + project + "/chat-scripted.zhex"
+
+word _chat-worker() -> String
+    let base = repo() catch "."
+    zhex() + " run " + base + "/chat.zhex"
+
+word _replies(root: String, name: String, lines: List<String>) -> String
+    let path = root + "/replies-" + name + ".txt"
+    file.write(text.join(lines, "\n") + "\n", path) catch problem
+        console.err(error.message(problem))
+    path
+
+word _wait(needle: String, timeout-ms: Int = 4000) -> Json
+    Json.Object({"wait": Json.Text(needle), "timeout": Json.Number(int.to-string(timeout-ms))})
+
+word _send(text: String) -> Json
+    Json.Object({"send": Json.Text(text)})
+
+word _sleep(seconds: String) -> Json
+    Json.Object({"sleep": Json.Number(seconds)})
+
+word _capture(name: String) -> Json
+    Json.Object({"capture": Json.Text(name)})
+
+word _pty(root: String, name: String, cols: Int, rows: Int, actions: List<Json>, command: List<String>, folder: String, env-map: Map<String, String>) -> Json
+    let path = root + "/actions-" + name + ".json"
+    file.write(json.encode(Json.List(actions)) try, path) try
+    let argv: List<String> = ["python3", repo() try + "/testdata/pty-run.py", int.to-string(cols), int.to-string(rows), path, "--"]
+    list.append-all(argv, command)
+    let ran = process.run(argv, process.ProcessOptions(workdir: folder, env: env-map, timeout-ms: 15_000)) try
+    if ran.exit-code != 0
+        return err(error.new("pty", "pty-run failed: " + ran.stderr))
+    json.parse(ran.stdout) try
+
+word _output(result: Json) -> String
+    json.text(result, "output") catch ""
+
+word _exit(result: Json) -> Int
+    json.int(result, "exit") catch -1
+
+word _captured(result: Json, name: String) -> String
+    let captures = json.object(result, "captures") catch (Json.Object({}))
+    json.text(captures, name) catch ""
+
+word _env(root: String, worker: String, script: String) -> Map<String, String>
+    let env-map: Map<String, String> = {"HOME": root + "/home", "CHAT_WORKER": worker, "NO_COLOR": "1"}
+    if script != ""
+        map.put(env-map, "CHAT_TEST_SCRIPT", script)
+    env-map
+
+word _plain(root: String, name: String, project: String, worker: String, script: String, args: List<String>, input: String) -> process.ProcessResult
+    let env-map = _env(root, worker, script)
+    let argv: List<String> = [zhex(), "run", repo() try + "/chat.zhex", "--"]
+    list.append-all(argv, args)
+    process.run(argv, process.ProcessOptions(workdir: project, env: env-map, stdin: input, timeout-ms: 10_000)) try
+
+const _duo = "use std/process\n\ntype _Got = choice\n    Line(value: String)\n    Ended\n    Idle\n    Failed(message: String)\n\nword _read(child: Proc) -> _Got\n    let got = proc.read-line(child, 10) catch problem\n        if error.detail(problem, \"reason\") == \"timeout\"\n            return _Got.Idle\n        return _Got.Failed(error.message(problem))\n    match got\n        case Option.Some(line)\n            _Got.Line(line)\n        case Option.None\n            _Got.Ended\n\nword main()\n    let no-env: Map<String, String> = {}\n    let child = proc.spawn([\"sh\", \"-c\", \"echo one; sleep 0.2; echo two; sleep 0.2; echo three\"], \".\", true, no-env, \"inherit\") try\n    defer proc.kill(child)\n    let ready = terminal.enter-raw() try\n    defer terminal.leave-raw()\n    var lines = 0\n    var keys = \"\"\n    var ended = false\n    let start = instant.now()\n    while not ended\n        let key = terminal.read-key(10) catch (Option.None)\n        match key\n            case Option.Some(k)\n                if k == \"\\x03\"\n                    break\n                keys = keys + k\n            case Option.None\n                pass\n        match _read(child)\n            case _Got.Line(_)\n                lines = lines + 1\n            case _Got.Ended\n                ended = true\n            case _Got.Idle\n                pass\n            case _Got.Failed(message)\n                console.err(message)\n                ended = true\n        if duration.to-milliseconds(duration.between(start, instant.now())) > 5000\n            break\n    print(\"lines=\" + lines + \" keys=\" + keys)\n"
+
+word test-key-and-line-wait-together()
+    let root = scratch() try
+    defer clean(root)
+    file.write(_duo, root + "/probe.zhex") try
+    let actions: List<Json> = [_sleep("0.15"), _send("abc")]
+    let result = _pty(root, "duo", 80, 24, actions, [zhex(), "run", root + "/probe.zhex"], root, {}) try
+    check.true(text.index-of(_output(result), "lines=3 keys=abc") >= 0, _output(result))
+
+word test-screen-typing-while-it-works()
+    let root = scratch() try
+    defer clean(root)
+    let project = _project(root) try
+    let worker = _worker(project)
+    let script = _replies(root, "typing", ["chatter-" + text.repeat("x", 180), "second-reply"])
+    let env-map = _env(root, worker, script)
+    let actions: List<Json> = [
+        _send("first request\r"),
+        _wait("chatter-"),
+        _send("second request\r"),
+        _wait("second-reply"),
+        _send("/quit\r")
+    ]
+    let command = [zhex(), "run", repo() try + "/chat.zhex", "--", "--agent", worker]
+    let result = _pty(root, "typing", 80, 24, actions, command, project, env-map) try
+    let out = _output(result)
+    check.equal(_exit(result), 0, out)
+    check.true(text.index-of(out, "waiting: second request") >= 0, out)
+    check.true(text.index-of(out, "second-reply") >= 0, out)
+
+word test-screen-narrow-window-and-long-reply()
+    let root = scratch() try
+    defer clean(root)
+    let project = _project(root) try
+    let worker = _worker(project)
+    let long = text.repeat("abcdefghij", 304) + "ENDMARK"
+    let script = _replies(root, "long", [long])
+    let env-map = _env(root, worker, script)
+    let actions: List<Json> = [
+        _send("first request\r"),
+        _wait("ENDMARK", 6000),
+        _send("/quit\r")
+    ]
+    let command = [zhex(), "run", repo() try + "/chat.zhex", "--", "--agent", worker]
+    let result = _pty(root, "long", 20, 8, actions, command, project, env-map) try
+    let out = _output(result)
+    check.equal(_exit(result), 0, out)
+    check.true(text.index-of(out, "ENDMARK") >= 0, out)
+    check.true(text.index-of(out, "abcdefghijabcdefghijabcdefghij") < 0, "the reply was wrapped to the narrow window")
+
+word test-screen-question-needs-a-number()
+    let root = scratch() try
+    defer clean(root)
+    let project = _project(root) try
+    let worker = _worker(project)
+    let script = _replies(root, "question", ["unused"])
+    let env-map = _env(root, worker, script)
+    let actions: List<Json> = [
+        _wait("context"),
+        _send("ask\r"),
+        _wait("allow outside?"),
+        _capture("question"),
+        _send("\r"),
+        _sleep("0.2"),
+        _capture("after-enter"),
+        _send("2\r"),
+        _wait("answer: no"),
+        _send("/quit\r")
+    ]
+    let command = [zhex(), "run", repo() try + "/chat.zhex", "--", "--agent", worker]
+    let result = _pty(root, "question", 80, 24, actions, command, project, env-map) try
+    let out = _output(result)
+    check.equal(_exit(result), 0, out)
+    let asked = _captured(result, "question")
+    check.true(text.index-of(asked, "1. yes") >= 0, asked)
+    check.true(text.index-of(asked, "2. no") >= 0, asked)
+    check.false(text.index-of(_captured(result, "after-enter"), "answer:") >= 0, "Enter alone granted nothing")
+    check.true(text.index-of(out, "answer: no") >= 0, out)
+
+word test-screen-ctrl-c-stops-then-quits()
+    let root = scratch() try
+    defer clean(root)
+    let project = _project(root) try
+    let worker = _worker(project)
+    let script = _replies(root, "cancel", ["slow-" + text.repeat("x", 200), "resumed-reply"])
+    let env-map = _env(root, worker, script)
+    let actions: List<Json> = [
+        _send("first request\r"),
+        _wait("slow-"),
+        _send("\x03"),
+        _wait("stopped"),
+        _send("next request\r"),
+        _wait("resumed-reply"),
+        _sleep("0.2"),
+        _send("\x03")
+    ]
+    let command = [zhex(), "run", repo() try + "/chat.zhex", "--", "--agent", worker]
+    let result = _pty(root, "cancel", 80, 24, actions, command, project, env-map) try
+    let out = _output(result)
+    check.equal(_exit(result), 0, out)
+    check.true(text.index-of(out, "stopped") >= 0, out)
+    check.true(text.index-of(out, "resumed-reply") >= 0, out)
+
+word _restored(out: String) -> Bool
+    text.index-of(out, "__RESTORED__") >= 0 and text.index-of(out, "-icanon") < 0 and text.index-of(out, "-echo ") < 0 and text.index-of(out, " icanon") >= 0
+
+word test-screen-commands-and-terminal-restored()
+    let root = scratch() try
+    defer clean(root)
+    let project = _project(root) try
+    let worker = _worker(project)
+    let script = _replies(root, "commands", ["unused"])
+    let env-map = _env(root, worker, script)
+    let actions: List<Json> = [
+        _wait("context"),
+        _send("command\r"),
+        _wait("done"),
+        _capture("after-command"),
+        _send("/output\r"),
+        _wait("whole-output-marker"),
+        _send("/help\r"),
+        _wait("/help"),
+        _send("/bogus\r"),
+        _wait("unknown command"),
+        _send("/quit\r"),
+        _wait("__RESTORED__", 6000)
+    ]
+    let inner = zhex() + " run " + repo() try + "/chat.zhex -- --agent '" + worker + "'; code=$?; stty -a; echo __RESTORED__; exit $code"
+    let result = _pty(root, "commands", 80, 24, actions, ["sh", "-c", inner], project, env-map) try
+    let out = _output(result)
+    check.equal(_exit(result), 0, out)
+    let before = _captured(result, "after-command")
+    check.true(text.index-of(before, "$ echo hi") >= 0, before)
+    check.false(text.index-of(before, "whole-output-marker") >= 0, "the result was folded away")
+    check.true(text.index-of(out, "whole-output-marker") >= 0, out)
+    check.true(text.index-of(out, "second line") >= 0, out)
+    check.true(text.index-of(out, "unknown command") >= 0, out)
+    check.true(_restored(out), out)
+
+word test-worker-failure-restores-terminal()
+    let root = scratch() try
+    defer clean(root)
+    let project = _project(root) try
+    let worker = _worker(project)
+    let script = _replies(root, "failure", ["unused"])
+    let env-map = _env(root, worker, script)
+    let actions: List<Json> = [
+        _wait("context"),
+        _send("crash\r"),
+        _wait("__RESTORED__", 6000)
+    ]
+    let inner = zhex() + " run " + repo() try + "/chat.zhex -- --agent '" + worker + "'; code=$?; stty -a; echo __RESTORED__; exit $code"
+    let result = _pty(root, "failure", 80, 24, actions, ["sh", "-c", inner], project, env-map) try
+    let out = _output(result)
+    check.not-equal(_exit(result), 0, out)
+    check.true(_restored(out), out)
+
+word test-plain-text-when-output-is-not-a-terminal()
+    let root = scratch() try
+    defer clean(root)
+    let project = _project(root) try
+    let worker = _worker(project)
+    let first = _replies(root, "plain1", ["plain-answer"])
+    let one = _plain(root, "plain1", project, worker, first, ["--agent", worker, "first request"], "") try
+    check.equal(one.exit-code, 0, one.stderr)
+    check.equal(one.stdout, "plain-answer\n")
+    check.false(text.index-of(one.stdout, "\x1b") >= 0, "plain text has no escapes")
+    let second = _replies(root, "plain2", ["stdin-answer"])
+    let two = _plain(root, "plain2", project, worker, second, ["--agent", worker], "from stdin\n") try
+    check.equal(two.exit-code, 0, two.stderr)
+    check.equal(two.stdout, "stdin-answer\n")
+    let third = _replies(root, "plain3", ["file-answer"])
+    let env-map = _env(root, worker, third)
+    let inner = "'" + zhex() + "' run '" + repo() try + "/chat.zhex' -- --agent '" + worker + "' 'file request' > '" + root + "/out.txt'"
+    let saved = process.run(["sh", "-c", inner], process.ProcessOptions(workdir: project, env: env-map, timeout-ms: 10_000)) try
+    check.equal(saved.exit-code, 0, saved.stderr)
+    check.equal(file.read(root + "/out.txt") try, "file-answer\n")
+    let fourth = _replies(root, "plain4", ["fail: bad"])
+    let failed = _plain(root, "plain4", project, worker, fourth, ["--agent", worker, "fail"], "") try
+    check.not-equal(failed.exit-code, 0, failed.stdout)
+    check.true(text.index-of(failed.stderr, "bad") >= 0, failed.stderr)
+    check.false(text.index-of(failed.stdout, "\x1b") >= 0, "plain text has no escapes")
+
+word test-continue-remembers-the-conversation()
+    let root = scratch() try
+    defer clean(root)
+    let project = root + "/project"
+    file.make-folder(project) try
+    let home = root + "/home"
+    let agent = zhex() + " run " + repo() try + "/testdata/scripted-agent.zhex"
+    let env-map: Map<String, String> = {"HOME": home, "CHAT_WORKER": _chat-worker(), "NO_COLOR": "1"}
+    let first-argv = [zhex(), "run", repo() try + "/chat.zhex", "--", "--agent", agent, "script: first, second"]
+    let first = process.run(first-argv, process.ProcessOptions(workdir: project, env: env-map, timeout-ms: 10_000)) try
+    check.equal(first.exit-code, 0, first.stderr)
+    check.equal(first.stdout, "first\n")
+    let second-argv = [zhex(), "run", repo() try + "/chat.zhex", "--", "--agent", agent, "--continue", "Continue"]
+    let second = process.run(second-argv, process.ProcessOptions(workdir: project, env: env-map, timeout-ms: 10_000)) try
+    check.equal(second.exit-code, 0, second.stderr)
+    check.equal(second.stdout, "second\n")
+    let store = home + "/.zhex-agents/chat"
+    check.equal(sh(["stat", "-c", "%a", store], ".") try, "700")
+    let names = file.list(store) try
+    check.true(list.contains(names, "index.json"), "the index was saved")
+    for name in names
+        if text.ends-with(name, ".json")
+            check.equal(sh(["stat", "-c", "%a", store + "/" + name], ".") try, "600")
+    let nohome: Map<String, String> = {"HOME": root + "/nohome", "CHAT_WORKER": _chat-worker(), "NO_COLOR": "1"}
+    let missing = process.run(second-argv, process.ProcessOptions(workdir: project, env: nohome, timeout-ms: 10_000)) try
+    check.not-equal(missing.exit-code, 0)
+    check.true(text.index-of(missing.stderr, "conversation") >= 0, missing.stderr)
+
+word test-zhex-agent-needs-model-and-git()
+    let root = scratch() try
+    defer clean(root)
+    let project = root + "/project"
+    file.make-folder(project) try
+    let env-map: Map<String, String> = {"HOME": root + "/home", "CHAT_WORKER": _chat-worker(), "NO_COLOR": "1"}
+    let argv = [zhex(), "run", repo() try + "/chat.zhex", "--", "--agent", "zhex", "hi"]
+    let no-model = process.run(argv, process.ProcessOptions(workdir: project, env: env-map, timeout-ms: 10_000)) try
+    check.not-equal(no-model.exit-code, 0)
+    check.true(text.index-of(no-model.stderr, "model") >= 0, no-model.stderr)
+    let with-model = [zhex(), "run", repo() try + "/chat.zhex", "--", "--agent", "zhex", "--model", "test-model", "hi"]
+    let no-git = process.run(with-model, process.ProcessOptions(workdir: project, env: env-map, timeout-ms: 10_000)) try
+    check.not-equal(no-git.exit-code, 0)
+    check.true(text.index-of(no-git.stderr, "git repository") >= 0, no-git.stderr)

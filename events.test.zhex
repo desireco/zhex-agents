@@ -1,0 +1,208 @@
+# Event tests against the stand-in chat server and the scripted agent. They
+# need mktemp and Zhex on the PATH or named by the ZHEX environment variable.
+
+use endpoint
+use executor
+use harness
+use known
+use std/process
+
+word zhex() -> String
+    match env.get("ZHEX")
+        case Option.Some(path)
+            path
+        case Option.None
+            "zhex"
+
+word sh(argv: List<String>, folder: String) -> String
+    let result = process.run(argv, process.ProcessOptions(workdir: folder)) try
+    if result.exit-code != 0
+        return err(error.new("setup", argv[0] + " failed: " + result.stderr))
+    text.trim(result.stdout)
+
+word repo() -> String
+    sh(["pwd"], ".") try
+
+word scratch() -> String
+    sh(["mktemp", "-d", "-p", "/tmp"], ".") try
+
+word clean(root: String) -> Unit
+    file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+
+word pause(ms: Int) -> Unit
+    duration.sleep(duration.from-milliseconds(ms)) catch problem
+        console.err(error.message(problem))
+
+word wait-file(path: String, timeout-ms: Int) -> String
+    let start = instant.now()
+    while true
+        let got = file.read(path) catch ""
+        if text.trim(got) != ""
+            return text.trim(got)
+        if duration.to-milliseconds(duration.between(start, instant.now())) > timeout-ms
+            return err(error.new("test-timeout", path + " was not written"))
+        pause(20)
+    ""
+
+type _Server = record
+    child: Proc
+    address: String
+    log: String
+
+word start(root: String, name: String, script: String = "") -> _Server
+    let portfile = root + "/port-" + name
+    let log = root + "/requests-" + name + ".log"
+    let argv: List<String> = [zhex(), "run", repo() try + "/testdata/chat-server.zhex", portfile]
+    if script == ""
+        list.append(argv, "ok")
+    else
+        list.append(argv, "script")
+    list.append(argv, log)
+    if script != ""
+        list.append(argv, script)
+    let no-env: Map<String, String> = {}
+    let child = proc.spawn(argv, ".", true, no-env, "inherit") try
+    let port = wait-file(portfile, 3000) catch problem
+        proc.kill(child)
+        return err(problem)
+    _Server(child, "http://127.0.0.1:" + port, log)
+
+word stop(child: Proc) -> Unit
+    proc.kill(child)
+    let _code = proc.wait(child, 1000) catch -1
+    pass
+
+word no(question: executor.Question) -> String
+    ""
+
+word _describe(event: executor.Event) -> String
+    match event
+        case executor.Event.Text(words)
+            "text:" + words
+        case executor.Event.CommandStarted(command)
+            "start:" + command
+        case executor.Event.CommandEnded(command, status, output)
+            "end:" + command + "|" + status + "|" + output
+        case executor.Event.Usage(context, tokens, cost, elapsed-ms)
+            "usage:" + context + ":" + tokens + ":" + cost
+
+word _record(seen: List<String>, event: executor.Event) -> Unit
+    list.append(seen, _describe(event))
+
+word _has-prefix(seen: List<String>, prefix: String) -> Bool
+    list.any(seen, _starts(prefix, _))
+
+word _starts(prefix: String, line: String) -> Bool
+    text.starts-with(line, prefix)
+
+word _has(needle: String, line: String) -> Bool
+    text.index-of(line, needle) >= 0
+
+word _setup(address: String, root: String) -> endpoint.Setup
+    endpoint.Setup(
+        name: "test-endpoint",
+        address: address,
+        model: "test-model",
+        key-name: "",
+        folder: root + "/chats",
+        timeout-ms: 3000,
+        max-tokens: 64,
+        run-tokens: 200_000,
+        retries: 0,
+        retry-ms: 1)
+
+word test-endpoint-text-arrives-as-it-streams()
+    let root = scratch() try
+    defer clean(root)
+    let srv = start(root, "ok") try
+    defer stop(srv.child)
+    let seen: List<String> = []
+    let sink = _record(seen, _)
+    let config = endpoint.Setup(
+        name: "test-endpoint",
+        address: srv.address,
+        model: "test-model",
+        key-name: "",
+        folder: root + "/chats",
+        timeout-ms: 3000,
+        max-tokens: 64,
+        run-tokens: 200_000,
+        retries: 0,
+        retry-ms: 1,
+        events: sink)
+    let who = endpoint.new(config)
+    let talk = executor.open(who, "", "") try
+    defer executor.close(talk)
+    check.equal((executor.say(talk, "hi", no(_)) try).words, "Hello")
+    check.true(list.length(seen) >= 2, "the pieces arrived")
+    check.equal(seen[0], "text:Hel")
+    check.equal(seen[1], "text:lo")
+    check.true(_has-prefix(seen, "usage:"), "usage arrived")
+
+word _call(id: String, command: String) -> Json
+    let encoded = json.encode(command) catch "\"\""
+    Json.Object({
+        "id": Json.Text(id),
+        "name": Json.Text("bash"),
+        "arguments": Json.Text("{\"command\":" + encoded + "}")
+    })
+
+word _turn(content: String, calls: List<Json>) -> Json
+    Json.Object({
+        "content": Json.Text(content),
+        "tokens": Json.Number("5"),
+        "cost": Json.Text("0.0001"),
+        "tool_calls": Json.List(calls)
+    })
+
+word test-harness-emits-text-commands-and-usage()
+    let root = scratch() try
+    defer clean(root)
+    let work = root + "/work"
+    file.make-folder(work) try
+    let turns: List<Json> = [
+        _turn("", [_call("call_1", "echo hello")]),
+        _turn("finished", [])
+    ]
+    let script = root + "/script.json"
+    file.write(json.encode(Json.List(turns)) try, script) try
+    let srv = start(root, "harness", script) try
+    defer stop(srv.child)
+    let seen: List<String> = []
+    let sink = _record(seen, _)
+    let config = endpoint.Setup(
+        name: "test-harness",
+        address: srv.address,
+        model: "test-model",
+        key-name: "",
+        folder: root + "/chats",
+        timeout-ms: 5000,
+        max-tokens: 128,
+        run-tokens: 200_000,
+        retries: 0,
+        retry-ms: 1)
+    let settings = harness.Settings(sessions: root + "/sessions", confine: true, events: sink)
+    let who = harness.new(config, settings)
+    let talk = executor.open(who, root + "/session", work) try
+    defer executor.close(talk)
+    check.equal((executor.say(talk, "go", no(_)) try).words, "finished")
+    check.true(_has-prefix(seen, "start:echo hello"), "a command started")
+    check.true(_has-prefix(seen, "end:echo hello|[exit 0,"), "a command ended with status")
+    check.true(list.any(seen, _has("hello", _)), "the command output was sent")
+    check.true(list.any(seen, _has("text:finished", _)), "model text arrived")
+    check.true(_has-prefix(seen, "usage:"), "usage arrived")
+
+word test-live-emits-text-and-usage()
+    let root = scratch() try
+    defer clean(root)
+    let seen: List<String> = []
+    let sink = _record(seen, _)
+    let command = zhex() + " run " + repo() try + "/testdata/scripted-agent.zhex"
+    let who = known.agent(command, known.Choice(events: sink)) try
+    let talk = executor.open(who, "", root) try
+    defer executor.close(talk)
+    let reply = executor.say(talk, "script: tool", executor.choose("allow_once", _)) try
+    check.true(text.index-of(reply.words, "Checking first.") >= 0, reply.words)
+    check.true(list.any(seen, _has("Checking first.", _)), "text arrived")
+    check.true(_has-prefix(seen, "usage:"), "usage arrived")

@@ -27,6 +27,20 @@ type Reply = record
     cost: String = ""
     tool-calls: List<ToolCall> = []
 
+## Something an executor reports while it works. `Text` is words as they
+## arrive. `CommandStarted` names a command it began. `CommandEnded` gives the
+## command, its status line and its output. `Usage` gives the size of the
+## conversation in tokens, total tokens used, cost text and elapsed time.
+type Event = choice
+    Text(words: String)
+    CommandStarted(command: String)
+    CommandEnded(command: String, status: String, output: String)
+    Usage(context: Int, tokens: Int, cost: String, elapsed-ms: Int)
+
+## Do nothing with an event. This is the default event word.
+word ignore(event: Event) -> Unit
+    pass
+
 ## A conversation in progress. Read `session` to continue it another time.
 type Talk = record
     session: String
