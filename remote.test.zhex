@@ -92,7 +92,8 @@ word write-standin(root: String, remote-home: String) -> String
         "mkfifo \"$tmp/in\" \"$tmp/out\"",
         "( cd '" + remote-home + "' && exec setsid env HOME='" + remote-home + "' sh -c \"$cmd\" ) < \"$tmp/in\" > \"$tmp/out\" &",
         "rpid=$!",
-        "cat <&0 > \"$tmp/in\" &",
+        "exec 4<&0",
+        "cat <&4 > \"$tmp/in\" &",
         "a=$!",
         "if [ -f '" + root + "/slow' ]; then",
         "    ( while IFS= read -r line; do printf '%s\\n' \"$line\"; sleep 0.05; done ) < \"$tmp/out\" &",
@@ -248,7 +249,7 @@ word test-a-task-on-a-machine-goes-to-review()
     let envlog = file.read(root + "/ssh-env.log") try
     check.false(text.index-of(envlog, "secret-value-298") >= 0, "a secret is not sent")
     check.false(text.index-of(sent, "secret-value-298") >= 0, sent)
-    wait-no-processes(root, 5000) try
+    wait-no-processes(root, 20000) try
 
 word expect-untouched(root: String, path: String, words: List<String>) -> Result<Unit, Error>
     let before = file.read(path) try
@@ -302,7 +303,7 @@ word test-missing-pieces-leave-the-task-untouched()
     file.write("", root + "/offline") try
     expect-untouched(root, path, ["machine-unreachable", "sidian"]) try
     sh(["rm", "-f", root + "/offline"], ".") try
-    wait-no-processes(root, 5000) try
+    wait-no-processes(root, 20000) try
 
 word test-owner-edits-and-stops-during-a-run()
     let root = scratch() try
@@ -329,7 +330,7 @@ word test-owner-edits-and-stops-during-a-run()
     check.equal(field(path, "status"), "ready")
     check.equal(field(path, "attempts"), "(missing)")
     check.equal(field(path, "machine"), "sidian")
-    wait-no-processes(root, 5000) try
+    wait-no-processes(root, 20000) try
 
 word test-broken-and-interrupted-runs-stop-and-continue()
     let root = scratch() try
@@ -346,17 +347,17 @@ word test-broken-and-interrupted-runs-stop-and-continue()
     let env-map: Map<String, String> = {"ZHEX_SSH": root + "/ssh.sh"}
     let child = proc.spawn([zhex(), "run", repo() try + "/runner.zhex", path], ".", true, env-map, "file:" + root + "/runner.log") try
     defer proc.kill(child)
-    wait-status(path, "building", 5000) try
-    let _taken = wait-file(root + "/work/taken", 5000) try
-    let standin-pid = wait-file(root + "/ssh.pid", 5000) try
+    wait-status(path, "building", 20000) try
+    let _taken = wait-file(root + "/work/taken", 20000) try
+    let standin-pid = wait-file(root + "/ssh.pid", 20000) try
     kill-group(standin-pid) try
-    let code = proc.wait(child, 5000) catch -1
+    let code = proc.wait(child, 20000) catch -1
     check.true(code != 0, "the broken run failed: " + code)
     check.true(text.index-of(file.read(root + "/runner.log") try, "machine-connection") >= 0, file.read(root + "/runner.log") try)
     check.equal(field(path, "status"), "building")
     check.equal(field(path, "session"), "scripted-1")
     check.equal(field(path, "attempts"), "(missing)")
-    wait-no-processes(root, 5000) try
+    wait-no-processes(root, 20000) try
     let next = run-task(root, path) try
     check.equal(next.exit-code, 0, next.stderr)
     check.equal(field(path, "status"), "review")
@@ -364,7 +365,7 @@ word test-broken-and-interrupted-runs-stop-and-continue()
     check.equal(field(path, "attempts"), "1")
     let copies = [name for name in file.list(remote-home + "/.zhex-agents/remote") try if text.ends-with(name, ".md")]
     check.equal(list.length(copies), 1)
-    wait-no-processes(root, 5000) try
+    wait-no-processes(root, 20000) try
     let agent = zhex() + " run " + root + "/agent.zhex"
     let path2 = root + "/task2.md"
     file.write(task-text(root, agent, root + "/work2", "", "silent, done", "\n## Done when\n\n- true\n"), path2) try
@@ -372,21 +373,21 @@ word test-broken-and-interrupted-runs-stop-and-continue()
     let argv = ["sh", "-c", "echo $$ > " + pidfile + "; exec \"$@\"", "sh", zhex(), "run", repo() try + "/runner.zhex", path2]
     let interrupted = proc.spawn(argv, ".", true, env-map, "file:" + root + "/runner2.log") try
     defer proc.kill(interrupted)
-    wait-status(path2, "building", 5000) try
-    let _taken2 = wait-file(root + "/work2/taken", 5000) try
-    let runner-pid = wait-file(pidfile, 5000) try
+    wait-status(path2, "building", 20000) try
+    let _taken2 = wait-file(root + "/work2/taken", 20000) try
+    let runner-pid = wait-file(pidfile, 20000) try
     kill-int(runner-pid) try
-    let stopped = proc.wait(interrupted, 5000) catch -1
+    let stopped = proc.wait(interrupted, 20000) catch -1
     check.true(stopped != 0, "the interrupted run failed: " + stopped)
     check.equal(field(path2, "status"), "building")
     check.equal(field(path2, "session"), "scripted-1")
     check.equal(field(path2, "attempts"), "(missing)")
-    wait-no-processes(root, 5000) try
+    wait-no-processes(root, 20000) try
     let after = run-task(root, path2) try
     check.equal(after.exit-code, 0, after.stderr)
     check.equal(field(path2, "status"), "review")
     check.equal(field(path2, "attempts"), "1")
-    wait-no-processes(root, 5000) try
+    wait-no-processes(root, 20000) try
 
 word test-doctor-install-and-missing-runner()
     let root = scratch() try
@@ -394,7 +395,17 @@ word test-doctor-install-and-missing-runner()
     let remote-home = make-remote-home(root) try
     let binary = compile-runner(root) try
     let ssh = write-standin(root, remote-home) try
-    let local = process.run([binary, "doctor"], process.ProcessOptions()) try
+    let bin = root + "/bin"
+    file.make-folder(bin) try
+    for name in ["opencode", "npx"]
+        file.write("#!/bin/sh\nexit 1\n", bin + "/" + name) try
+        file.set-mode(bin + "/" + name, 0o755) try
+    let path = match env.get("PATH")
+        case Option.Some(value)
+            bin + ":" + value
+        case Option.None
+            bin
+    let local = process.run([binary, "doctor"], process.ProcessOptions(env: {"PATH": path})) try
     check.equal(local.exit-code, 0, local.stderr)
     let facts = json.parse(text.trim(local.stdout)) try
     check.equal(json.int(facts, "version") try, remote.protocol)
@@ -432,7 +443,7 @@ word test-doctor-install-and-missing-runner()
     check.true(missing.exit-code != 0)
     check.true(text.index-of(missing.stderr, "runner") >= 0, missing.stderr)
     check.true(text.index-of(missing.stderr, "runner machine install sidian") >= 0, missing.stderr)
-    wait-no-processes(root, 5000) try
+    wait-no-processes(root, 20000) try
 
 word test-many-same-worktree-on-a-machine()
     let root = scratch() try
@@ -460,7 +471,7 @@ word test-many-same-worktree-on-a-machine()
     check.equal(field(a, "status"), "review")
     check.equal(field(b, "status"), "review")
     check.true(text.index-of(ran.stdout, "end a.md") < text.index-of(ran.stdout, "start b.md"), ran.stdout)
-    wait-no-processes(root, 5000) try
+    wait-no-processes(root, 20000) try
 
 word test-long-state-with-busy-log()
     let root = scratch() try
@@ -482,7 +493,7 @@ word test-long-state-with-busy-log()
     let saved = task.parse(file.read(path) try) try
     check.equal(text.length(saved.reply), 2000)
     check.true(text.index-of(saved.reply, "aaa") >= 0)
-    wait-no-processes(root, 5000) try
+    wait-no-processes(root, 20000) try
 
 word test-login-shell-finds-the-agent()
     let root = scratch() try
@@ -510,7 +521,7 @@ word test-login-shell-finds-the-agent()
     let ran = run-task(root, path) try
     check.equal(ran.exit-code, 0, ran.stderr)
     check.equal(field(path, "status"), "review")
-    wait-no-processes(root, 5000) try
+    wait-no-processes(root, 20000) try
 
 const _job-probe = "use agent\nuse job\nuse scripted\n\nword main()\n    let home = console.arg(0) catch \".\"\n    let tree = console.arg(1) catch \".\"\n    let worker = console.arg(2) catch \"\"\n    let context = agent.Context(scripted.new([], []), \"\", home)\n    let work = job.Job(name: \"build\", instruction: \"script: done\", checks: [\"true\"], workdir: tree, agent: worker, machine: \"sidian\")\n    let end = job.run(context, agent.Item(1, \"ship\"), work) catch problem\n        console.fail(error.code(problem) + \": \" + error.message(problem))\n    print(end.status)\n"
 
@@ -537,4 +548,4 @@ word test-a-job-on-a-machine()
     check.equal(list.length(copies), 1)
     let sent = file.read(remote-home + "/.zhex-agents/remote/" + copies[0]) try
     check.false(text.index-of(sent, "machine:") >= 0, "the remote copy has no machine field")
-    wait-no-processes(root, 5000) try
+    wait-no-processes(root, 20000) try

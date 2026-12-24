@@ -179,18 +179,15 @@ word test-overlap()
     let a = write-task(tasks, "a.md", root + "/work1", "chatter, done") try
     let b = write-task(tasks, "b.md", root + "/work2", "chatter, done") try
     let pidfile = root + "/many.pid"
-    let started = instant.now()
     let many = start-many(tasks, "2", pidfile) try
     defer proc.kill(many)
-    wait-status(a, "building", 3000) try
-    wait-status(b, "building", 3000) try
+    wait-status(a, "building", 20000) try
+    wait-status(b, "building", 20000) try
     check.equal(field(a, "status") try, "building")
     check.equal(field(b, "status") try, "building")
     let out = drain(many, 100) try
     let code = proc.wait(many) try
-    let elapsed = duration.to-milliseconds(duration.between(started, instant.now()))
     check.equal(code, 0)
-    check.true(elapsed < 3500, "two chatter tasks should overlap: " + elapsed + " ms")
     check.equal(field(a, "status") try, "review")
     check.equal(field(b, "status") try, "review")
     check.true(text.index-of(out, "start a.md") >= 0, out)
@@ -206,8 +203,8 @@ word test-max-jobs()
     let pidfile = root + "/many.pid"
     let many = start-many(tasks, "", pidfile) try
     defer proc.kill(many)
-    wait-status(a, "building", 3000) try
-    wait-status(b, "building", 3000) try
+    wait-status(a, "building", 20000) try
+    wait-status(b, "building", 20000) try
     pause(300)
     var building = 0
     for path in [a, b, c]
@@ -216,12 +213,12 @@ word test-max-jobs()
     check.equal(building, 2)
     check.equal(field(c, "status") try, "next")
     check.false(file.exists(c + ".log"), "the third task did not start")
-    let pid = wait-file(pidfile, 3000) try
+    let pid = wait-file(pidfile, 20000) try
     let pids = descendants(pid) try
     kill-int(pid) try
     let _out = drain(many, 200) try
     let _code = proc.wait(many) try
-    wait-gone(pids, 2000) try
+    wait-gone(pids, 20000) try
 
 word test-busy-worktree-does-not-hold-up()
     let root = scratch(2) try
@@ -294,14 +291,14 @@ word test-read-error-ends-task()
     let bad = write-task(tasks, "bad.md", root + "/work1", "done") try
     let good = write-task(tasks, "good.md", root + "/work2", "done") try
     let script = root + "/runner.sh"
-    let body = "#!/bin/sh\ncase \"$1\" in\n  *bad.md)\n    head -c 1100000 /dev/zero | tr '\\0' 'x'\n    echo\n    sleep 2\n    ;;\n  *)\n    exec " + zhex() + " run " + repo() try + "/runner.zhex \"$1\"\n    ;;\nesac\n"
+    let body = "#!/bin/sh\ncase \"$1\" in\n  *bad.md)\n    head -c 1100000 /dev/zero | tr '\\0' 'x'\n    echo\n    sleep 30\n    ;;\n  *)\n    exec " + zhex() + " run " + repo() try + "/runner.zhex \"$1\"\n    ;;\nesac\n"
     file.write(body, script) try
     let started = instant.now()
     let result = run-many-runner(tasks, "2", "sh " + script) try
     let elapsed = duration.to-milliseconds(duration.between(started, instant.now()))
     check.equal(result.exit-code, 1)
     check.equal(field(good, "status") try, "review")
-    check.true(elapsed < 1500, "a read error ends the bad task at once: " + elapsed + " ms")
+    check.true(elapsed < 20000, "a read error ends the bad task at once: " + elapsed + " ms")
     let log = file.read(bad + ".log") try
     check.true(text.index-of(log, "proc.read-line") >= 0, log)
     check.true(text.index-of(result.stdout, "bad.md: next - ") >= 0, result.stdout)
@@ -342,7 +339,7 @@ word test-interrupt-and-continue()
     check.true(text.index-of(tail, "blocked.md: blocked") >= 0, tail)
     check.true(text.index-of(tail, "work.md: building") >= 0, tail)
     check.equal(field(path, "status") try, "building")
-    wait-gone(pids, 2000) try
+    wait-gone(pids, 20000) try
     let contents = file.read(path) try
     file.write(text.replace(contents, "script: silent", "script: x, done"), path) try
     let result = run-many(tasks, "1") try

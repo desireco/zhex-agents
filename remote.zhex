@@ -84,6 +84,8 @@ word login-command(script: String) -> String
     let quoted = "\"$b\" -l -c '" + body + "' 3>&1 1>&2"
     "if [ -x /bin/bash ]; then b=/bin/bash; else b=$(command -v bash 2>/dev/null); fi; if [ -n \"$b\" ]; then exec " + quoted + "; else exec sh -c '" + script + "'; fi"
 
+# A plain sh gives a program in the background no input of its own, so the
+# input is kept under another number for the one that copies it.
 word _remote-command() -> String
     let script = text.join([
         "r=\"$HOME/.zhex-agents/bin/runner\"",
@@ -98,7 +100,8 @@ word _remote-command() -> String
         "mkfifo -m 600 \"$g\" || { rm -f \"$f\"; exit 1; }",
         "\"$r\" remote-log < \"$f\" & lp=$!",
         "ZHEX_REMOTE_ACK=1 setsid \"$r\" remote < \"$g\" > \"$f\" 2>&1 & pid=$!",
-        "cat <&0 > \"$g\" & cp=$!",
+        "exec 4<&0",
+        "cat <&4 > \"$g\" & cp=$!",
         "while kill -0 \"$pid\" 2>/dev/null && kill -0 \"$cp\" 2>/dev/null; do sleep 0.02; done",
         "if kill -0 \"$pid\" 2>/dev/null; then",
         "    kids=$(ps -o pid= --ppid \"$pid\" 2>/dev/null)",
