@@ -2,6 +2,7 @@
 # and mktemp, and Zhex on the PATH or named by the ZHEX environment variable.
 
 use endpoint
+use executor
 use loop
 use std/process
 use task
@@ -339,6 +340,80 @@ word test-a-non-editing-executor-is-refused-before-claim()
         loop.Outcome("")
     check.equal(code, "cannot-edit")
     check.equal(file.read(path) try, before)
+    check.equal(field(path, "status") try, "next")
+
+word _writing-open(root: String, script: String, session: String, folder: String) -> Result<executor.Talk, Error>
+    let say = _writing-say(root, script, _, _)
+    let close = _writing-close(_)
+    var id = session
+    if id == ""
+        id = "writer-1"
+    ok(executor.Talk(id, say, close))
+
+word _writing-say(root: String, script: String, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+    file.write(script, root + "/work/check.sh") try
+    ok(executor.Reply("done"))
+
+word _writing-close(reason: String) -> Unit
+    pass
+
+word _writer(root: String, script: String) -> executor.Executor
+    let open = _writing-open(root, script, _, _)
+    executor.Executor("writer", true, open)
+
+word _check-task(root: String, extra: String) -> String
+    let path = root + "/task.md"
+    let contents = "---\ntitle: Check confinement\nstatus: next\nagent: zhex\nmodel: test-model\nworkdir: " + root + "/work\nstep-limit: 1\n" + extra + "---\n\nDo it.\n\n## Done when\n\n- sh check.sh\n"
+    file.write(contents, path) try
+    path
+
+word _tree() -> String
+    let raw = sh(["mktemp", "-d", "-p", "."], ".") try
+    let root = sh(["realpath", raw], ".") try
+    file.make-folder(root + "/main") try
+    sh(["git", "init", "-q"], root + "/main") try
+    sh(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "start"], root + "/main") try
+    sh(["git", "worktree", "add", "-q", "../work"], root + "/main") try
+    root
+
+word test-confined-check-cannot-write-outside()
+    let root = _tree() try
+    defer clean(root)
+    let path = _check-task(root, "") try
+    let script = "#!/bin/sh\necho evil > " + root + "/outside\n"
+    let outcome = loop.run-with(path, _writer(root, script)) try
+    check.false(file.exists(root + "/outside"), "a confined check cannot write outside the worktree")
+    check.true(outcome.status != "review", "the task did not go to review: " + outcome.status)
+    check.equal(outcome.status, "blocked")
+    check.true(text.index-of(outcome.reason, "`sh check.sh` failed with exit status") >= 0, outcome.reason)
+    let checks-field = field(path, "checks") try
+    check.true(text.index-of(checks-field, "`sh check.sh` failed with exit status") >= 0, checks-field)
+    check.true(text.index-of(checks-field, "(confined)") >= 0, checks-field)
+
+word test-check-writable-folder-is-writable()
+    let root = _tree() try
+    defer clean(root)
+    let extra = root + "/extra"
+    let path = _check-task(root, "check-writable: " + extra + "\n") try
+    let script = "#!/bin/sh\nset -eu\necho ok > \"" + extra + "/file\"\n"
+    let outcome = loop.run-with(path, _writer(root, script)) try
+    check.equal(outcome.status, "review")
+    check.equal(file.read(extra + "/file") try, "ok\n")
+
+word test-confined-check-needs-bwrap-before-claim()
+    let root = _tree() try
+    defer clean(root)
+    let path = _check-task(root, "check-confine: on\n") try
+    file.make-folder(root + "/bin") try
+    let linked = process.run(["ln", "-s", "/bin/bash", root + "/bin/bash"], process.ProcessOptions()) try
+    check.equal(linked.exit-code, 0, linked.stderr)
+    let env-map: Map<String, String> = {"PATH": root + "/bin", "HOME": root}
+    let runner = sh(["pwd"], ".") try + "/runner.zhex"
+    let ran = process.run([zhex(), "run", runner, path], process.ProcessOptions(workdir: root, env: env-map)) try
+    check.equal(ran.exit-code, 1, ran.stderr)
+    check.true(text.index-of(ran.stderr, "not-confined") >= 0, ran.stderr)
+    check.true(text.index-of(ran.stderr, "bubblewrap") >= 0, ran.stderr)
+    check.true(text.index-of(ran.stderr, "check-confine") >= 0, ran.stderr)
     check.equal(field(path, "status") try, "next")
 
 ## Drive a compiled editor through the runner twice in the same session.

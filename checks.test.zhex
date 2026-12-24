@@ -1,0 +1,150 @@
+# These tests run confined checks under bwrap. They need git, mktemp, and
+# Zhex on the PATH or named by the ZHEX environment variable. They need no
+# outside network and no real key.
+
+use checks
+use std/process
+
+type _Server = record
+    child: Proc
+    address: String
+
+word zhex() -> String
+    match env.get("ZHEX")
+        case Option.Some(path)
+            path
+        case Option.None
+            "zhex"
+
+word sh(argv: List<String>, folder: String) -> String
+    let result = process.run(argv, process.ProcessOptions(workdir: folder)) try
+    if result.exit-code != 0
+        return err(error.new("setup", argv[0] + " failed: " + result.stderr))
+    text.trim(result.stdout)
+
+word repo() -> String
+    sh(["pwd"], ".") try
+
+word scratch() -> String
+    let raw = sh(["mktemp", "-d", "-p", "."], ".") try
+    sh(["realpath", raw], ".") try
+
+word clean(root: String) -> Unit
+    file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+
+word pause(ms: Int) -> Unit
+    duration.sleep(duration.from-milliseconds(ms)) catch problem
+        console.err(error.message(problem))
+
+word wait-file(path: String, timeout-ms: Int) -> String
+    let start = instant.now()
+    while true
+        let got = file.read(path) catch ""
+        if text.trim(got) != ""
+            return text.trim(got)
+        if duration.to-milliseconds(duration.between(start, instant.now())) > timeout-ms
+            return err(error.new("test-timeout", path + " was not written"))
+        pause(20)
+    ""
+
+word start-server(root: String) -> _Server
+    let portfile = root + "/port"
+    let log = root + "/requests.log"
+    let argv = [zhex(), "run", repo() try + "/testdata/chat-server.zhex", portfile, "ok", log]
+    let none: Map<String, String> = {}
+    let child = proc.spawn(argv, ".", true, none, "inherit") try
+    let port = wait-file(portfile, 3000) catch problem
+        proc.kill(child)
+        return err(problem)
+    _Server(child, "http://127.0.0.1:" + port)
+
+word stop(child: Proc) -> Unit
+    proc.kill(child)
+    let _code = proc.wait(child, 1000) catch -1
+    pass
+
+word test-a-confined-check-writes-only-where-allowed()
+    let root = scratch() try
+    defer clean(root)
+    let work = root + "/work"
+    let extra = root + "/extra"
+    file.make-folder(work) try
+    let script = "#!/bin/sh\nset -eu\necho ok > work.txt\necho ok > /tmp/temp.txt\necho ok > \"" + extra + "/file.txt\"\nif echo no > \"" + root + "/outside.txt\" 2>/dev/null; then\n    echo wrote-outside\n    exit 9\nfi\n"
+    file.write(script, work + "/run.sh") try
+    let rules = checks.Rules(confine: true, writable: [extra])
+    let verdict = checks.run(["sh run.sh"], work, 10_000, rules) try
+    check.true(verdict.passed, verdict.summary)
+    check.true(text.index-of(verdict.summary, "`sh run.sh` passed (confined)") >= 0, verdict.summary)
+    check.equal(file.read(work + "/work.txt") try, "ok\n")
+    check.equal(file.read(extra + "/file.txt") try, "ok\n")
+    check.false(file.exists(root + "/outside.txt"), "a confined check cannot write outside the worktree")
+
+word test-confined-check-hides-paths-and-sets-cache()
+    let root = scratch() try
+    defer clean(root)
+    let work = root + "/work"
+    let cache = root + "/.cache/go-build"
+    file.make-folder(work) try
+    file.make-folder(root + "/.ssh", true) try
+    file.make-folder(cache, true) try
+    file.write("hidden-ssh-secret", root + "/.ssh/secret") try
+    file.write("hidden-dotenv-secret", root + "/.env") try
+    let probe = "#!/bin/sh\nset -eu\nif cat \"" + root + "/.env\" 2>/dev/null; then\n    echo read-env\n    exit 9\nfi\nif cat \"" + root + "/.ssh/secret\" 2>/dev/null; then\n    echo read-ssh\n    exit 8\nfi\nif [ -n \"${ZHEX_CHECK_SECRET_TEST:-}\" ]; then\n    echo leaked-env\n    exit 7\nfi\nif [ \"$GOCACHE\" != \"/tmp/.cache/go-build\" ]; then\n    echo \"gocache=$GOCACHE\"\n    exit 6\nfi\necho ok > /tmp/probe.txt\n"
+    let cache-probe = "#!/bin/sh\nset -eu\nif [ \"$GOCACHE\" != \"" + cache + "\" ]; then\n    echo \"gocache=$GOCACHE\"\n    exit 6\nfi\necho ok > \"" + cache + "/file\"\n"
+    file.write(probe, work + "/probe.sh") try
+    file.write(cache-probe, work + "/cache.sh") try
+    copy-modules(root) try
+    let body = "use checks\n\nword main()\n    let first = checks.run([\"sh probe.sh\"], \"" + work + "\", 10000, checks.Rules(confine: true)) catch problem\n        console.fail(error.code(problem) + \": \" + error.message(problem))\n    if not first.passed\n        console.fail(first.failed + \"\\n\" + first.output)\n    let second = checks.run([\"sh cache.sh\"], \"" + work + "\", 10000, checks.Rules(confine: true, writable: [\"" + cache + "\"])) catch problem\n        console.fail(error.code(problem) + \": \" + error.message(problem))\n    if not second.passed\n        console.fail(second.failed + \"\\n\" + second.output)\n"
+    file.write(body, root + "/probe.zhex") try
+    let env-map: Map<String, String> = {"HOME": root, "ZHEX_CHECK_SECRET_TEST": "secret-value"}
+    let ran = process.run([zhex(), "run", root + "/probe.zhex"], process.ProcessOptions(workdir: root, env: env-map)) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    check.equal(file.read(cache + "/file") try, "ok\n")
+
+word copy-modules(root: String) -> Result<Unit, Error>
+    file.write(file.read(repo() try + "/checks.zhex") try, root + "/checks.zhex") try
+    file.write(file.read(repo() try + "/sandbox.zhex") try, root + "/sandbox.zhex") try
+    ok()
+
+word test-check-network-off-keeps-loopback()
+    let root = scratch() try
+    defer clean(root)
+    let work = root + "/work"
+    file.make-folder(work) try
+    let srv = start-server(root) try
+    defer stop(srv.child)
+    let port = text.slice(srv.address, text.length("http://127.0.0.1:"))
+    let script = "#!/bin/bash\nset -eu\nif (exec 3<>/dev/tcp/127.0.0.1/$1) 2>/dev/null; then\n    echo reached-outside\n    exit 9\nfi\n" + zhex() + " run " + repo() try + "/testdata/chat-server.zhex /tmp/port ok /tmp/log &\npid=$!\ntrap 'kill $pid 2>/dev/null || true' EXIT\ni=0\nwhile [ ! -s /tmp/port ] && [ $i -lt 100 ]; do\n    sleep 0.05\n    i=$((i + 1))\ndone\nport=$(cat /tmp/port)\nexec 3<>/dev/tcp/127.0.0.1/$port\n"
+    file.write(script, work + "/net.sh") try
+    let rules = checks.Rules(confine: true, network: false)
+    let verdict = checks.run(["bash net.sh " + port], work, 10_000, rules) try
+    check.true(verdict.passed, verdict.summary + "\n" + verdict.output)
+
+word test-confined-check-under-tmp-keeps-parent-read-only()
+    let root = sh(["mktemp", "-d"], ".") try
+    defer clean(root)
+    let work = root + "/work"
+    file.make-folder(work) try
+    let script = "#!/bin/sh\nif echo no > \"" + root + "/outside.txt\" 2>/dev/null; then\n    echo wrote-outside\n    exit 9\nfi\n"
+    file.write(script, work + "/run.sh") try
+    let verdict = checks.run(["sh run.sh"], work, 10_000, checks.Rules(confine: true)) try
+    check.true(verdict.passed, verdict.summary + "\n" + verdict.output)
+    check.false(file.exists(root + "/outside.txt"), "the parent of a worktree under /tmp is read-only")
+
+word test-confined-check-git-stays-read-only()
+    let root = scratch() try
+    defer clean(root)
+    file.make-folder(root + "/main") try
+    sh(["git", "init", "-q"], root + "/main") try
+    sh(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "start"], root + "/main") try
+    sh(["git", "worktree", "add", "-q", "../work"], root + "/main") try
+    let work = root + "/work"
+    let before = file.read(work + "/.git") try
+    let rules = checks.Rules(confine: true)
+    let verdict = checks.run(["git -c user.name=t -c user.email=t@example.invalid commit --allow-empty -m check"], work, 10_000, rules) try
+    check.false(verdict.passed, verdict.summary)
+    check.true(text.index-of(verdict.failed, "failed with exit status") >= 0, verdict.failed)
+    check.true(text.index-of(verdict.failed, "(confined)") >= 0, verdict.failed)
+    check.true(text.index-of(verdict.output, "fatal") >= 0 or text.index-of(verdict.output, "Read-only") >= 0, verdict.output)
+    check.equal(file.read(work + "/.git") try, before)

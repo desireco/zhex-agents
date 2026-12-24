@@ -107,3 +107,42 @@ word test-zhex-task-settings-are-checked()
     check.equal(job.confine, "on")
     check.equal(job.permissions, "allow-once")
     task.check-ready(job) try
+
+word test-check-fields-and-defaults()
+    let plain = task.parse(sample) try
+    check.equal(plain.check-confine, "off")
+    check.equal(plain.check-writable, "")
+    check.equal(plain.check-network, "on")
+    let off = task.parse(_zhex) try
+    check.equal(off.check-confine, "off")
+    let on = task.parse(text.replace(_zhex, "confine: off\n", "")) try
+    check.equal(on.check-confine, "on")
+    let explicit = task.parse(text.replace(_zhex, "confine: off\n", "check-confine: on\n")) try
+    check.equal(explicit.check-confine, "on")
+    task.check-ready(explicit) try
+    let opencode = "---\nstatus: next\nagent: opencode\nworkdir: /w\ncheck-confine: on\n---\n\nDo it.\n"
+    let oc = task.parse(opencode) try
+    check.equal(oc.check-confine, "on")
+    task.check-ready(oc) try
+    let fields = "---\nstatus: next\nagent: opencode\nworkdir: /w\ncheck-writable: /tmp/a ~/b\ncheck-network: off\n---\n\nDo it.\n"
+    let configured = task.parse(fields) try
+    check.equal(configured.check-writable, "/tmp/a ~/b")
+    check.equal(configured.check-network, "off")
+    task.check-ready(configured) try
+    check.equal(task.unknown-fields(fields) try, [])
+
+word test-check-settings-are-checked()
+    check-fails("---\nstatus: next\nagent: opencode\nworkdir: /w\ncheck-confine: maybe\n---\n\nDo it.\n", "check-confine must be on or off")
+    check-fails("---\nstatus: next\nagent: opencode\nworkdir: /w\ncheck-network: maybe\n---\n\nDo it.\n", "check-network must be on or off")
+    check-fails("---\nstatus: next\nagent: opencode\nworkdir: /w\ncheck-writable: relative\n---\n\nDo it.\n", "check-writable")
+    check-fails("---\nstatus: next\nagent: opencode\nworkdir: /w\ncheck-writable: ~bob\n---\n\nDo it.\n", "check-writable")
+
+word test-check-writable-folders()
+    check.equal(task.check-writable-folders("/a /b") try, ["/a", "/b"])
+    check.equal(list.length(task.check-writable-folders("") try), 0)
+    let home = match env.get("HOME")
+        case Option.Some(value)
+            value
+        case Option.None
+            "/home"
+    check.equal(task.check-writable-folders("~/cache /tmp/x") try, [file.join(home, "cache"), "/tmp/x"])
