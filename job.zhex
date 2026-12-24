@@ -15,6 +15,7 @@ type Job = record
     thinking: String = ""
     permissions: String = task.default-permissions
     step-limit: Int = task.default-step-limit
+    machine: String = ""
 
 ## The status, reason and last 2,000 characters of the reply.
 type End = record
@@ -40,13 +41,16 @@ word _body(work: Job) -> String
     text.trim(text.join(lines, "\n"))
 
 word _settings(work: Job) -> Map<String, String>
-    {
+    let fields: Map<String, String> = {
         "agent": task.quoted(work.agent) try,
         "model": task.quoted(work.model) try,
         "thinking": task.quoted(work.thinking) try,
         "permissions": task.quoted(work.permissions) try,
         "step-limit": int.to-string(work.step-limit)
     }
+    if work.machine != ""
+        map.put(fields, "machine", task.quoted(work.machine) try)
+    fields
 
 const _feedback = "\n\n## Feedback\n\n> "
 
@@ -61,10 +65,10 @@ word _matches(saved: String, body: String) -> Bool
             return false
     true
 
-word _check(path: String, contents: String, workdir: String, body: String, who: String) -> task.Task
+word _check(path: String, contents: String, workdir: String, body: String, who: String, machine: String) -> task.Task
     let saved = task.parse(contents) try
-    if saved.workdir != workdir or not _matches(saved.body, body)
-        return err(error.new("job-mismatch", path + " has a different instruction, checks or workdir"))
+    if saved.workdir != workdir or saved.machine != machine or not _matches(saved.body, body)
+        return err(error.new("job-mismatch", path + " has a different instruction, checks, workdir or machine"))
     if saved.session != "" and saved.agent != who
         return err(error.new("job-mismatch", path + " has a session with a different agent"))
     if not list.contains(["next", "building", "review", "blocked"], saved.status)
@@ -89,7 +93,11 @@ word _findings(saved: task.Task, body: String, words: String) -> String
     separator + text.replace(words, "\n", "\n> ") + "\n"
 
 # Resolve relative paths before deciding whether a saved job belongs to this tree.
-word _tree(path: String, folder: String) -> String
+word _tree(path: String, folder: String, machine: String) -> String
+    if machine != ""
+        if folder == ""
+            return err(error.new("job-invalid", "the task has no workdir"))
+        return file.join(folder, ".")
     task.worktree(folder) catch problem
         if file.exists(path) and error.code(problem) != "cancelled"
             return err(error.wrap("job-mismatch", path + ": " + error.message(problem), problem))
@@ -107,13 +115,13 @@ word _new(path: String, work: Job, tree: String, body: String) -> _File
 word _prepare(context: agent.Context, item: agent.Item, work: Job, feedback: String = "") -> _File
     let path = _path(context, item, work) try
     let body = _body(work) try
-    let tree = _tree(path, work.workdir) try
+    let tree = _tree(path, work.workdir, work.machine) try
     if not file.exists(path)
         if feedback != ""
             return err(error.new("job-again", "no such job " + path))
         return _new(path, work, tree, body) try
     let original = file.read(path) try
-    let saved = _check(path, original, tree, body, work.agent) try
+    let saved = _check(path, original, tree, body, work.agent, work.machine) try
     if feedback == "" and _finished(saved)
         return _File(path, body, saved)
     let fields = _settings(work) try
@@ -140,7 +148,7 @@ word _save(entry: _File) -> Unit
     task.replace-file(entry.path, entry.updated) try
 
 word _after(entry: _File) -> task.Task
-    _check(entry.path, file.read(entry.path) try, entry.saved.workdir, entry.body, entry.saved.agent) try
+    _check(entry.path, file.read(entry.path) try, entry.saved.workdir, entry.body, entry.saved.agent, entry.saved.machine) try
 
 word _finished(saved: task.Task) -> Bool
     saved.status == "review" or saved.status == "blocked"

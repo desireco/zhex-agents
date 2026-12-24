@@ -3,6 +3,7 @@
 # after every step.
 
 use checks
+use doctor
 use endpoint
 use executor
 use harness
@@ -50,6 +51,7 @@ word _run(path: String, given: Option<executor.Executor>, on-write: (String) -> 
         console.err("note: the runner does not use the field \"" + name + "\"")
     task.check-ready(job) try
     if job.machine != ""
+        doctor.check(job) try
         let ended = remote.run-machine(path, job, contents) try
         return Outcome(ended.status, ended.reason)
     let folder = task.worktree(job.workdir) try

@@ -94,12 +94,17 @@ word write-standin(root: String, remote-home: String) -> String
         "rpid=$!",
         "cat <&0 > \"$tmp/in\" &",
         "a=$!",
-        "cat < \"$tmp/out\" &",
+        "if [ -f '" + root + "/slow' ]; then",
+        "    ( while IFS= read -r line; do printf '%s\\n' \"$line\"; sleep 0.05; done ) < \"$tmp/out\" &",
+        "else",
+        "    cat < \"$tmp/out\" &",
+        "fi",
         "b=$!",
         "wait \"$rpid\"",
         "status=$?",
-        "kill \"$a\" \"$b\" 2>/dev/null || true",
-        "wait \"$a\" \"$b\" 2>/dev/null || true",
+        "wait \"$b\" 2>/dev/null || true",
+        "kill \"$a\" 2>/dev/null || true",
+        "wait \"$a\" 2>/dev/null || true",
         "rm -rf \"$tmp\"",
         "exit \"$status\""
     ]
@@ -455,4 +460,81 @@ word test-many-same-worktree-on-a-machine()
     check.equal(field(a, "status"), "review")
     check.equal(field(b, "status"), "review")
     check.true(text.index-of(ran.stdout, "end a.md") < text.index-of(ran.stdout, "start b.md"), ran.stdout)
+    wait-no-processes(root, 5000) try
+
+word test-long-state-with-busy-log()
+    let root = scratch() try
+    defer clean(root)
+    let remote-home = make-remote-home(root) try
+    let binary = compile-runner(root) try
+    install-remote(binary, remote-home) try
+    let _ssh = write-standin(root, remote-home) try
+    make-worktree(root) try
+    copy-agent(root) try
+    let long = "true" + text.repeat(" ", 600_000) + "end"
+    let ends = "\n## Done when\n\n- " + long + "\n"
+    let path = write-task(root + "/task.md", root, "long", "", ends) try
+    file.write("", root + "/slow") try
+    let ran = run-task(root, path) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    check.equal(field(path, "status"), "review")
+    check.equal(field(path, "attempts"), "1")
+    let saved = task.parse(file.read(path) try) try
+    check.equal(text.length(saved.reply), 2000)
+    check.true(text.index-of(saved.reply, "aaa") >= 0)
+    wait-no-processes(root, 5000) try
+
+word test-login-shell-finds-the-agent()
+    let root = scratch() try
+    defer clean(root)
+    let remote-home = make-remote-home(root) try
+    let binary = compile-runner(root) try
+    install-remote(binary, remote-home) try
+    let _ssh = write-standin(root, remote-home) try
+    make-worktree(root) try
+    copy-agent(root) try
+    let bindir = root + "/bin"
+    file.make-folder(bindir) try
+    let login-agent = bindir + "/login-agent"
+    file.write("#!/bin/sh\nexec " + zhex() + " run " + root + "/agent.zhex\n", login-agent) try
+    file.set-mode(login-agent, 0o755) try
+    file.write("export PATH=\"" + bindir + ":$PATH\"\necho LOGIN-STDOUT-NOISE\necho LOGIN-STDERR-NOISE >&2\n", remote-home + "/.bash_profile") try
+    let env-map: Map<String, String> = {"ZHEX_SSH": root + "/ssh.sh"}
+    let doctor = process.run([binary, "doctor", "--machine", "sidian"], process.ProcessOptions(env: env-map)) try
+    check.equal(doctor.exit-code, 0, doctor.stderr)
+    let facts = json.parse(text.trim(doctor.stdout)) try
+    check.equal(json.int(facts, "version") try, remote.protocol)
+    check.false(text.index-of(doctor.stdout, "LOGIN-STDOUT-NOISE") >= 0, doctor.stdout)
+    let path = root + "/task.md"
+    file.write(task-text(root, "login-agent --acp", root + "/work", "", "done", "\n## Done when\n\n- true\n"), path) try
+    let ran = run-task(root, path) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    check.equal(field(path, "status"), "review")
+    wait-no-processes(root, 5000) try
+
+const _job-probe = "use agent\nuse job\nuse scripted\n\nword main()\n    let home = console.arg(0) catch \".\"\n    let tree = console.arg(1) catch \".\"\n    let worker = console.arg(2) catch \"\"\n    let context = agent.Context(scripted.new([], []), \"\", home)\n    let work = job.Job(name: \"build\", instruction: \"script: done\", checks: [\"true\"], workdir: tree, agent: worker, machine: \"sidian\")\n    let end = job.run(context, agent.Item(1, \"ship\"), work) catch problem\n        console.fail(error.code(problem) + \": \" + error.message(problem))\n    print(end.status)\n"
+
+word test-a-job-on-a-machine()
+    let root = scratch() try
+    defer clean(root)
+    let remote-home = make-remote-home(root) try
+    let binary = compile-runner(root) try
+    install-remote(binary, remote-home) try
+    let _ssh = write-standin(root, remote-home) try
+    make-worktree(root) try
+    sh(["sh", "testdata/stage-editor.sh", root], ".") try
+    file.write(file.read(repo() try + "/testdata/scripted-agent.zhex") try, root + "/scripted-agent.zhex") try
+    file.write(_job-probe, root + "/jobprobe.zhex") try
+    let worker = zhex() + " run " + root + "/scripted-agent.zhex"
+    let env-map: Map<String, String> = {"ZHEX_SSH": root + "/ssh.sh"}
+    let ran = process.run([zhex(), "run", root + "/jobprobe.zhex", root, root + "/work", worker], process.ProcessOptions(workdir: root, env: env-map, timeout-ms: 30_000)) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    check.equal(text.trim(ran.stdout), "review")
+    let saved = task.parse(file.read(root + "/jobs/1-build.md") try) try
+    check.equal(saved.machine, "sidian")
+    check.equal(saved.status, "review")
+    let copies = [name for name in file.list(remote-home + "/.zhex-agents/remote") try if text.ends-with(name, ".md")]
+    check.equal(list.length(copies), 1)
+    let sent = file.read(remote-home + "/.zhex-agents/remote/" + copies[0]) try
+    check.false(text.index-of(sent, "machine:") >= 0, "the remote copy has no machine field")
     wait-no-processes(root, 5000) try

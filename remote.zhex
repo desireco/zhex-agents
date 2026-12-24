@@ -2,7 +2,6 @@
 # runs there as `runner remote`. The task and all paths travel over standard
 # input as JSON; the remote shell gets only a fixed command.
 
-use known
 use std/process
 use task
 
@@ -10,16 +9,14 @@ use task
 ## the two sides unable to understand each other.
 const protocol = 1
 
+const _mark = "\x1e"
+
 ## How a remote run ended: the task's status and reason, or an error.
 type Ended = record
     status: String
     reason: String = ""
     error-code: String = ""
     error-message: String = ""
-
-type _Self = record
-    path: String
-    compiled: Bool
 
 word _allowed(s: String) -> Bool
     for i in range(0, text.length(s))
@@ -45,6 +42,12 @@ word valid-host(host: String) -> Bool
         return false
     true
 
+## Fail with machine-invalid unless host is a valid host name.
+word check-host(host: String) -> Result<Unit, Error>
+    if valid-host(host)
+        return ok()
+    return err(error.new("machine-invalid", "machine \"" + host + "\" is not a host name; use letters, digits, dots, hyphens and underscores, with an optional user before @"))
+
 word _secret-name(name: String) -> Bool
     let low = text.lower(name)
     for part in ["key", "token", "secret", "password", "credential"]
@@ -52,7 +55,8 @@ word _secret-name(name: String) -> Bool
             return true
     false
 
-word _ssh-env() -> Map<String, String>
+## The environment for an ssh child: the owner's variables without secrets.
+word ssh-env() -> Map<String, String>
     let out: Map<String, String> = {}
     for key, value in env.all()
         if not _secret-name(key)
@@ -69,20 +73,16 @@ word _ssh-program() -> String
         case Option.None
             "ssh"
 
-word _ssh-argv(host: String, command: String) -> List<String>
+## The ssh arguments for host and a fixed command.
+word ssh-argv(host: String, command: String) -> List<String>
     [_ssh-program(), "-T", "-o", "BatchMode=yes", "-o", "ConnectTimeout=10", "-o", "StrictHostKeyChecking=yes", host, command]
 
-word _doctor-command(request: Bool) -> String
-    let extra = if request
-        " --request"
-    else
-        ""
-    let script = text.join([
-        "r=\"$HOME/.zhex-agents/bin/runner\"",
-        "if [ ! -x \"$r\" ]; then printf \"runner missing: %s\\n\" \"$r\" >&2; exit 127; fi",
-        "exec \"$r\" doctor" + extra
-    ], "\n")
-    "sh -c '" + script + "'"
+## Run script from a login shell of the owner, with login output kept off
+## standard output. bash -l is used when there is a bash.
+word login-command(script: String) -> String
+    let body = "exec 1>&3\n" + script
+    let quoted = "\"$b\" -l -c '" + body + "' 3>&1 1>&2"
+    "if [ -x /bin/bash ]; then b=/bin/bash; else b=$(command -v bash 2>/dev/null); fi; if [ -n \"$b\" ]; then exec " + quoted + "; else exec sh -c '" + script + "'; fi"
 
 word _remote-command() -> String
     let script = text.join([
@@ -97,7 +97,7 @@ word _remote-command() -> String
         "mkfifo -m 600 \"$f\" || exit 1",
         "mkfifo -m 600 \"$g\" || { rm -f \"$f\"; exit 1; }",
         "\"$r\" remote-log < \"$f\" & lp=$!",
-        "ZHEX_REMOTE_ACK=1 setsid \"$r\" remote < \"$g\" 2>\"$f\" & pid=$!",
+        "ZHEX_REMOTE_ACK=1 setsid \"$r\" remote < \"$g\" > \"$f\" 2>&1 & pid=$!",
         "cat <&0 > \"$g\" & cp=$!",
         "while kill -0 \"$pid\" 2>/dev/null && kill -0 \"$cp\" 2>/dev/null; do sleep 0.02; done",
         "if kill -0 \"$pid\" 2>/dev/null; then",
@@ -118,21 +118,7 @@ word _remote-command() -> String
         "wait \"$cp\" 2>/dev/null || true",
         "rm -f \"$f\" \"$g\""
     ], "\n")
-    "sh -c '" + script + "'"
-
-word _install-command() -> String
-    let script = text.join([
-        "set -eu",
-        "d=\"$HOME/.zhex-agents/bin\"",
-        "mkdir -p \"$d\"",
-        "chmod 700 \"$HOME/.zhex-agents\" \"$d\" 2>/dev/null || true",
-        "f=\"$d/runner.next\"",
-        "umask 077",
-        "cat > \"$f\"",
-        "chmod 700 \"$f\"",
-        "mv -f \"$f\" \"$d/runner\""
-    ], "\n")
-    "sh -c '" + script + "'"
+    login-command(script)
 
 word _field-name(line: String) -> String
     let colon = text.index-of(line, ":")
@@ -181,7 +167,8 @@ word _task-id(path: String) -> String
     let full = _full-path(path) try
     encoding.hex-encode(hash.sha256(bytes.from-utf8(_machine-name() + "\n" + full)))
 
-word _ssh-failure(host: String, result: process.ProcessResult) -> Error
+## Name the failure of an ssh doctor or install from its exit status and error.
+word ssh-failure(host: String, result: process.ProcessResult) -> Error
     let detail = text.trim(result.stderr)
     if result.exit-code == 127 or text.index-of(detail, "runner missing") >= 0
         return error.new("machine-missing", "the machine " + host + " has no runner at ~/.zhex-agents/bin/runner; install it with runner machine install " + host)
@@ -190,65 +177,13 @@ word _ssh-failure(host: String, result: process.ProcessResult) -> Error
     let lines = text.split(detail, "\n")
     error.new("machine-unreachable", "cannot reach " + host + ": " + text.trim(lines[-1]))
 
-word _text-field(value: Json) -> Option<String>
+## The text of a JSON string, or none for any other JSON value.
+word text-field(value: Json) -> Option<String>
     match value
         case Json.Text(shown)
             Option.Some(shown)
         case _
             Option.None
-
-word _add-missing(out: List<String>, item: Json) -> Unit
-    match _text-field(item)
-        case Option.Some(shown)
-            if shown != ""
-                list.append(out, shown)
-        case Option.None
-            pass
-
-word _missing-from(value: Json) -> List<String>
-    let out: List<String> = []
-    match value
-        case Json.List(items)
-            for item in items
-                _add-missing(out, item)
-        case _
-            pass
-    out
-
-word _missing-field(doc: Json) -> List<String>
-    match json.field(doc, "missing")
-        case Option.Some(value)
-            _missing-from(value)
-        case Option.None
-            []
-
-word _check(job: task.Task) -> Result<Unit, Error>
-    let request = Json.Object({
-        "agent": Json.Text(job.agent),
-        "workdir": Json.Text(job.workdir),
-        "confine": Json.Text(job.confine)
-    })
-    let input = json.encode(request) try + "\n"
-    let options = process.ProcessOptions(inherit-env: false, env: _ssh-env(), stdin: input, timeout-ms: 30_000)
-    let result = process.run(_ssh-argv(job.machine, _doctor-command(true)), options) catch problem
-        return err(error.new("machine-unreachable", "cannot reach " + job.machine + ": " + error.message(problem)))
-    if result.exit-code != 0
-        return err(_ssh-failure(job.machine, result))
-    let doc = json.parse(text.trim(result.stdout)) catch problem
-        return err(error.new("machine-unreachable", "the machine " + job.machine + " answered badly: " + error.message(problem)))
-    let missing: List<String> = []
-    let version = json.int(doc, "version") catch 0
-    if version != protocol
-        list.append(missing, "runner version " + version + " (this side uses " + protocol + "); fix it with runner machine install " + job.machine)
-    let git = json.bool(doc, "git") catch true
-    if not git and not list.contains(missing, "git is not installed")
-        list.append(missing, "git is not installed")
-    for shown in _missing-field(doc)
-        if not list.contains(missing, shown)
-            list.append(missing, shown)
-    if list.length(missing) > 0
-        return err(error.new("machine-missing", "the machine " + job.machine + " is missing: " + text.join(missing, "; ")))
-    ok()
 
 word _runner-fields() -> List<String>
     ["status", "reason", "reply", "checks", "session", "attempts"]
@@ -268,6 +203,15 @@ word _raw-field(contents: String, name: String) -> Option<String>
             return Option.Some(text.trim(text.slice(line, colon + 1)))
     Option.None
 
+word _protocol-line(line: String) -> String
+    match env.get("ZHEX_REMOTE_ACK")
+        case Option.Some(value)
+            if value != ""
+                return _mark + line
+        case Option.None
+            pass
+    line
+
 word _emit-state(copy: String, changed: String) -> Unit
     file.set-mode(copy, 0o600) catch problem
         pass
@@ -283,7 +227,7 @@ word _emit-state(copy: String, changed: String) -> Unit
                 pass
     let line = json.encode(Json.Object({"type": Json.Text("state"), "fields": Json.Object(fields)})) catch ""
     if line != ""
-        print(line)
+        print(_protocol-line(line))
         _wait-ack()
 
 word _ack-line() -> String
@@ -310,7 +254,7 @@ word _end-json(ended: Ended) -> String
 word _put-field(out: Map<String, String>, name: String, value: Json) -> Unit
     if not list.contains(_runner-fields(), name)
         return
-    match _text-field(value)
+    match text-field(value)
         case Option.Some(shown)
             map.put(out, name, shown)
         case Option.None
@@ -426,17 +370,15 @@ word _close-child(child: Proc) -> Unit
     proc.kill(child)
     pass
 
-## Run the task at path on its machine. It checks the machine with doctor
-## before the claim, sends the task without its machine field over one ssh
-## connection, and writes the runner's fields back as states arrive.
+## Run the task at path on its machine. It sends the task without its machine
+## field over one ssh connection, and writes the runner's fields back as states
+## arrive. The machine is checked with doctor before this is called.
 word run-machine(path: String, job: task.Task, contents: String) -> Ended
-    if not valid-host(job.machine)
-        return err(error.new("machine-invalid", "machine \"" + job.machine + "\" is not a host name; use letters, digits, dots, hyphens and underscores, with an optional user before @"))
-    _check(job) try
+    check-host(job.machine) try
     let id = _task-id(path) try
     let sent = _without-machine(contents)
     let request = json.encode(Json.Object({"id": Json.Text(id), "task": Json.Text(sent)})) try
-    let child = proc.spawn(_ssh-argv(job.machine, _remote-command()), ".", false, _ssh-env(), "inherit") catch problem
+    let child = proc.spawn(ssh-argv(job.machine, _remote-command()), ".", false, ssh-env(), "inherit") catch problem
         return err(error.new("machine-unreachable", "cannot reach " + job.machine + ": " + error.message(problem)))
     defer _close-child(child)
     proc.write-line(child, request) catch problem
@@ -464,7 +406,7 @@ word _home() -> String
     return err(error.new("remote", "set HOME for the remote runner"))
 
 ## The remote side: read one JSON line with the task text and an id, keep the
-## copy in ~/.zhex-agents/remote/<id>.md, run loop.zhex through run, and print
+## copy in ~/.zhex-agents/remote/<id>.md, run loop.zhex through run, and write
 ## one JSON object per line for each state, each log line, and the end.
 word remote-main(run: (String, (String) -> Unit) -> Ended) -> Result<Unit, Error>
     let line = read-line("") try
@@ -479,224 +421,22 @@ word remote-main(run: (String, (String) -> Unit) -> Ended) -> Result<Unit, Error
     file.write-private(task-text, copy) try
     let on-write = _emit-state(copy, _)
     let ended = run(copy, on-write)
-    print(_end-json(ended) try)
+    print(_protocol-line(_end-json(ended) try))
     ok()
 
-## Print each line from standard input as a JSON log object.
+word _log-json(line: String) -> String
+    json.encode(Json.Object({
+        "type": Json.Text("log"),
+        "stream": Json.Text("err"),
+        "text": Json.Text(line)
+    })) try
+
+## The one writer to the connection: pass marked protocol lines through and
+## wrap every other line as a JSON log object.
 word log-main() -> Result<Unit, Error>
     for line in console.lines()
-        let encoded = json.encode(Json.Object({
-            "type": Json.Text("log"),
-            "stream": Json.Text("err"),
-            "text": Json.Text(line)
-        })) try
-        print(encoded)
-    ok()
-
-word _program(argv: List<String>) -> String
-    if list.length(argv) == 0
-        return ""
-    if argv[0] != "env"
-        return argv[0]
-    var i = 1
-    while i < list.length(argv)
-        if text.index-of(argv[i], "=") < 0
-            return argv[i]
-        i = i + 1
-    ""
-
-word _executable(path: String) -> Bool
-    if not file.exists(path)
-        return false
-    let regular = process.run(["test", "-f", path], process.ProcessOptions(timeout-ms: 5000)) catch problem
-        return false
-    if regular.exit-code != 0
-        return false
-    let executable = process.run(["test", "-x", path], process.ProcessOptions(timeout-ms: 5000)) catch problem
-        return false
-    executable.exit-code == 0
-
-word _available(program: String, folder: String) -> Bool
-    if program == ""
-        return false
-    if text.index-of(program, "/") >= 0
-        let path = if text.starts-with(program, "/")
-            program
+        if text.starts-with(line, _mark)
+            print(text.slice(line, text.length(_mark)))
         else
-            file.join(folder, program)
-        return _executable(path)
-    let path-list = match env.get("PATH")
-        case Option.Some(value)
-            if value == ""
-                "/usr/bin:/bin"
-            else
-                value
-        case Option.None
-            "/usr/bin:/bin"
-    for dir in text.split(path-list, ":")
-        let base = if dir == ""
-            "."
-        else
-            dir
-        if _executable(file.join(base, program))
-            return true
-    false
-
-word _dotenv-has(name: String) -> Bool
-    let raw = file.read(".env") catch ""
-    for line in text.split(raw, "\n")
-        let trimmed = text.trim(text.replace(line, "\r", ""))
-        if trimmed == "" or text.starts-with(trimmed, "#")
-            continue
-        let at = text.index-of(trimmed, "=")
-        if at <= 0
-            continue
-        let key = text.trim(text.slice(trimmed, 0, at))
-        if key == name and text.trim(text.slice(trimmed, at + 1)) != ""
-            return true
-    false
-
-word _has-key() -> Bool
-    match env.get("OPENROUTER_API_KEY")
-        case Option.Some(value)
-            if text.trim(value) != ""
-                return true
-        case Option.None
-            pass
-    _dotenv-has("OPENROUTER_API_KEY")
-
-## What this machine has: the runner's protocol version, git, bwrap, and each
-## known agent's command and whether it is available.
-word facts() -> Json
-    let agents: Map<String, Json> = {}
-    let available: Map<String, Json> = {}
-    for name in known.names()
-        let command = known.command(name) catch []
-        let program = _program(command)
-        map.put(agents, name, Json.Text(text.join(command, " ")))
-        map.put(available, name, Json.Bool(_available(program, ".")))
-    Json.Object({
-        "version": Json.Number(int.to-string(protocol)),
-        "git": Json.Bool(_available("git", ".")),
-        "bwrap": Json.Bool(_available("bwrap", ".")),
-        "agents": Json.Object(agents),
-        "available": Json.Object(available)
-    })
-
-word _missing(request: Json, facts: Json) -> List<String>
-    let missing: List<String> = []
-    let git = json.bool(facts, "git") catch false
-    if not git
-        list.append(missing, "git is not installed")
-    let agent = json.text(request, "agent") catch ""
-    let workdir = json.text(request, "workdir") catch ""
-    let confine = json.text(request, "confine") catch "on"
-    var top = ""
-    if git
-        let found = task.worktree(workdir) catch problem
-            list.append(missing, "the worktree at " + workdir + " is not usable: " + error.message(problem))
-            ""
-        top = found
-    elif workdir == ""
-        list.append(missing, "the task has no workdir")
-    if agent == "zhex"
-        if not _has-key()
-            list.append(missing, "OPENROUTER_API_KEY is not set on the machine")
-        let bwrap = json.bool(facts, "bwrap") catch false
-        if confine != "off" and not bwrap
-            list.append(missing, "bwrap is not installed")
-    elif agent != ""
-        let command = known.command(agent) catch problem
-            list.append(missing, error.message(problem))
-            let none: List<String> = []
-            none
-        let program = _program(command)
-        if program != "" and not _available(program, top)
-            list.append(missing, "the agent command \"" + program + "\" is not found")
-    missing
-
-word _doctor-request() -> Result<Unit, Error>
-    let line = read-line("") try
-    let request = json.parse(line) try
-    let facts = facts()
-    let missing = _missing(request, facts)
-    match facts
-        case Json.Object(fields)
-            map.put(fields, "missing", Json.List([Json.Text(item) for item in missing]))
-        case _
-            pass
-    print(json.encode(facts) try)
-    ok()
-
-word _doctor-machine(host: String) -> Result<Unit, Error>
-    if not valid-host(host)
-        return err(error.new("machine-invalid", "machine \"" + host + "\" is not a host name; use letters, digits, dots, hyphens and underscores, with an optional user before @"))
-    let options = process.ProcessOptions(inherit-env: false, env: _ssh-env(), timeout-ms: 30_000)
-    let result = process.run(_ssh-argv(host, _doctor-command(false)), options) catch problem
-        return err(error.new("machine-unreachable", "cannot reach " + host + ": " + error.message(problem)))
-    if result.exit-code != 0
-        return err(_ssh-failure(host, result))
-    let doc = json.parse(text.trim(result.stdout)) catch problem
-        return err(error.new("machine-unreachable", "the machine " + host + " answered badly: " + error.message(problem)))
-    print(json.encode(doc) try)
-    ok()
-
-## Run the doctor command with its arguments: no argument prints this machine's
-## facts; --machine <host> prints another's; --request also checks a task's
-## agent and worktree from one JSON line on standard input.
-word doctor-command(args: List<String>) -> Result<Unit, Error>
-    if list.length(args) == 0
-        print(json.encode(facts()) try)
-        return ok()
-    if args[0] == "--machine" and list.length(args) == 2
-        _doctor-machine(args[1]) try
-        return ok()
-    if args[0] == "--request" and list.length(args) == 1
-        _doctor-request() try
-        return ok()
-    return err(error.new("usage", "doctor [--machine <host>]"))
-
-word _self() -> _Self
-    let command = "readlink /proc/$PPID/exe; tr '\\0' '\\n' < /proc/$PPID/cmdline | sed -n '2p;3p'"
-    let result = process.run(["sh", "-c", command], process.ProcessOptions(timeout-ms: 5000)) catch problem
-        return err(error.new("machine-install", "cannot find the running program: " + error.message(problem)))
-    if result.exit-code != 0 or text.trim(result.stdout) == ""
-        return err(error.new("machine-install", "cannot find the running program: " + text.trim(result.stderr)))
-    let lines = text.split(text.trim(result.stdout), "\n")
-    let path = text.trim(lines[0])
-    let first = if list.length(lines) > 1
-        text.trim(lines[1])
-    else
-        ""
-    let second = if list.length(lines) > 2
-        text.trim(lines[2])
-    else
-        ""
-    let compiled = not (first == "run" and text.ends-with(second, ".zhex"))
-    _Self(path, compiled)
-
-## Send the running program itself to ~/.zhex-agents/bin/runner on host. It
-## must be compiled; under zhex run it says to compile it first.
-word install-command(args: List<String>) -> Result<Unit, Error>
-    if list.length(args) != 2 or args[0] != "install"
-        return err(error.new("usage", "machine install <host>"))
-    let host = args[1]
-    if not valid-host(host)
-        return err(error.new("machine-invalid", "machine \"" + host + "\" is not a host name; use letters, digits, dots, hyphens and underscores, with an optional user before @"))
-    let self = _self() try
-    if not self.compiled
-        return err(error.new("machine-install", "compile the runner first: zhex compile --target=native -o <folder> runner.zhex, then run the compiled runner with machine install " + host))
-    let data = file.read-bytes(self.path) try
-    let child = proc.spawn(_ssh-argv(host, _install-command()), ".", false, _ssh-env(), "inherit") catch problem
-        return err(error.new("machine-unreachable", "cannot reach " + host + ": " + error.message(problem)))
-    defer proc.kill(child)
-    proc.write-bytes(child, data) catch problem
-        proc.close-stdin(child)
-        return err(error.new("machine-install", "cannot send the runner to " + host + ": " + error.message(problem)))
-    proc.close-stdin(child)
-    let code = proc.wait(child, 60_000) catch problem
-        return err(error.new("machine-install", "cannot install the runner on " + host + ": " + error.message(problem)))
-    if code != 0
-        return err(error.new("machine-install", "the install on " + host + " failed with exit status " + code))
-    print("installed runner " + protocol + " on " + host + " at ~/.zhex-agents/bin/runner")
+            print(_log-json(line) try)
     ok()

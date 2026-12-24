@@ -1,0 +1,235 @@
+# The doctor command: what a machine has, and the check before a remote claim.
+
+use known
+use remote
+use std/process
+use task
+
+word _doctor-command(request: Bool) -> String
+    let extra = if request
+        " --request"
+    else
+        ""
+    let script = text.join([
+        "r=\"$HOME/.zhex-agents/bin/runner\"",
+        "if [ ! -x \"$r\" ]; then printf \"runner missing: %s\\n\" \"$r\" >&2; exit 127; fi",
+        "exec \"$r\" doctor" + extra
+    ], "\n")
+    remote.login-command(script)
+
+word _add-missing(out: List<String>, item: Json) -> Unit
+    match remote.text-field(item)
+        case Option.Some(shown)
+            if shown != ""
+                list.append(out, shown)
+        case Option.None
+            pass
+
+word _missing-from(value: Json) -> List<String>
+    let out: List<String> = []
+    match value
+        case Json.List(items)
+            for item in items
+                _add-missing(out, item)
+        case _
+            pass
+    out
+
+word _missing-field(doc: Json) -> List<String>
+    match json.field(doc, "missing")
+        case Option.Some(value)
+            _missing-from(value)
+        case Option.None
+            []
+
+## Check what a machine has before a task is claimed. Name every missing piece.
+word check(job: task.Task) -> Result<Unit, Error>
+    remote.check-host(job.machine) try
+    let request = Json.Object({
+        "agent": Json.Text(job.agent),
+        "workdir": Json.Text(job.workdir),
+        "confine": Json.Text(job.confine)
+    })
+    let input = json.encode(request) try + "\n"
+    let options = process.ProcessOptions(inherit-env: false, env: remote.ssh-env(), stdin: input, timeout-ms: 30_000)
+    let result = process.run(remote.ssh-argv(job.machine, _doctor-command(true)), options) catch problem
+        return err(error.new("machine-unreachable", "cannot reach " + job.machine + ": " + error.message(problem)))
+    if result.exit-code != 0
+        return err(remote.ssh-failure(job.machine, result))
+    let doc = json.parse(text.trim(result.stdout)) catch problem
+        return err(error.new("machine-unreachable", "the machine " + job.machine + " answered badly: " + error.message(problem)))
+    let missing: List<String> = []
+    let version = json.int(doc, "version") catch 0
+    if version != remote.protocol
+        list.append(missing, "runner version " + version + " (this side uses " + remote.protocol + "); fix it with runner machine install " + job.machine)
+    let git = json.bool(doc, "git") catch true
+    if not git and not list.contains(missing, "git is not installed")
+        list.append(missing, "git is not installed")
+    for shown in _missing-field(doc)
+        if not list.contains(missing, shown)
+            list.append(missing, shown)
+    if list.length(missing) > 0
+        return err(error.new("machine-missing", "the machine " + job.machine + " is missing: " + text.join(missing, "; ")))
+    ok()
+
+word _program(argv: List<String>) -> String
+    if list.length(argv) == 0
+        return ""
+    if argv[0] != "env"
+        return argv[0]
+    var i = 1
+    while i < list.length(argv)
+        if text.index-of(argv[i], "=") < 0
+            return argv[i]
+        i = i + 1
+    ""
+
+word _executable(path: String) -> Bool
+    if not file.exists(path)
+        return false
+    let regular = process.run(["test", "-f", path], process.ProcessOptions(timeout-ms: 5000)) catch problem
+        return false
+    if regular.exit-code != 0
+        return false
+    let executable = process.run(["test", "-x", path], process.ProcessOptions(timeout-ms: 5000)) catch problem
+        return false
+    executable.exit-code == 0
+
+word _available(program: String, folder: String) -> Bool
+    if program == ""
+        return false
+    if text.index-of(program, "/") >= 0
+        let path = if text.starts-with(program, "/")
+            program
+        else
+            file.join(folder, program)
+        return _executable(path)
+    let path-list = match env.get("PATH")
+        case Option.Some(value)
+            if value == ""
+                "/usr/bin:/bin"
+            else
+                value
+        case Option.None
+            "/usr/bin:/bin"
+    for dir in text.split(path-list, ":")
+        let base = if dir == ""
+            "."
+        else
+            dir
+        if _executable(file.join(base, program))
+            return true
+    false
+
+word _dotenv-has(name: String) -> Bool
+    let raw = file.read(".env") catch ""
+    for line in text.split(raw, "\n")
+        let trimmed = text.trim(text.replace(line, "\r", ""))
+        if trimmed == "" or text.starts-with(trimmed, "#")
+            continue
+        let at = text.index-of(trimmed, "=")
+        if at <= 0
+            continue
+        let key = text.trim(text.slice(trimmed, 0, at))
+        if key == name and text.trim(text.slice(trimmed, at + 1)) != ""
+            return true
+    false
+
+word _has-key() -> Bool
+    match env.get("OPENROUTER_API_KEY")
+        case Option.Some(value)
+            if text.trim(value) != ""
+                return true
+        case Option.None
+            pass
+    _dotenv-has("OPENROUTER_API_KEY")
+
+## What this machine has: the runner's protocol version, git, bwrap, and each
+## known agent's command and whether it is available.
+word facts() -> Json
+    let agents: Map<String, Json> = {}
+    let available: Map<String, Json> = {}
+    for name in known.names()
+        let command = known.command(name) catch []
+        let program = _program(command)
+        map.put(agents, name, Json.Text(text.join(command, " ")))
+        map.put(available, name, Json.Bool(_available(program, ".")))
+    Json.Object({
+        "version": Json.Number(int.to-string(remote.protocol)),
+        "git": Json.Bool(_available("git", ".")),
+        "bwrap": Json.Bool(_available("bwrap", ".")),
+        "agents": Json.Object(agents),
+        "available": Json.Object(available)
+    })
+
+word _missing(request: Json, facts: Json) -> List<String>
+    let missing: List<String> = []
+    let git = json.bool(facts, "git") catch false
+    if not git
+        list.append(missing, "git is not installed")
+    let agent = json.text(request, "agent") catch ""
+    let workdir = json.text(request, "workdir") catch ""
+    let confine = json.text(request, "confine") catch "on"
+    var top = ""
+    if git
+        let found = task.worktree(workdir) catch problem
+            list.append(missing, "the worktree at " + workdir + " is not usable: " + error.message(problem))
+            ""
+        top = found
+    elif workdir == ""
+        list.append(missing, "the task has no workdir")
+    if agent == "zhex"
+        if not _has-key()
+            list.append(missing, "OPENROUTER_API_KEY is not set on the machine")
+        let bwrap = json.bool(facts, "bwrap") catch false
+        if confine != "off" and not bwrap
+            list.append(missing, "bwrap is not installed")
+    elif agent != ""
+        let command = known.command(agent) catch problem
+            list.append(missing, error.message(problem))
+            let none: List<String> = []
+            none
+        let program = _program(command)
+        if program != "" and not _available(program, top)
+            list.append(missing, "the agent command \"" + program + "\" is not found")
+    missing
+
+word _doctor-request() -> Result<Unit, Error>
+    let line = read-line("") try
+    let request = json.parse(line) try
+    let facts = facts()
+    let missing = _missing(request, facts)
+    match facts
+        case Json.Object(fields)
+            map.put(fields, "missing", Json.List([Json.Text(item) for item in missing]))
+        case _
+            pass
+    print(json.encode(facts) try)
+    ok()
+
+word _doctor-machine(host: String) -> Result<Unit, Error>
+    remote.check-host(host) try
+    let options = process.ProcessOptions(inherit-env: false, env: remote.ssh-env(), timeout-ms: 30_000)
+    let result = process.run(remote.ssh-argv(host, _doctor-command(false)), options) catch problem
+        return err(error.new("machine-unreachable", "cannot reach " + host + ": " + error.message(problem)))
+    if result.exit-code != 0
+        return err(remote.ssh-failure(host, result))
+    let doc = json.parse(text.trim(result.stdout)) catch problem
+        return err(error.new("machine-unreachable", "the machine " + host + " answered badly: " + error.message(problem)))
+    print(json.encode(doc) try)
+    ok()
+
+## Run the doctor command with its arguments: no argument prints this machine's
+## facts; --machine <host> prints another's; --request also checks a task's
+## agent and worktree from one JSON line on standard input.
+word command(args: List<String>) -> Result<Unit, Error>
+    if list.length(args) == 0
+        print(json.encode(facts()) try)
+        return ok()
+    if args[0] == "--machine" and list.length(args) == 2
+        _doctor-machine(args[1]) try
+        return ok()
+    if args[0] == "--request" and list.length(args) == 1
+        _doctor-request() try
+        return ok()
+    return err(error.new("usage", "doctor [--machine <host>]"))

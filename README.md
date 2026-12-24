@@ -66,11 +66,11 @@ word build(context: agent.Context, state: agent.State, item: agent.Item) -> Resu
     ok(agent.Step(state, end.reply))
 ```
 
-A job has a `name`, `instruction`, list of `checks` and `workdir`. Its `agent`, `model`, `thinking`, `permissions` and `step-limit` have the same defaults as a task file. Put the commands in `checks`. The runner sends failures back to the builder with the output. The job's step limit counts turns of the builder.
+A job has a `name`, `instruction`, list of `checks` and `workdir`. Its `agent`, `model`, `thinking`, `permissions`, `step-limit` and `machine` have the same defaults as a task file. Put the commands in `checks`. The runner sends failures back to the builder with the output. The job's step limit counts turns of the builder. A job with a `machine` runs on that machine.
 
 `job.run` writes an ordinary task file in the agent's home at `jobs/<item id>-<name>.md` and runs it in the current process. The result has `status`, `reason` and `reply`, the last 2,000 characters of the answer. A task in `review` passed its checks. A `blocked` task needs an answer. A run that could not go on returns `building`. Returning an error from the step leaves the item ready to try again.
 
-Keep the item id and job name the same on a retry. The task file stores the full path to the top of the linked worktree. You can name any folder in that worktree. Changing the worktree, instruction or checks under the same name is an error.
+Keep the item id and job name the same on a retry. The task file stores the full path to the top of the linked worktree. You can name any folder in that worktree. Changing the worktree, instruction, checks or machine under the same name is an error.
 
 A job in `building` continues its session. One in `review` or `blocked` returns its saved result. To send it back, call `job.again(context, item, work, words) try`. It adds the words as quoted feedback and runs the task again in the same session.
 
@@ -183,6 +183,8 @@ Put `machine: sidian` in the task file. The value is a host name as `ssh` knows 
 The task file at home is the one that counts. Before the claim, the runner connects once and checks the machine with `runner doctor`. If the runner is missing or has a different protocol version, git, the agent's command or the worktree is missing, or the machine cannot be reached, it names what is wrong and leaves the task untouched. Then one SSH connection carries the run. The far side keeps its copy in `~/.zhex-agents/remote/<id>.md`, readable only by its owner, and runs `loop.zhex` on it. The task sent there has no `machine` field. The state after each change comes back at once, and this side writes only the runner's own fields into the task file, so an edit you make during the run is kept. If you change the status away from `building`, the run there stops at the next change of state.
 
 The run uses your SSH configuration for names, keys and known hosts. It runs `ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes`, so it never asks for a password and never accepts an unknown host key. Set `ZHEX_SSH` to use another program in place of `ssh`.
+
+The runner and the doctor start from the owner's login shell, `bash -l` when it exists and `sh` otherwise, so the agent and `npx` are found where the owner has them. What the login prints goes to the log, not into the JSON.
 
 If the connection breaks, or you stop the run at home, the run there stops with its agent, and the task stays `building`. The next run continues the session there. No service is installed and nothing keeps running.
 
@@ -353,7 +355,9 @@ For the `zhex` agent, commands are confined by default, but that confinement is 
 - `THIRD_PARTY.md` — FreeHand's copyright and licence.
 - `scripted.zhex` — the scripted executor for tests.
 - `task.zhex` — reading and changing the task file.
-- `remote.zhex` — running a task on another machine, and the `runner remote`, `runner doctor` and `runner machine install` commands.
+- `remote.zhex` — both sides of a run on another machine.
+- `doctor.zhex` — what a machine has, and the check before a remote run.
+- `install.zhex` — sending the compiled runner to another machine.
 
 ## Keys
 
