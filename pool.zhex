@@ -9,6 +9,7 @@ type Item = record
     name: String
     worktree: String
     priority: Option<Int>
+    machine: String = ""
 
 type _Running = record
     item: Item
@@ -79,9 +80,14 @@ word _maybe-task(path: String, name: String) -> Option<Item>
 
 ## Group tasks by their worktree root. The runner reports a bad workdir.
 word item(path: String, job: task.Task) -> Item
-    let tree = task.worktree(job.workdir) catch problem
+    let tree = if job.machine == ""
+        task.worktree(job.workdir) catch problem
+            ""
+    elif job.workdir == ""
         ""
-    Item(path, file.base(path), tree, job.priority)
+    else
+        file.join(job.workdir, ".")
+    Item(path, file.base(path), tree, job.priority, job.machine)
 
 ## The ready task files in folder, in the order they should start.
 word select(folder: String) -> List<Item>
@@ -131,17 +137,24 @@ word _poll(running: _Running) -> _Poll
         case Option.None
             _Poll.Ended
 
-word _busy(running: List<_Running>, worktree: String) -> Bool
+word _same-tree(a: String, b: String, machine: String) -> Bool
+    if a == b
+        return true
+    if machine == ""
+        return false
+    text.starts-with(a, b + "/") or text.starts-with(b, a + "/")
+
+word _busy(running: List<_Running>, worktree: String, machine: String) -> Bool
     if worktree == ""
         return false
     for r in running
-        if r.item.worktree == worktree
+        if r.item.machine == machine and _same-tree(r.item.worktree, worktree, machine)
             return true
     false
 
 word _free-index(pending: List<Item>, running: List<_Running>) -> Int
     for i in range(0, list.length(pending))
-        if not _busy(running, pending[i].worktree)
+        if not _busy(running, pending[i].worktree, pending[i].machine)
             return i
     -1
 

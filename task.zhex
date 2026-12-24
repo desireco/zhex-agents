@@ -25,6 +25,7 @@ type Task = record
     model: String
     thinking: String
     workdir: String
+    machine: String
     permissions: String
     confine: String
     max-cost: String
@@ -47,7 +48,7 @@ type Parts = record
     body: String
 
 word _known() -> List<String>
-    ["id", "title", "status", "priority", "agent", "model", "thinking", "workdir", "permissions", "confine", "max-cost", "timeout-ms", "check-timeout-ms", "check-confine", "check-writable", "check-network", "step-limit", "session", "attempts", "reason", "reply", "checks"]
+    ["id", "title", "status", "priority", "agent", "model", "thinking", "workdir", "machine", "permissions", "confine", "max-cost", "timeout-ms", "check-timeout-ms", "check-confine", "check-writable", "check-network", "step-limit", "session", "attempts", "reason", "reply", "checks"]
 
 word _invalid(message: String) -> Error
     error.new("task-invalid", message)
@@ -65,6 +66,7 @@ word parse(contents: String) -> Task
         model: _get(fields, "model", ""),
         thinking: _get(fields, "thinking", ""),
         workdir: _get(fields, "workdir", ""),
+        machine: _get(fields, "machine", ""),
         permissions: _get(fields, "permissions", default-permissions),
         confine: confine,
         max-cost: _get(fields, "max-cost", "1.00"),
@@ -94,7 +96,7 @@ word check-ready(task: Task) -> Result<Unit, Error>
     if task.check-network != "on" and task.check-network != "off"
         return err(_invalid("check-network must be on or off, found \"" + task.check-network + "\""))
     let _folders = check-writable-folders(task.check-writable) try
-    if task.check-confine == "on" and not sandbox.available()
+    if task.machine == "" and task.check-confine == "on" and not sandbox.available()
         return err(error.new("not-confined", "bwrap is needed to confine checks; install bubblewrap or set check-confine to off"))
     if task.agent == "zhex"
         if task.model == ""

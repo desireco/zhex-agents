@@ -58,6 +58,7 @@ type _Plain = choice
     Failed(problem: Error)
 
 const _poll-ms = 10
+const _most-keys = 500
 const _line-limit = 67_108_864
 
 word _args() -> List<String>
@@ -521,6 +522,27 @@ word _read-worker(child: Proc) -> _Poll
         case Option.None
             _Poll.Ended
 
+# Wait a moment for a key, and then take all that are there, so that pasted
+# text appears at once.
+word _keys() -> List<String>
+    let keys: List<String> = []
+    var wait = _poll-ms
+    while list.length(keys) < _most-keys
+        match _key(wait)
+            case Option.Some(key)
+                list.append(keys, key)
+                wait = 0
+            case Option.None
+                break
+    keys
+
+word _key(wait-ms: Int) -> Option<String>
+    terminal.read-key(wait-ms) catch problem
+        if error.code(problem) == "cancelled"
+            Option.Some("\x03")
+        else
+            Option.None
+
 word _size() -> (cols: Int, rows: Int)
     let got = terminal.size() catch problem
         return (cols: 80, rows: 24)
@@ -560,18 +582,10 @@ word _screen(child: Proc, pid: String) -> Result<Unit, Error>
         if work-second != last-work-second
             last-work-second = work-second
             dirty = true
-        let key = terminal.read-key(_poll-ms) catch problem
-            if error.code(problem) == "cancelled"
-                Option.Some("\x03")
-            else
-                Option.None
-        match key
-            case Option.Some(k)
-                let (cols, rows) = _size()
-                _on-key(ui, k, child, pid, drawn, _width(cols), now-ms)
-                dirty = true
-            case Option.None
-                pass
+        for key in _keys()
+            let (cols, rows) = _size()
+            _on-key(ui, key, child, pid, drawn, _width(cols), now-ms)
+            dirty = true
         if ui.quit[0]
             break
         match _read-worker(child)

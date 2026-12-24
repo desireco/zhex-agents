@@ -145,6 +145,21 @@ word test-screen-typing-while-it-works()
     check.true(text.index-of(out, "waiting: second request") >= 0, out)
     check.true(text.index-of(out, "second-reply") >= 0, out)
 
+## Six hundred characters pasted at once are on the screen in a moment.
+word test-screen-pasted-text-appears-at-once()
+    let root = scratch() try
+    defer clean(root)
+    let project = _project(root) try
+    let worker = _worker(project)
+    let script = _replies(root, "paste", ["pasted-reply"])
+    let env-map = _env(root, worker, script)
+    let soon = Json.Object({"wait": Json.Text("PASTE-END"), "timeout": Json.Number("1500")})
+    let actions: List<Json> = [_wait(">"), _send(text.repeat("word ", 120) + "PASTE-END"), soon, _send("\r"), _wait("pasted-reply"), _send("/quit\r")]
+    let command = [zhex(), "run", repo() try + "/chat.zhex", "--", "--agent", worker]
+    let result = _pty(root, "paste", 80, 24, actions, command, project, env-map) try
+    check.false(json.bool(result, "timed_out") try, "the pasted text took too long")
+    check.equal(_exit(result), 0)
+
 word test-screen-narrow-window-and-long-reply()
     let root = scratch() try
     defer clean(root)
@@ -515,7 +530,7 @@ word test-screen-live-command-output()
     let actions: List<Json> = [
         _wait("context"),
         _send("script: tool-done\r"),
-        _wait("done"),
+        _wait("run tests  completed"),
         _send("/output\r"),
         _wait("all passed"),
         _send("/quit\r")

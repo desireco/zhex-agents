@@ -1,0 +1,66 @@
+# The machine install command: send the compiled runner to another machine.
+
+use remote
+use std/process
+
+type _Self = record
+    path: String
+    compiled: Bool
+
+word _install-command() -> String
+    let script = text.join([
+        "set -eu",
+        "d=\"$HOME/.zhex-agents/bin\"",
+        "mkdir -p \"$d\"",
+        "chmod 700 \"$HOME/.zhex-agents\" \"$d\" 2>/dev/null || true",
+        "f=\"$d/runner.next\"",
+        "umask 077",
+        "cat > \"$f\"",
+        "chmod 700 \"$f\"",
+        "mv -f \"$f\" \"$d/runner\""
+    ], "\n")
+    "sh -c '" + script + "'"
+
+word _self() -> _Self
+    let command = "readlink /proc/$PPID/exe; tr '\\0' '\\n' < /proc/$PPID/cmdline | sed -n '2p;3p'"
+    let result = process.run(["sh", "-c", command], process.ProcessOptions(timeout-ms: 5000)) catch problem
+        return err(error.new("machine-install", "cannot find the running program: " + error.message(problem)))
+    if result.exit-code != 0 or text.trim(result.stdout) == ""
+        return err(error.new("machine-install", "cannot find the running program: " + text.trim(result.stderr)))
+    let lines = text.split(text.trim(result.stdout), "\n")
+    let path = text.trim(lines[0])
+    let first = if list.length(lines) > 1
+        text.trim(lines[1])
+    else
+        ""
+    let second = if list.length(lines) > 2
+        text.trim(lines[2])
+    else
+        ""
+    let compiled = not (first == "run" and text.ends-with(second, ".zhex"))
+    _Self(path, compiled)
+
+## Send the running program itself to ~/.zhex-agents/bin/runner on host. It
+## must be compiled; under zhex run it says to compile it first.
+word command(args: List<String>) -> Result<Unit, Error>
+    if list.length(args) != 2 or args[0] != "install"
+        return err(error.new("usage", "machine install <host>"))
+    let host = args[1]
+    remote.check-host(host) try
+    let self = _self() try
+    if not self.compiled
+        return err(error.new("machine-install", "compile the runner first: zhex compile --target=native -o <folder> runner.zhex, then run the compiled runner with machine install " + host))
+    let data = file.read-bytes(self.path) try
+    let child = proc.spawn(remote.ssh-argv(host, _install-command()), ".", false, remote.ssh-env(), "inherit") catch problem
+        return err(error.new("machine-unreachable", "cannot reach " + host + ": " + error.message(problem)))
+    defer proc.kill(child)
+    proc.write-bytes(child, data) catch problem
+        proc.close-stdin(child)
+        return err(error.new("machine-install", "cannot send the runner to " + host + ": " + error.message(problem)))
+    proc.close-stdin(child)
+    let code = proc.wait(child, 60_000) catch problem
+        return err(error.new("machine-install", "cannot install the runner on " + host + ": " + error.message(problem)))
+    if code != 0
+        return err(error.new("machine-install", "the install on " + host + " failed with exit status " + code))
+    print("installed runner " + remote.protocol + " on " + host + " at ~/.zhex-agents/bin/runner")
+    ok()
