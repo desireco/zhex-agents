@@ -50,6 +50,9 @@ word _model(conn: acp.Conn) -> String
 word _thinking(conn: acp.Conn) -> String
     _state-text(conn, "thinking", _default-thinking)
 
+word _mode(conn: acp.Conn) -> String
+    _state-text(conn, "mode", "auto")
+
 word _values(values: List<String>) -> List<Json>
     [acp.config-value(value, value) for value in values]
 
@@ -58,7 +61,8 @@ word _options(conn: acp.Conn) -> List<Json>
     let thinking = _thinking(conn)
     let model-option = acp.config-option("llm", "Model", "model", model, _values(_models()))
     let thinking-option = acp.config-option("effort", "Thinking", "thought_level", thinking, _values(_levels(model)))
-    [model-option, thinking-option]
+    let mode-option = acp.config-option("permissions", "Mode", "mode", _mode(conn), _values(["auto", "careful"]))
+    [model-option, thinking-option, mode-option]
 
 word on-new(conn: acp.Conn, params: Json) -> acp.Reply
     map.put(conn.state, "model", Json.Text(_default-model))
@@ -72,6 +76,8 @@ word on-set-config-option(turn: acp.Turn, params: Json) -> acp.Reply
         if not list.contains(_models(), value)
             return acp.Reply.Failure(-32602, "model was not offered")
         map.put(turn.conn.state, "model", Json.Text(value))
+        # Another model takes the mode back to the agent's own, as real ones may.
+        map.put(turn.conn.state, "mode", Json.Text("auto"))
         let levels = _levels(value)
         if not list.contains(levels, _thinking(turn.conn))
             map.put(turn.conn.state, "thinking", Json.Text(levels[0]))
@@ -80,6 +86,9 @@ word on-set-config-option(turn: acp.Turn, params: Json) -> acp.Reply
         if not list.contains(_levels(_model(turn.conn)), value)
             return acp.Reply.Failure(-32602, "thinking was not offered")
         map.put(turn.conn.state, "thinking", Json.Text(value))
+        acp.Reply.Ok(acp.config-options-result(_options(turn.conn)))
+    elif config-id == "permissions"
+        map.put(turn.conn.state, "mode", Json.Text(value))
         acp.Reply.Ok(acp.config-options-result(_options(turn.conn)))
     else
         acp.Reply.Failure(-32602, "no such config option")
@@ -143,6 +152,8 @@ word on-prompt(turn: acp.Turn, params: Json) -> acp.Reply
         if ask(turn) == "no"
             return acp.Reply.Ok(acp.prompt-result("cancelled"))
         say(turn, "done")
+    elif order == "mode"
+        say(turn, _mode(turn.conn))
     elif order == "chatter"
         for n in range(0, 40)
             say(turn, "still going ")

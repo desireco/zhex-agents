@@ -259,6 +259,24 @@ word test-model-and-thinking-are-applied()
     check.equal((executor.say(second, "Continue", executor.choose("allow_once", _)) try).words, "two")
     executor.close(second)
 
+## The mode is set after the model, and again when a session is continued.
+word test-permission-mode()
+    let root = scratch() try
+    defer clean(root)
+    let who = live.new("scripted", scripted-argv() try, 10_000, "glm-latest", "high", executor.ignore(_), "careful")
+    let talk = executor.open(who, "", root) try
+    check.equal((executor.say(talk, "script: mode, mode, mode", executor.choose("allow_once", _)) try).words, "careful")
+    let id = talk.session
+    executor.close(talk)
+    let again = executor.open(who, id, root) try
+    check.equal((executor.say(again, "Continue", executor.choose("allow_once", _)) try).words, "careful")
+    executor.close(again)
+    let own = executor.open(live.new("scripted", scripted-argv() try, 10_000), id, root) try
+    check.equal((executor.say(own, "Continue", executor.choose("allow_once", _)) try).words, "auto")
+    executor.close(own)
+    let wrong = open-failure(live.new("scripted", scripted-argv() try, 10_000, "", "", executor.ignore(_), "reckless"), "", root)
+    check.equal(wrong.code, "mode-unknown")
+
 word test-thinking-level-depends-on-the-model()
     let root = scratch() try
     defer clean(root)

@@ -5,6 +5,8 @@
 # OpenCode writes outside its folder without asking, and Codex lets a reviewer
 # of its own approve that. The settings below make both ask the runner instead,
 # so the task's `permissions` decides.
+# Claude Code decides about permissions itself in its "auto" mode, so it is
+# started in the mode that edits in its folder and asks for the rest.
 # /tmp/opencode is OpenCode's own scratch folder, where it tries things out.
 
 use endpoint
@@ -19,6 +21,13 @@ word _known() -> Map<String, String>
         "claude": "npx -y @agentclientprotocol/claude-agent-acp@0.119.2",
         "pi": "npx -y pi-acp@0.0.36"
     }
+
+# The permission mode a known agent is put in; empty leaves its own.
+word _mode(agent: String) -> String
+    if agent == "claude"
+        "acceptEdits"
+    else
+        ""
 
 ## The names of the known agents, in order.
 word names() -> List<String>
@@ -47,7 +56,7 @@ word command(agent: String) -> List<String>
 ## > asks("pi")
 ## false
 word asks(agent: String) -> Bool
-    not list.contains(["claude", "pi"], agent)
+    agent != "pi"
 
 ## Choices for a known agent: the turn's time limit, the model and thinking
 ## level it should use, and a word that receives its events. Empty model and
@@ -65,7 +74,7 @@ type Choice = record
 word agent(name: String, options: Choice = Choice()) -> executor.Executor
     if name == "zhex"
         return _zhex(options) try
-    live.new(name, command(name) try, options.timeout-ms, options.model, options.thinking, options.events)
+    live.new(name, command(name) try, options.timeout-ms, options.model, options.thinking, options.events, _mode(name))
 
 word _zhex(options: Choice) -> executor.Executor
     if options.model == ""
