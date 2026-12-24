@@ -37,7 +37,7 @@ word _say(client: acp.Client, session: String, timeout-ms: Int, words: String, a
     if _overdue(watch)
         return err(_timeout("ran longer than", timeout-ms))
     if result.stop-reason == "cancelled" and list.length(watch.refused) > 0
-        return err(error.new("permission-refused", "the agent asked for a permission the task refuses: " + watch.refused[-1]))
+        return err(error.new("permission-refused", "the agent asked for a permission and was refused: " + watch.refused[-1]))
     if result.stop-reason != "end_turn"
         return err(error.new("turn-failed", "the turn ended with \"" + result.stop-reason + "\""))
     ok(executor.Reply(_tidy(buffer.to-text(watch.reply) try), "done", _tokens(result.usage)))

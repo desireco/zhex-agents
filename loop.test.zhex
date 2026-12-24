@@ -237,7 +237,7 @@ word test-refused-agent-that-stops-is-blocked()
     let path = given(root, "ask-or-stop, done") try
     let outcome = loop.run(path) try
     check.equal(outcome.status, "blocked")
-    check.equal(outcome.reason, "the agent asked for a permission the task refuses: write a file")
+    check.equal(outcome.reason, "the agent asked for a permission and was refused: write a file")
     check.equal(field(path, "session") try, "scripted-1")
 
 word test-long-reply-keeps-its-end()

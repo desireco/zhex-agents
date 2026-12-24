@@ -44,3 +44,13 @@ word say(talk: Talk, words: String, answer: (Question) -> String) -> Reply
 word close(talk: Talk) -> Unit
     let stop = talk.close
     stop("")
+
+## The first choice of a kind, such as "allow_once" or "reject_once", or "" when
+## the question offers none, which refuses it.
+## > choose("reject_once", Question("ok?", ["y", "n"], ["allow_once", "reject_once"]))
+## n
+word choose(kind: String, question: Question) -> String
+    for i in range(0, list.length(question.kinds))
+        if question.kinds[i] == kind and i < list.length(question.choices)
+            return question.choices[i]
+    ""

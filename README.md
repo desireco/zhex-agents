@@ -146,7 +146,7 @@ A conversation keeps its session id and stays open between turns. `say(words, an
 
 The session id is only text to the program that keeps it. A coding agent keeps the conversation itself; an endpoint has none, so our side stores it. An executor's failures use the runner's codes: `not-signed-in`, `turn-timeout`, `permission-refused` and `turn-failed`.
 
-`live.zhex` is the executor over the Agent Client Protocol. It is made from a name, a command and a time limit. `scripted.zhex` is an executor for tests.
+`known.agent("codex")` gives the executor for a known agent. `live.zhex` makes one from any command that speaks the Agent Client Protocol. `scripted.zhex` is an executor for tests.
 
 ## The checks
 

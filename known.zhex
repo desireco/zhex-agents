@@ -6,6 +6,9 @@
 # of its own approve that. The settings below make both ask the runner instead,
 # so the task's `permissions` decides.
 
+use executor
+use live
+
 word _known() -> Map<String, String>
     {
         "opencode": "env OPENCODE_CONFIG_CONTENT={\"permission\":{\"external_directory\":\"ask\"}} opencode acp",
@@ -31,6 +34,10 @@ word command(agent: String) -> List<String>
             _words(whole)
         case Option.None
             return err(error.new("task-invalid", "the runner knows no agent \"" + words[0] + "\"; use " + text.join(map.keys(_known()), ", ") + ", or give the whole command that starts it"))
+
+## An executor for a known agent, or for the whole command that starts one.
+word agent(name: String, timeout-ms: Int = 1_800_000) -> executor.Executor
+    live.new(name, command(name) try, timeout-ms)
 
 word _words(command: String) -> List<String>
     [part for part in text.split(command, " ") if part != ""]

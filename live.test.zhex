@@ -29,18 +29,12 @@ word scripted() -> executor.Executor
     let argv = [zhex(), "run", sh(["pwd"], ".") try + "/testdata/scripted-agent.zhex"]
     live.new("scripted", argv, 10_000)
 
-word pick(kind: String, question: executor.Question) -> String
-    for i in range(0, list.length(question.kinds))
-        if question.kinds[i] == kind
-            return question.choices[i]
-    ""
-
 word test-two-turns-then-reopen()
     let root = scratch() try
     defer clean(root)
     let who = scripted() try
     let talk = executor.open(who, "", root) try
-    let answer = pick("allow_once", _)
+    let answer = executor.choose("allow_once", _)
     check.equal((executor.say(talk, "script: one, two, three", answer) try).words, "one")
     check.equal((executor.say(talk, "Continue", answer) try).words, "two")
     check.equal(talk.session, "scripted-1")
@@ -69,7 +63,7 @@ word test-a-question-answered-each-way()
 word _record-question(root: String, kind: String, question: executor.Question) -> String
     file.write(question.words + "|" + text.join(question.choices, ",") + "|" + text.join(question.kinds, ","), root + "/asked") catch problem
         console.err(error.message(problem))
-    pick(kind, question)
+    executor.choose(kind, question)
 
 word test-a-refusal-that-stops-is-named()
     let root = scratch() try
@@ -77,7 +71,7 @@ word test-a-refusal-that-stops-is-named()
     let who = scripted() try
     let talk = executor.open(who, "", root) try
     defer executor.close(talk)
-    let no = pick("reject_once", _)
+    let no = executor.choose("reject_once", _)
     var code = ""
     var words = ""
     executor.say(talk, "script: ask-or-stop", no) catch problem

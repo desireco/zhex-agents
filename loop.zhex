@@ -5,7 +5,6 @@
 use checks
 use executor
 use known
-use live
 use task
 
 ## How a run ended: the task's status, and the reason when it is blocked.
@@ -38,12 +37,13 @@ word run(path: String) -> Outcome
     _steps(path, job, folder) try
 
 word _steps(path: String, job: task.Task, folder: String) -> Outcome
-    let who = live.new(job.agent, known.command(job.agent) try, job.timeout-ms)
+    let who = known.agent(job.agent, job.timeout-ms) try
     let talk = executor.open(who, job.session, folder) try
     defer executor.close(talk)
     if talk.session != job.session
         _write(path, {"session": talk.session}) try
-    let reply-to = answer(job.permissions, _)
+    let kind = answer-kind(job.permissions)
+    let reply-to = executor.choose(kind, _)
     let conditions = checks.conditions(job.body)
     var words = job.body
     var failed = ""
@@ -79,18 +79,12 @@ word _feedback(body: String, verdict: checks.Verdict) -> String
 type _Step = record
     said: Outcome
 
-## The answer rule for a task's `permissions` setting: it picks the choice
-## whose kind is "allow_once" for allow-once and "reject_once" otherwise, or
-## "" when the question offers neither.
-word answer(setting: String, question: executor.Question) -> String
-    let wanted = if setting == "allow-once"
+## The kind of choice a task's `permissions` setting stands for.
+word answer-kind(setting: String) -> String
+    if setting == "allow-once"
         "allow_once"
     else
         "reject_once"
-    for i in range(0, list.length(question.kinds))
-        if question.kinds[i] == wanted
-            return question.choices[i]
-    ""
 
 # One turn, written to the file after it ends. The task stays in building:
 # the caller decides what the agent's report means.

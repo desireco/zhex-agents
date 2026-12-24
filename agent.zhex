@@ -52,17 +52,11 @@ word _receive(state: State, words: String) -> Result<State, Error>
 word _failed(state: State, item: Item, problem: Error) -> Unit
     console.err("item " + item.id + " failed: " + error.message(problem))
 
-word _refuse(question: executor.Question) -> String
-    for i in range(0, list.length(question.kinds))
-        if question.kinds[i] == "reject_once" and i < list.length(question.choices)
-            return question.choices[i]
-    ""
-
 ## The default step. Continue the conversation and keep its session.
 word converse(context: Context, state: State, item: Item) -> Result<Step, Error>
     let talk = executor.open(context.executor, state.session, context.home) try
     defer executor.close(talk)
-    let refuse = _refuse(_)
+    let refuse = executor.choose("reject_once", _)
     var words = item.words
     if state.session == "" and context.instructions != ""
         words = context.instructions + "\n\n" + words

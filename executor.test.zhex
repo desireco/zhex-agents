@@ -22,12 +22,6 @@ word _outside-say(seen: List<String>, words: String, answer: (executor.Question)
 word _outside-close(reason: String) -> Unit
     pass
 
-word pick(kind: String, question: executor.Question) -> String
-    for i in range(0, list.length(question.kinds))
-        if question.kinds[i] == kind
-            return question.choices[i]
-    ""
-
 word test-an-executor-from-outside()
     let seen: List<String> = []
     let start = _outside-open(seen, _, _)
@@ -39,7 +33,7 @@ word test-an-executor-from-outside()
     check.equal(reply.words, "hello!")
     check.equal(reply.ended, "done")
     check.equal(reply.tokens, 2)
-    check.equal((executor.say(talk, "ask", pick("allow_once", _)) try).words, "you said yes")
+    check.equal((executor.say(talk, "ask", executor.choose("allow_once", _)) try).words, "you said yes")
     executor.close(talk)
     check.equal(seen, ["hello", "ask"])
 
