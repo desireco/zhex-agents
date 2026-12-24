@@ -134,6 +134,12 @@ word _stream-error-only(exchange: http.ServerExchange, message: String) -> Resul
     _event(writer, _error-only(message) try) try
     ok()
 
+word _stream-coded(exchange: http.ServerExchange, message: String, code: String) -> Result<Unit, Error>
+    let writer = sse.start(exchange) try
+    defer _finish(writer)
+    _event(writer, _error-data(message, code) try) try
+    ok()
+
 word _stream-rate-text(exchange: http.ServerExchange) -> Result<Unit, Error>
     let writer = sse.start(exchange) try
     defer _finish(writer)
@@ -187,6 +193,8 @@ word _handle(exchange: http.ServerExchange, scenario: String, count: Int, log: S
         _stream-finish(exchange, "error") try
     elif scenario == "stream-digits"
         _stream-error-only(exchange, "at most 1500 tokens") try
+    elif scenario == "stream-long"
+        _stream-coded(exchange, "this exceeds the maximum context length", "400") try
     elif scenario == "stream-context"
         _stream-error-only(exchange, "context is fine") try
     elif scenario == "stream-rate-text"

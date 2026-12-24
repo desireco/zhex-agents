@@ -1,3 +1,4 @@
+use skills
 use agent
 use executor
 use scripted
@@ -115,7 +116,8 @@ word test-defaults()
     file.write(text.replace(file.read(path) try, "scripted-1", "saved"), path) try
     agent.command(clerk, root, ["run"]) try
     check.equal((_state(root) try).session, "saved")
-    check.equal(heard, ["a", "b", "c"])
+    check.true(text.ends-with(heard[0], "\n\na"))
+    check.equal(heard[1:], ["b", "c"])
     check.equal((_state(root) try).items[2].result, "C")
 
 word _example(root: String) -> List<String>
@@ -161,7 +163,7 @@ word test-bad-state()
     defer _clean(root)
     let path = root + "/state.json"
     let duplicate = agent.State(items: [agent.Item(1, "a"), agent.Item(1, "b")])
-    for bad in ["{", "{\"version\":1}", json.encode(agent.State(version: 2)) try, json.encode(duplicate) try]
+    for bad in ["{", "{\"version\":1}", json.encode(agent.State(version: 3)) try, json.encode(duplicate) try]
         file.write(bad, path) try
         _call(root, ["run"], "ok", 1) try
         check.equal(file.read(path) try, bad)
@@ -183,6 +185,7 @@ word test-interrupted()
     proc.kill(child)
     let items = (_state(root) try).items
     check.equal(items[0].result, "saved")
+    check.false(map.contains((_state(root) try).notes, "draft"))
     check.equal(items[1].status, "next")
     _call(root, ["run"], "retried") try
     check.equal((_state(root) try).items[1].result, "retried")
@@ -233,7 +236,8 @@ word test-instructions()
     for words in ["first", "second"]
         agent.command(clerk, root, ["tell", words]) try
         agent.command(clerk, root, ["run"]) try
-    check.equal(heard, ["Be brief.\n\nfirst", "second"])
+    check.true(text.starts-with(heard[0], "Be brief.\n\n"))
+    check.equal(heard[1], "second")
 
 word _abandon(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
     map.put(state.notes, "draft", item.words)
@@ -255,3 +259,125 @@ word test-abandoned-changes()
         code = error.code(problem)
     check.equal(code, "abandoned")
     check.equal(file.read(path) try, before)
+
+## A clerk saved by version one keeps its conversation and work.
+word test-old-state()
+    let root = _scratch() try
+    defer _clean(root)
+    file.write("{\"version\":1,\"items\":[{\"id\":1,\"words\":\"old\",\"status\":\"done\",\"result\":\"filed\"}],\"notes\":{\"key\":\"blue\"},\"session\":\"saved\"}", root + "/state.json") try
+    let heard: List<String> = []
+    let clerk = agent.Agent("a", scripted.new(["ok"], heard))
+    agent.command(clerk, root, ["tell", "new"]) try
+    agent.command(clerk, root, ["run"]) try
+    let after = _state(root) try
+    check.equal(after.version, 2)
+    check.equal(after.session, "saved")
+    check.equal(after.items[0].result, "filed")
+    check.true(text.index-of(heard[0], "blue") >= 0)
+
+## Only trailing directives take effect. Forgetting the last note clears the list.
+word test-memory()
+    let root = _scratch() try
+    defer _clean(root)
+    let heard: List<String> = []
+    let kept = "note earlier: no\nanswer\nnote bad_name: no"
+    let replies = [kept + "\nnote A-1: recall other: blue\n", "same", "ok\nforget A-1", "end"]
+    let clerk = agent.Agent("a", scripted.new(replies, heard))
+    for words in ["one", "two", "three", "four"]
+        agent.command(clerk, root, ["tell", words]) try
+        agent.command(clerk, root, ["run"]) try
+        if words == "one"
+            check.equal((_state(root) try).notes, {"A-1": "recall other: blue"})
+    let after = _state(root) try
+    check.equal(after.items[0].result, kept)
+    check.equal(heard[1:], ["two", "three", "four"])
+    check.equal(list.length(map.keys(after.notes)), 0)
+
+## A character limit and a turn limit bound recall.
+word test-recall()
+    let root = _scratch() try
+    defer _clean(root)
+    let heard: List<String> = []
+    let who = scripted.new(["recall k", "ok", "recall k", "recall k", "recall k", "recall k"], heard)
+    let state = agent.State()
+    agent.note(state, "k", "猫猫") try
+    let item = agent.Item(1, "go")
+    let small = agent.Context(who, "", root, 1)
+    check.equal((agent.converse(small, state, item) try).result, "ok")
+    check.false(text.index-of(heard[0], "猫") >= 0)
+    check.true(text.index-of(heard[1], "猫猫") >= 0)
+    agent.converse(agent.Context(who, "", root, 2), state, item) try
+    check.true(text.index-of(heard[2], "猫猫") >= 0)
+    check.equal(list.length(heard), 6)
+    agent.forget(state, "k") try
+    check.false(map.contains(state.notes, "k"))
+
+## A scripted executor gets the body only on request.
+word test-skill()
+    let root = _scratch() try
+    defer _clean(root)
+    let folder = root + "/skills"
+    file.make-folder(folder + "/file-it", true) try
+    file.make-folder(folder + "/bad") try
+    file.write("---\nname: file-it\ndescription: File receipts\n---\nUse drawer seven.", folder + "/file-it/SKILL.md") try
+    file.write("---\nname: wrong\ndescription: Never show\n---\nsecret", folder + "/bad/SKILL.md") try
+    let heard: List<String> = []
+    check.equal(skills.body(folder, "../escape"), "No such skill: ../escape")
+    check.true(text.index-of(skills.catalog(folder, true), folder + "/file-it") >= 0)
+    let who = scripted.new(["skill file-it", "filed", "ok"], heard)
+    let clerk = agent.Agent(name: "a", executor: who, skills: folder)
+    for words in ["first", "second"]
+        agent.command(clerk, root, ["tell", words]) try
+    agent.command(clerk, root, ["run"]) try
+    check.true(text.index-of(heard[0], "File receipts") >= 0)
+    check.false(text.index-of(heard[0], "drawer") >= 0)
+    check.false(text.index-of(heard[0], "Never show") >= 0)
+    check.true(text.index-of(heard[1], "drawer seven") >= 0)
+    check.equal(heard[2], "second")
+
+## The author can change and remove a note between items.
+word test-author-notes()
+    let root = _scratch() try
+    defer _clean(root)
+    let heard: List<String> = []
+    let context = agent.Context(scripted.new(["note key: blue", "ok", "ok"], heard), "", root)
+    let item = agent.Item(1, "go")
+    let first = agent.converse(context, agent.State(), item) try
+    agent.note(first.state, "key", "green") try
+    let second = agent.converse(context, first.state, item) try
+    agent.forget(second.state, "key") try
+    agent.converse(context, second.state, item) try
+    check.true(text.index-of(heard[1], "key: green") >= 0)
+    check.true(text.index-of(heard[2], "Notes: none") >= 0)
+
+## Authors can link a shared folder under a valid name.
+word test-linked-skill()
+    let root = _scratch() try
+    defer _clean(root)
+    file.make-folder(root + "/skills") try
+    file.make-folder(root + "/shared") try
+    file.write("---\nname: shared\ndescription: File receipts\n---\nDrawer seven", root + "/shared/SKILL.md") try
+    check.equal((process.run(["ln", "-s", "../shared", root + "/skills/shared"]) try).exit-code, 0)
+    check.equal(skills.body(root + "/skills", "../shared"), "No such skill: ../shared")
+    check.equal(skills.body(root + "/skills", "shared"), "Drawer seven")
+
+word _summary(fields: String) -> String
+    let root = _scratch() try
+    defer _clean(root)
+    file.make-folder(root + "/demo") try
+    file.write("---\nname: demo\n" + fields + "\n---\nInstructions", root + "/demo/SKILL.md") try
+    (skills.read(root, "demo") try).description
+
+## Quotes protect a colon in the description.
+word test-quoted-description()
+    check.equal(_summary("description: \"File: receipts\"") try, "File: receipts")
+    check.equal(_summary("description: 'File: receipts'") try, "File: receipts")
+
+## Plain descriptions can continue on indented lines.
+word test-indented-description()
+    check.equal(_summary("description: File\n  the old\n  receipts") try, "File the old receipts")
+    check.equal(_summary("description:\n  File the\n  receipts") try, "File the receipts")
+
+## Nested metadata belongs to its own field.
+word test-skill-metadata()
+    check.equal(_summary("description: File receipts\nmetadata:\n  author: example-org\n  version: \"1.0\"") try, "File receipts")

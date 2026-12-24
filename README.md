@@ -35,7 +35,7 @@ Each event has a default. Give `agent.Agent` a word for any event you want to ch
 - `init` runs once, when the file is missing. It starts with empty state. Repeating the command keeps your work.
 - `receive` adds the words from `tell` as a new item marked `next`.
 - `wake` leaves the state alone at the start of a run.
-- `step` opens the conversation, sends the item's words and closes it. It puts the instructions before the first request, with a blank line between them. It refuses questions. The reply becomes the result. The next step uses the same session, even on a later run.
+- `step` opens the conversation, sends the item's words and closes it. It sends the instructions once, when the conversation starts. It refuses questions. The reply becomes the result. The next step uses the same session, even on a later run.
 - `failed` reports the error. The item stays `next` and the run exits 1.
 - `rest` leaves the state alone when the run finishes its work or reaches its limit.
 
@@ -44,6 +44,41 @@ Events that change state return it. A step gets the executor, instructions and h
 A run takes the first `next` item each time, up to 20 steps by default. It saves each step before printing the result. **An interrupted step runs again.** If a step changes anything outside the state file, make sure it can safely do so twice.
 
 Only your account can read the state file. Only one run can hold the folder. A damaged file or a newer version stops the run. `status` shows the items and the names of the notes.
+
+## Notes
+
+A step can call `agent.note(state, "drawer", "seven") try` or `agent.forget(state, "drawer") try`. Both change the notes and return the state. They write nothing to disk. The run saves the notes with the finished item. The items and their results stay in `state.items` until you remove them.
+
+The executor can end its reply like this.
+
+```text
+Filed the receipt.
+note drawer: seven
+forget old-drawer
+```
+
+Only the last unbroken group of valid lines changes the notes. The result here is `Filed the receipt.` Names use ASCII letters, digits and hyphens. A note needs some text on the same line. The runner treats it as text. A malformed line stays in the result.
+
+The first request includes the notes. Later requests include them when the author changes them. The executor already knows its own changes. Set `note-limit` on the agent to change the default of 4,000 characters of note text. When the total is larger, the executor gets the names. It can end a reply with `recall drawer` to read one note. It gets up to three extra turns per item. At the limit the last reply becomes the result.
+
+A step of your own can call `agent.converse`, as the clerk does. For more control, use `memory.fingerprint` before the turn, `memory.prompt` to prepare it and `memory.accept` to read the answer. After accepting the last reply, take a fresh fingerprint and save it in `state.told` with the session. Version 1 files start with no fingerprint. The next save writes version 2.
+
+## Skills
+
+Set `skills` on the agent to the full path of a folder. Give each skill its own folder. For example, write this in `file-it/SKILL.md`.
+
+```markdown
+---
+name: file-it
+description: File a receipt.
+---
+
+Use drawer seven.
+```
+
+The name must match the folder. Use up to 64 lowercase letters, digits and single hyphens between words. The description can have up to 1,024 characters. You can quote a description or continue it on indented lines. The reader ignores the entries under `metadata`. It prints the path of a bad skill on stderr and skips it. You can link a shared skill into the folder. The reader checks the requested name and follows links, so use only links you trust.
+
+The first request lists names and descriptions. Executors that edit files also get the folder path beside each entry. Any executor can end a reply with `skill file-it` to get the body. Skill requests share the three extra turns with note requests.
 
 ## Run a task
 
@@ -185,6 +220,8 @@ The runner is not a sandbox. The agent runs as you, and `permissions` only answe
 ## The code
 
 - `agent.zhex` — the state, events and commands for an agent. `example.zhex` runs a scripted clerk.
+- `memory.zhex` — notes, prompts and replies.
+- `skills.zhex` — skill folders and their instructions.
 - `runner.zhex` — the command for one task.
 - `many.zhex` — the command that runs several tasks.
 - `pool.zhex` — the many-task scheduler.
@@ -203,7 +240,7 @@ Keys for model services go in `.env`, which git ignores. Copy `.env.example` to 
 
 ## Tests
 
-The tests use a scripted agent, a scripted executor, and a stand-in chat server on `127.0.0.1`, so they need no outside network and no account or real key. They do need git, `ps`, `kill`, `stat`, and `mktemp`.
+The tests use a scripted agent, a scripted executor, and a stand-in chat server on `127.0.0.1`, so they need no outside network and no account or real key. They do need git, `ps`, `kill`, `stat`, `mktemp`, and `ln`.
 
 ```bash
 zhex test .

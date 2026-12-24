@@ -368,7 +368,7 @@ word _error-for-code(code: String, safe: String) -> Error
         return error.new("busy", "the service is busy", {"retry-after-ms": "-1"})
     if number == 413 or _looks-too-long(normalized)
         return error.new("too-long", "the conversation is too long")
-    _error-for-unknown(safe)
+    _error-for-words(safe, safe)
 
 word _error-for-words(shown: String, safe: String) -> Error
     let low = text.lower(shown)

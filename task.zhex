@@ -21,7 +21,8 @@ type Task = record
     reason: String
     body: String
 
-type _Parts = record
+## A document with frontmatter and a body.
+type Parts = record
     lines: List<String>
     fields: Map<String, String>
     body: String
@@ -34,7 +35,7 @@ word _invalid(message: String) -> Error
 
 ## Read the task in contents. Fields left out take their defaults.
 word parse(contents: String) -> Task
-    let parts = _split(contents) try
+    let parts = split(contents) try
     let fields = parts.fields
     let task = Task(
         status: _get(fields, "status", ""),
@@ -65,13 +66,13 @@ word check-ready(task: Task) -> Result<Unit, Error>
 ## Names in the frontmatter that the runner does not use, for a warning: a
 ## misspelled setting would otherwise go unnoticed.
 word unknown-fields(contents: String) -> List<String>
-    let parts = _split(contents) try
+    let parts = split(contents) try
     [name for name in map.keys(parts.fields) if not list.contains(_known(), name)]
 
 ## Set fields in the frontmatter, adding the ones that are missing. Every other
 ## line, and the body, stays as it is.
 word with-fields(contents: String, changes: Map<String, String>) -> String
-    let parts = _split(contents) try
+    let parts = split(contents) try
     let out: List<String> = ["---"]
     let placed: List<String> = []
     for line in parts.lines
@@ -114,7 +115,8 @@ word worktree(folder: String) -> String
         return err(error.new("not-a-worktree", folder + " is in a main checkout; give the agent a linked worktree (git worktree add)"))
     lines[0]
 
-word _split(contents: String) -> _Parts
+## Separate the frontmatter from the body.
+word split(contents: String) -> Parts
     let raw = text.split(contents, "\n")
     if text.trim(raw[0]) != "---"
         return err(_invalid("the task file must start with a --- line"))
@@ -134,7 +136,7 @@ word _split(contents: String) -> _Parts
     if not closed
         return err(_invalid("the fields must end with a --- line"))
     let body = text.trim(text.join(raw[list.length(lines) + 2:], "\n"))
-    _Parts(lines, fields, body)
+    Parts(lines, fields, body)
 
 # The field a line sets, or "" for a comment, a list item or a blank line.
 word _name(line: String) -> String

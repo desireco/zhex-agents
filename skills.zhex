@@ -1,0 +1,78 @@
+use memory
+use task
+
+## A checked skill and its source folder.
+type Skill = record
+    folder: String
+    name: String
+    description: String
+    body: String
+
+word _invalid() -> Error
+    error.new("skill-invalid", "invalid skill folder or SKILL.md")
+
+word _valid(name: String) -> Bool
+    if text.length(name) > 64 or not memory.valid(name) or name != text.lower(name)
+        return false
+    not text.starts-with(name, "-") and not text.ends-with(name, "-") and text.index-of(name, "--") < 0
+
+word _field(parts: task.Parts, key: String) -> String
+    match parts.fields[key]
+        case Option.Some(value)
+            value
+        case Option.None
+            ""
+
+word _description(parts: task.Parts) -> String
+    let value = _field(parts, "description")
+    let lines: List<String> = []
+    if not list.contains(["", ">", ">-", "|", "|-"], value)
+        list.append(lines, value)
+    var inside = false
+    for line in parts.lines
+        if inside
+            if not text.starts-with(line, " ")
+                break
+            list.append(lines, text.trim(line))
+        elif text.starts-with(line, "description:")
+            inside = true
+    text.join(lines, " ")
+
+## Validate the requested name before following any links set up by the author.
+word read(root: String, name: String) -> Skill
+    if root == "" or not _valid(name)
+        return err(_invalid())
+    let folder = file.join(root, name)
+    let path = file.join(folder, "SKILL.md")
+    let parts = task.split(file.read(path) try) try
+    let description = _description(parts)
+    if _field(parts, "name") != name or text.trim(description) == "" or text.length(description) > 1024 or parts.body == ""
+        return err(_invalid())
+    Skill(folder, name, description, parts.body)
+
+## Give the executor a directory of skills without their bodies.
+word catalog(root: String, folders: Bool) -> String
+    if root == ""
+        return ""
+    let names = file.list(root) catch problem
+        console.err(root + ": " + error.message(problem))
+        return ""
+    let entries: List<String> = []
+    for name in names
+        let skill = read(root, name) catch problem
+            console.err("skip " + file.join(root, name) + ": " + error.message(problem))
+            continue
+        var entry = skill.name + ": " + skill.description
+        if folders
+            entry = entry + " (" + skill.folder + ")"
+        list.append(entries, entry)
+    if list.length(entries) == 0
+        return ""
+    "Skills. End a reply with skill <name> to get its instructions.\n" + text.join(entries, "\n")
+
+## Resolve the request again in case the folder changed since the first turn.
+word body(root: String, name: String) -> String
+    let skill = read(root, name) catch problem
+        console.err("skip skill " + name + ": " + error.message(problem))
+        return "No such skill: " + name
+    skill.body

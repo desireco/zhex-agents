@@ -264,6 +264,7 @@ word test-stream-errors-use-code-first()
     expect-failure(root, "digits", "stream-digits", "endpoint") try
     expect-failure(root, "rate", "stream-rate-text", "busy") try
     expect-failure(root, "context", "stream-context", "endpoint") try
+    expect-failure(root, "long", "stream-long", "too-long") try
 
 word test-finish-reasons-that-fail()
     let root = scratch() try
