@@ -188,6 +188,9 @@ word _stream-script(exchange: http.ServerExchange, script: String, count: Int) -
     if status >= 400
         _status-response(exchange, status, _script-text(doc, "error"))
         return ok()
+    let delay = json.int(doc, "delay_ms") catch 0
+    if delay > 0
+        duration.sleep(duration.from-milliseconds(delay)) try
     let writer = sse.start(exchange) try
     defer _finish(writer)
     let content = _script-text(doc, "content")

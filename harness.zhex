@@ -11,7 +11,8 @@ use std/process
 ## $HOME/.zhex-agents/zhex-sessions when that is empty. `turns`, `run-tokens`
 ## and `max-cost` (billionths of a dollar, 0 for none) limit a session.
 ## `confine` runs commands under bwrap; `writable` adds writable folders and
-## `hidden` adds folders or files commands cannot read.
+## `hidden` adds folders or files commands cannot read. `keep-env` names
+## secret-named environment variables to pass to commands anyway.
 type Settings = record
     sessions: String = ""
     turns: Int = 100
@@ -20,6 +21,7 @@ type Settings = record
     confine: Bool = true
     writable: List<String> = []
     hidden: List<String> = []
+    keep-env: List<String> = []
 
 type _Meter = record
     turn: Int = 0
@@ -40,6 +42,10 @@ type _Edit = record
     raw: String
     edited: Bool
 
+type _Turned = choice
+    Refused
+    Answered(reply: executor.Reply, state: _Edit)
+
 const _output-limit = 20_000
 const _default-timeout = 120
 const _max-timeout = 3600
@@ -55,7 +61,7 @@ word _open(setup: endpoint.Setup, settings: Settings, session: String, folder: S
         return err(error.new("not-confined", "bwrap is needed to confine commands; install bubblewrap or set confine to false"))
     let home = _session-folder(setup, settings, session) try
     _prepare(home) try
-    let transcript = file.join(home, "transcript.json")
+    let transcript = _transcript-path(home)
     if not file.exists(transcript)
         let text = text.replace(prompt.system, "{transcript_path}", transcript)
         let messages: List<endpoint.Message> = [endpoint.Message(role: "system", content: text)]
@@ -112,7 +118,11 @@ word _prepare(home: String) -> Result<Unit, Error>
     _make-folders(home) try
     ok()
 
+word _transcript-path(home: String) -> String
+    file.join(home, "context/transcript.json")
+
 word _make-folders(home: String) -> Result<Unit, Error>
+    file.make-folder(file.join(home, "context"), true) try
     file.make-folder(file.join(home, "outputs"), true) try
     file.make-folder(file.join(home, "tmp/.cache/go-build"), true) try
     let placeholder = file.join(home, ".hidden-file")
@@ -136,7 +146,7 @@ word _write-whole(path: String, content: String) -> Result<Unit, Error>
     ok()
 
 word _save-transcript(home: String, messages: List<endpoint.Message>) -> Result<Unit, Error>
-    _write-whole(file.join(home, "transcript.json"), json.encode(messages) try) try
+    _write-whole(_transcript-path(home), json.encode(messages) try) try
     ok()
 
 word _save-last-good(home: String, messages: List<endpoint.Message>) -> Result<Unit, Error>
@@ -174,7 +184,7 @@ word _load-last-good(home: String) -> List<endpoint.Message>
     _decode-messages(raw) try
 
 word _load-messages(home: String) -> List<endpoint.Message>
-    let path = file.join(home, "transcript.json")
+    let path = _transcript-path(home)
     let raw = file.read(path) catch problem
         return _load-last-good(home) try
     let loaded = _decode-messages(raw) catch problem
@@ -245,76 +255,90 @@ word _after-tools(home: String, transcript: String, last-written: String, messag
             list.append(messages, _note("[harness] transcript.json was not valid, so the last good version was restored."))
             _Edit(messages, last-written, false)
 
+word _turn(setup: endpoint.Setup, tools: List<endpoint.Tool>, home: String, transcript: String, state: _Edit) -> _Turned
+    let before = _before-call(home, transcript, state.raw, state.messages, state.edited) try
+    let sent = _send(setup, before.messages, tools, before.edited, home) try
+    match sent
+        case _Sent.Refused
+            _Turned.Refused
+        case _Sent.Got(reply)
+            list.append(before.messages, endpoint.Message(role: "assistant", content: reply.words, tool-calls: reply.tool-calls))
+            _save-transcript(home, before.messages) try
+            _Turned.Answered(reply, _Edit(before.messages, file.read(transcript) catch "", false))
+
+word _refused(home: String, transcript: String) -> _Edit
+    let messages = _load-last-good(home) try
+    list.append(messages, _note("[harness] the service refused the edited conversation, so the last good version was restored."))
+    _save-transcript(home, messages) try
+    _save-last-good(home, messages) try
+    _Edit(messages, file.read(transcript) catch "", false)
+
+word _results(calls: List<executor.ToolCall>, setup: endpoint.Setup, settings: Settings, home: String, work: String, turn: Int) -> List<endpoint.Message>
+    let results: List<endpoint.Message> = []
+    var index = 0
+    for call in calls
+        index = index + 1
+        let result = _run-tool(call, setup, settings, home, work, turn, index)
+        list.append(results, endpoint.Message(role: "tool", content: result, tool-call-id: call.id))
+    results
+
+word _finish-answer(home: String, state: _Edit, reply: executor.Reply, meter: _Meter) -> executor.Reply
+    list.append(state.messages, _note(_meter-line(meter, reply.tokens)))
+    _save-transcript(home, state.messages) try
+    _save-last-good(home, state.messages) try
+    _save-meter(home, meter) try
+    executor.Reply(reply.words, "done", reply.tokens, reply.cost)
+
+word _saved-turn(home: String, transcript: String, state: _Edit, meter: _Meter, context: Int) -> _Edit
+    list.append(state.messages, _note(_meter-line(meter, context)))
+    _save-transcript(home, state.messages) try
+    if not state.edited
+        _save-last-good(home, state.messages) try
+    _save-meter(home, meter) try
+    _Edit(state.messages, file.read(transcript) catch "", state.edited)
+
 word _say(setup: endpoint.Setup, settings: Settings, home: String, work: String, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
-    let transcript = file.join(home, "transcript.json")
+    let transcript = _transcript-path(home)
     var messages = _load-messages(home) try
     messages = _repair(messages)
     if words != ""
         list.append(messages, _note(words))
     _save-transcript(home, messages) try
     _save-last-good(home, messages) try
-    var last-written = file.read(transcript) catch ""
+    var state = _Edit(messages, file.read(transcript) catch "", false)
     var meter = _load-meter(home)
     let started = instant.now()
     let base-ms = meter.elapsed-ms
     let tools = _tools()
-    var edited = false
     while true
         let reason = _over-limit(settings, meter)
         if reason != ""
             return err(error.new("limit-reached", reason))
-        let before = _before-call(home, transcript, last-written, messages, edited) try
-        messages = before.messages
-        last-written = before.raw
-        edited = before.edited
-        let sent = _send(setup, messages, tools, edited, home) try
+        var refused = false
         var reply = executor.Reply("")
-        match sent
-            case _Sent.Refused
-                messages = _load-last-good(home) try
-                list.append(messages, _note("[harness] the service refused the edited conversation, so the last good version was restored."))
-                _save-transcript(home, messages) try
-                _save-last-good(home, messages) try
-                last-written = file.read(transcript) catch ""
-                edited = false
-                continue
-            case _Sent.Got(value)
+        let turned = _turn(setup, tools, home, transcript, state) try
+        match turned
+            case _Turned.Refused
+                refused = true
+            case _Turned.Answered(value, after)
                 reply = value
-        edited = false
+                state = after
+        if refused
+            state = _refused(home, transcript) try
+            continue
         meter = _Meter(
             turn: meter.turn + 1,
             tokens: meter.tokens + reply.tokens,
             cost: meter.cost + _parse-cost(reply.cost),
             elapsed-ms: meter.elapsed-ms)
-        list.append(messages, endpoint.Message(role: "assistant", content: reply.words, tool-calls: reply.tool-calls))
-        _save-transcript(home, messages) try
-        last-written = file.read(transcript) catch ""
         if list.length(reply.tool-calls) == 0
             meter = _Meter(turn: meter.turn, tokens: meter.tokens, cost: meter.cost, elapsed-ms: base-ms + _elapsed(started))
-            list.append(messages, _note(_meter-line(meter, reply.tokens)))
-            _save-transcript(home, messages) try
-            _save-last-good(home, messages) try
-            _save-meter(home, meter) try
-            return ok(executor.Reply(reply.words, "done", reply.tokens, reply.cost))
-        let results: List<endpoint.Message> = []
-        var call-index = 0
-        for call in reply.tool-calls
-            call-index = call-index + 1
-            let result = _run-tool(call, setup, settings, home, work, meter.turn, call-index)
-            let tool-message = endpoint.Message(role: "tool", content: result, tool-call-id: call.id)
-            list.append(messages, tool-message)
-            list.append(results, tool-message)
-        let after = _after-tools(home, transcript, last-written, messages, results, edited)
-        messages = after.messages
-        last-written = after.raw
-        edited = after.edited
+            return ok(_finish-answer(home, state, reply, meter) try)
+        let results = _results(reply.tool-calls, setup, settings, home, work, meter.turn)
+        list.append-all(state.messages, results)
+        state = _after-tools(home, transcript, state.raw, state.messages, results, state.edited)
         meter = _Meter(turn: meter.turn, tokens: meter.tokens, cost: meter.cost, elapsed-ms: base-ms + _elapsed(started))
-        list.append(messages, _note(_meter-line(meter, reply.tokens)))
-        _save-transcript(home, messages) try
-        if not edited
-            _save-last-good(home, messages) try
-        _save-meter(home, meter) try
-        last-written = file.read(transcript) catch ""
+        state = _saved-turn(home, transcript, state, meter, reply.tokens) try
     return err(error.new("harness", "unreachable"))
 
 word _send(setup: endpoint.Setup, messages: List<endpoint.Message>, tools: List<endpoint.Tool>, edited: Bool, home: String) -> _Sent
@@ -379,7 +403,7 @@ word _run-tool(call: executor.ToolCall, setup: endpoint.Setup, settings: Setting
     let timeout = text.to-int(timeout-text) catch (_default-timeout)
     let output-path = file.join(home, "outputs/t" + turn + "_c" + index + ".txt")
     let argv = _argv(settings, setup, home, work, command)
-    let environment = _environment(setup)
+    let environment = _environment(setup, settings)
     let options = process.ProcessOptions(
         workdir: work,
         timeout-ms: timeout * 1000,
@@ -388,6 +412,8 @@ word _run-tool(call: executor.ToolCall, setup: endpoint.Setup, settings: Setting
         inherit-env: false,
         env: environment)
     let result = process.run(argv, options) catch problem
+        if error.code(problem) == "cancelled"
+            return "bash: the command was cancelled"
         return "bash: could not run the command: " + error.message(problem)
     file.write(result.stdout, output-path) catch problem
         console.err("note: could not save output: " + error.message(problem))
@@ -429,10 +455,18 @@ word _argv(settings: Settings, setup: endpoint.Setup, home: String, work: String
         "--ro-bind", "/", "/",
         "--dev", "/dev",
         "--proc", "/proc",
+        "--tmpfs", "/run",
+        "--ro-bind-try", "/run/systemd/resolve", "/run/systemd/resolve",
         "--bind", file.join(home, "tmp"), "/tmp",
-        "--bind", work, work,
-        "--bind", home, home
+        "--bind", file.join(home, "tmp"), file.join(home, "tmp"),
+        "--bind", file.join(home, "context"), file.join(home, "context"),
+        "--bind", work, work
     ]
+    let git-file = file.join(work, ".git")
+    if file.exists(git-file)
+        list.append(argv, "--ro-bind")
+        list.append(argv, git-file)
+        list.append(argv, git-file)
     for folder in settings.writable
         if file.exists(folder)
             list.append(argv, "--bind")
@@ -490,10 +524,27 @@ word _hidden-args(argv: List<String>, settings: Settings, home: String) -> Unit
                 list.append(argv, placeholder)
                 list.append(argv, path)
 
-word _environment(setup: endpoint.Setup) -> Map<String, String>
+word _secret-name(name: String) -> Bool
+    let low = text.lower(name)
+    for part in ["key", "token", "secret", "password", "credential"]
+        if text.index-of(low, part) >= 0
+            return true
+    false
+
+word _socket-variable(name: String) -> Bool
+    list.contains(["DBUS_SESSION_BUS_ADDRESS", "SSH_AUTH_SOCK", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR"], name)
+
+word _removed-variable(name: String, setup: endpoint.Setup, settings: Settings) -> Bool
+    if setup.key-name != "" and name == setup.key-name
+        return true
+    if _socket-variable(name)
+        return true
+    _secret-name(name) and not list.contains(settings.keep-env, name)
+
+word _environment(setup: endpoint.Setup, settings: Settings) -> Map<String, String>
     let out: Map<String, String> = {}
     for key, value in env.all()
-        if setup.key-name == "" or key != setup.key-name
+        if not _removed-variable(key, setup, settings)
             map.put(out, key, value)
     map.put(out, "XDG_CACHE_HOME", "/tmp/.cache")
     map.put(out, "GOCACHE", "/tmp/.cache/go-build")
@@ -507,11 +558,35 @@ word _digits-only(shown: String) -> String
             out = out + text.slice(shown, i, i + 1)
     out
 
+word _strip-leading-zeros(shown: String) -> String
+    var at = 0
+    while at < text.length(shown) and text.slice(shown, at, at + 1) == "0"
+        at = at + 1
+    text.slice(shown, at)
+
 word _pow10(power: Int) -> Int
     var out = 1
     for i in range(0, power)
         out = out * 10
     out
+
+word _parse-exponent(shown: String) -> Int
+    if shown == ""
+        return -999_999
+    var start = 0
+    if text.starts-with(shown, "-") or text.starts-with(shown, "+")
+        start = 1
+    let digits = text.slice(shown, start)
+    if digits == "" or text.length(_digits-only(digits)) != text.length(digits)
+        return -999_999
+    let signed = if text.starts-with(shown, "+")
+        text.slice(shown, 1)
+    else
+        shown
+    let value = text.to-int(signed) catch (-999_999)
+    if value < -1000 or value > 1000
+        return -999_999
+    value
 
 word _parse-cost(raw: String) -> Int
     let shown = text.trim(raw)
@@ -525,15 +600,19 @@ word _parse-cost(raw: String) -> Int
     elif text.starts-with(shown, "+")
         start = 1
     let low = text.lower(text.slice(shown, start))
+    if low == ""
+        return 0
     let e-at = text.index-of(low, "e")
     let mantissa = if e-at >= 0
         text.slice(low, 0, e-at)
     else
         low
     let exponent = if e-at >= 0
-        text.to-int(text.slice(low, e-at + 1)) catch 0
+        _parse-exponent(text.slice(low, e-at + 1))
     else
         0
+    if exponent == -999_999
+        return 0
     let dot = text.index-of(mantissa, ".")
     let whole = if dot >= 0
         text.slice(mantissa, 0, dot)
@@ -543,19 +622,28 @@ word _parse-cost(raw: String) -> Int
         text.slice(mantissa, dot + 1)
     else
         ""
-    let digits = _digits-only(whole + frac)
-    if digits == ""
+    if text.index-of(frac, ".") >= 0
         return 0
-    let value = text.to-int(digits) catch 0
+    let raw-digits = whole + frac
+    let digits = _digits-only(raw-digits)
+    if raw-digits == "" or text.length(digits) != text.length(raw-digits)
+        return 0
+    let significant = _strip-leading-zeros(digits)
+    if significant == "" or text.length(significant) > 38
+        return 0
+    let value = text.to-int(significant) catch 0
     if value == 0
         return 0
     let power = 9 - text.length(frac) + exponent
-    let scaled = if power >= 0
-        value * _pow10(power)
-    else
-        let divisor = _pow10(0 - power)
-        (value + divisor / 2) / divisor
-    sign * scaled
+    if power >= 0
+        if text.length(significant) + power > 38
+            return 0
+        return sign * value * _pow10(power)
+    let places = 0 - power
+    if places > 38
+        return 0
+    let divisor = _pow10(places)
+    sign * ((value + divisor / 2) / divisor)
 
 word _format-cost(cost: Int) -> String
     let sign = if cost < 0

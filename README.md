@@ -170,15 +170,17 @@ A task keeps its session with the agent that started it. To hand it to another a
 
 ### The zhex agent
 
-`agent: zhex` runs the harness in `harness.zhex`. It needs `model`. It calls OpenRouter at `https://openrouter.ai/api/v1` with `OPENROUTER_API_KEY`. Its sessions are folders under `~/.zhex-agents/zhex-sessions`; the task's `session` field holds the folder path. A session folder has `transcript.json`, `outputs/`, `tmp/`, `last-good.json` and `meter.json`.
+`agent: zhex` runs the harness in `harness.zhex`. It needs `model`. It calls OpenRouter at `https://openrouter.ai/api/v1` with `OPENROUTER_API_KEY`. Its sessions are folders under `~/.zhex-agents/zhex-sessions`; the task's `session` field holds the folder path. A session folder has `context/transcript.json`, `outputs/`, `tmp/`, `last-good.json` and `meter.json`. Only `context/` and `tmp/` are writable by commands; `outputs/` is readable, and `last-good.json` and `meter.json` are not writable.
 
 It has one tool, `bash`, with `command` and `timeout_s` (120 by default, at most 3600). A result has the output, then `[exit N, T s]` or `[killed after T s]`. Bad arguments are answered to the model as an error, and nothing runs. Output over 20,000 characters keeps its beginning and end; the whole output is in `outputs/`, and the result names the file.
 
-After each turn one line is added with the turn, the size of the conversation in tokens, tokens and cost so far, and minutes. Cost is kept in whole billionths of a dollar. The transcript is written after every turn, whole. The model may edit `transcript.json`; if it changed during a command, its version is sent next. If the edit is not valid or the service refuses it, the last good transcript comes back and the model is told in one line. On opening a session whose last tool call has no result, `[no result: the program stopped]` is added.
+After each turn one line is added with the turn, the size of the conversation in tokens, tokens and cost so far, and minutes. Cost is kept in whole billionths of a dollar; a cost that cannot be read or does not fit is zero. The transcript is written after every turn, whole. The model may edit `context/transcript.json`; if it changed during a command, its version is sent next. If the edit is not valid or the service refuses it, the last good transcript comes back and the model is told in one line. On opening a session whose last tool call has no result, `[no result: the program stopped]` is added. A cancelled command becomes a message to the model; a cancelled model call ends the turn and leaves the session ready to continue.
 
-It ends when the model answers without a tool call. Limits are 100 turns, `run-tokens` and `max-cost` (0 for none). A limit fails with `limit-reached`, and the session can be continued with a higher one. The defaults are in `harness.Settings`, with `sessions`, `turns`, `run-tokens`, `max-cost`, `confine`, `writable` and `hidden`. An empty `sessions` uses the endpoint setup's folder, or `~/.zhex-agents/zhex-sessions` when that is empty.
+It ends when the model answers without a tool call. Limits are 100 turns, `run-tokens` and `max-cost` (0 for none). A limit fails with `limit-reached`, and the session can be continued with a higher one. The defaults are in `harness.Settings`, with `sessions`, `turns`, `run-tokens`, `max-cost`, `confine`, `writable`, `hidden` and `keep-env`. An empty `sessions` uses the endpoint setup's folder, or `~/.zhex-agents/zhex-sessions` when that is empty.
 
-Commands are confined by default with `bwrap`. A command can write only in the worktree and a temporary folder. `writable` adds folders. `hidden` adds folders or files a command cannot read; by default these are `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/gh`, `~/.codex`, `~/.claude`, `~/.local/share/opencode`, and any `.env` in the folder the program was started in, when they exist. The key's variable is removed from the command's environment, confined or not. `XDG_CACHE_HOME` and `GOCACHE` point under `/tmp`. Without `bwrap` the harness refuses to start with `not-confined`, unless `confine` is false or the task says `confine: off`. The `.git` of a linked worktree is outside the worktree and stays read-only, so the model cannot commit; the prompt says so.
+Commands are confined by default with `bwrap`. A command can write only in the worktree, `context/` and `tmp/`. `writable` adds folders. `hidden` adds folders or files a command cannot read; by default these are `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/gh`, `~/.codex`, `~/.claude`, `~/.local/share/opencode`, and any `.env` in the folder the program was started in, when they exist. `/run` is a fresh temporary folder, with only the system resolver bound back. The key's variable, socket variables, and every variable whose name has `KEY`, `TOKEN`, `SECRET`, `PASSWORD` or `CREDENTIAL` are removed from the command's environment, confined or not; `keep-env` names secret-named variables to pass anyway. `XDG_CACHE_HOME` and `GOCACHE` point under `/tmp`. Without `bwrap` the harness refuses to start with `not-confined`, unless `confine` is false or the task says `confine: off`. The `.git` of a linked worktree is outside the worktree and stays read-only, so the model cannot commit; the prompt says so.
+
+The confinement is not a full boundary. A command can use the network and can read any file that is not hidden. The checks under `## Done when` run outside the confinement, with whatever the model wrote in the worktree.
 
 The prompt is FreeHand's, changed only where this harness differs. FreeHand's copyright and MIT licence are in `THIRD_PARTY.md`.
 
@@ -236,6 +238,8 @@ The agent is asked to end its reply with a line `done`, `blocked: <reason>` or `
 
 The runner is not a sandbox. The agent runs as you, and `permissions` only answers the requests an agent sends. Give an agent only work you would let it do in your account.
 
+For the `zhex` agent, commands are confined by default, but that confinement is not a full boundary. A command can use the network and can read any file that is not hidden. The checks under `## Done when` run outside it, with whatever the model wrote in the worktree.
+
 ## The code
 
 - `agent.zhex` — the state, events and commands for an agent. `example.zhex` runs a scripted clerk.
@@ -258,7 +262,7 @@ The runner is not a sandbox. The agent runs as you, and `permissions` only answe
 
 ## Keys
 
-Keys for model services go in `.env`, which git ignores. Copy `.env.example` to start. `endpoint.zhex` reads the key from the environment, or else from `.env` itself. It does not load `.env` into the environment, so programs an agent starts do not get the key. The key is never written to a file, a log, an error, or a saved conversation. The `zhex` agent uses `OPENROUTER_API_KEY`; the harness also removes that variable from every command and hides `.env` in the folder it was started in.
+Keys for model services go in `.env`, which git ignores. Copy `.env.example` to start. `endpoint.zhex` reads the key from the environment, or else from `.env` itself. It does not load `.env` into the environment, so programs an agent starts do not get the key. The key is never written to a file, a log, an error, or a saved conversation. The `zhex` agent uses `OPENROUTER_API_KEY`; the harness also removes that variable and other secret-named variables from every command, and hides `.env` in the folder it was started in.
 
 ## Tests
 
