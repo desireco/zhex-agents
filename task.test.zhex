@@ -12,6 +12,7 @@ word fails-with(contents: String, words: String)
 word test-parse-and-defaults()
     let job = task.parse(sample) try
     check.equal(job.status, "next")
+    check.equal(job.priority, Option.None)
     check.equal(job.agent, ["opencode", "acp"])
     check.equal(job.permissions, "refuse")
     check.equal(job.step-limit, 5)
@@ -36,6 +37,10 @@ word test-windows-line-ends()
 word test-unknown-fields-are-named()
     check.equal(task.unknown-fields(sample) try, ["extra", "labels"])
 
+word test-priority-is-optional()
+    let job = task.parse(text.replace(sample, "status: next\n", "status: next\npriority: -3\n")) try
+    check.equal(job.priority, Option.Some(-3))
+
 word test-bad-files()
     fails-with("Do it.", "must start with") try
     fails-with("", "must start with") try
@@ -44,3 +49,4 @@ word test-bad-files()
     fails-with("---\nstatus: next\nstatus: done\n---\nDo it.", "twice") try
     fails-with("---\nstatus: next\nstep-limit: 0\n---\nDo it.", "step-limit") try
     fails-with("---\nstatus: next\ntimeout-ms: soon\n---\nDo it.", "timeout-ms") try
+    fails-with("---\nstatus: next\npriority: soon\n---\nDo it.", "priority") try

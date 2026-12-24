@@ -37,13 +37,29 @@ zhex run runner.zhex task.md
 
 `status: next` is your go-ahead. The runner takes no other task, except one that an earlier run left at `building`.
 
+## Run several tasks
+
+Put task files in one folder and run them together:
+
+```bash
+zhex run many.zhex tasks
+zhex run many.zhex tasks 4
+```
+
+It takes the `*.md` task files in the folder whose status is `next` or `building`, and runs at most `jobs` at a time, two by default. Each task is one ordinary run of `runner.zhex` in its own process, so one failure does not stop the others. What a run prints, on both streams, goes to `<task>.log` beside the task file (`task.md.log` for `task.md`). The command is `zhex run runner.zhex`; set `RUNNER` to replace it, split on spaces, for a compiled runner.
+
+Tasks start by `priority`, lowest number first, tasks without one last, then by file name. Two tasks with the same worktree never run at once, however the folder is spelled: the second waits. Each task starts at most once in one call. A Markdown file that is not a task is named and skipped.
+
+It prints a line when a task starts and when it ends, then a summary with each task's status and reason, read from the task files. The exit status is 0 when every task is in `review`, 2 when some are blocked, and 1 when some could not go on. With no task to run it says so and exits 0. Ctrl-C stops the running tasks and their agents and leaves them `building`, so the next call continues them.
+
 ## The task file
 
 Fields come first, one `key: value` on each line between two `---` lines. Everything below them is the instruction, sent to the agent as it is.
 
 | Field | Written by | Default | Meaning |
 | --- | --- | --- | --- |
-| `id`, `title`, `priority` | you | none | For you. The runner does not use them. |
+| `id`, `title` | you | none | For you. The runner does not use them. |
+| `priority` | you | none | Lower numbers start first in `many.zhex`; tasks without one last. |
 | `status` | both | required | See below. |
 | `agent` | you | `opencode acp` | The command that starts the agent, split on spaces. |
 | `workdir` | you | required | A folder in a linked git worktree. The agent works from the worktree's top folder. |
@@ -93,7 +109,9 @@ This is not a sandbox. The agent runs as you, and its own settings decide what i
 
 ## The code
 
-- `runner.zhex` — the command.
+- `runner.zhex` — the command for one task.
+- `many.zhex` — the command that runs several tasks.
+- `pool.zhex` — the many-task scheduler.
 - `loop.zhex` — the claim, the turns and the report.
 - `checks.zhex` — the done-conditions.
 - `task.zhex` — reading and changing the task file.
@@ -101,7 +119,7 @@ This is not a sandbox. The agent runs as you, and its own settings decide what i
 
 ## Tests
 
-The tests use a scripted agent, so they need no network and no account. They do need git and `mktemp`.
+The tests use a scripted agent, so they need no network and no account. They do need git, `ps`, `kill`, and `mktemp`.
 
 ```bash
 zhex test .

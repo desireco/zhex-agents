@@ -1,0 +1,291 @@
+# The many command against testdata/scripted-agent.zhex. It needs git, ps,
+# kill, and mktemp, and Zhex on the PATH or named by the ZHEX environment
+# variable.
+
+use std/process
+
+word zhex() -> String
+    match env.get("ZHEX")
+        case Option.Some(path)
+            path
+        case Option.None
+            "zhex"
+
+word sh(argv: List<String>, folder: String) -> String
+    let result = process.run(argv, process.ProcessOptions(workdir: folder)) try
+    if result.exit-code != 0
+        return err(error.new("setup", argv[0] + " failed: " + result.stderr))
+    text.trim(result.stdout)
+
+word repo() -> String
+    sh(["pwd"], ".") try
+
+word scratch(count: Int) -> String
+    let root = sh(["mktemp", "-d"], ".") try
+    file.make-folder(root + "/main") try
+    sh(["git", "init", "-q"], root + "/main") try
+    sh(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "start"], root + "/main") try
+    for i in range(1, count + 1)
+        sh(["git", "worktree", "add", "-q", "../work" + i], root + "/main") try
+    file.make-folder(root + "/tasks") try
+    root
+
+word clean(root: String) -> Unit
+    file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+
+word pause(ms: Int) -> Unit
+    duration.sleep(duration.from-milliseconds(ms)) catch problem
+        console.err(error.message(problem))
+
+word runner-command() -> String
+    zhex() + " run " + repo() try + "/runner.zhex"
+
+word write-task(folder: String, name: String, workdir: String, script: String, priority: String = "", status: String = "next") -> String
+    let path = file.join(folder, name)
+    let agent = zhex() + " run " + repo() try + "/testdata/scripted-agent.zhex"
+    let prio = if priority == ""
+        ""
+    else
+        "priority: " + priority + "\n"
+    let contents = "---\ntitle: " + name + "\nstatus: " + status + "\n" + prio + "agent: " + agent + "\nworkdir: " + workdir + "\n---\n\nscript: " + script + "\n\n## Done when\n\n- true\n"
+    file.write(contents, path) try
+    path
+
+word field(path: String, name: String) -> String
+    for line in text.split(file.read(path) try, "\n")
+        if text.starts-with(line, name + ":")
+            return text.trim(text.slice(line, text.length(name) + 1))
+    "(missing)"
+
+word run-many(folder: String, jobs: String = "") -> process.ProcessResult
+    let runner = runner-command() try
+    let argv: List<String> = [zhex(), "run", repo() try + "/many.zhex", folder]
+    if jobs != ""
+        list.append(argv, jobs)
+    process.run(argv, process.ProcessOptions(env: {"RUNNER": runner})) try
+
+word start-many(folder: String, jobs: String, pidfile: String) -> Proc
+    let runner = runner-command() try
+    let argv: List<String> = ["sh", "-c", "echo $$ > " + pidfile + "; exec \"$@\"", "sh", zhex(), "run", repo() try + "/many.zhex", folder]
+    if jobs != ""
+        list.append(argv, jobs)
+    proc.spawn(argv, ".", true, {"RUNNER": runner}, "inherit") try
+
+word drain(child: Proc, timeout-ms: Int) -> String
+    let out = buffer.new()
+    var open = true
+    while open
+        var timed-out = false
+        let line = proc.read-line(child, timeout-ms) catch problem
+            if error.detail(problem, "reason") == "timeout"
+                timed-out = true
+                Option.None
+            else
+                return err(problem)
+        if not timed-out
+            match line
+                case Option.Some(value)
+                    buffer.add-line(out, value)
+                case Option.None
+                    open = false
+    buffer.to-text(out) try
+
+word starts(output: String) -> List<String>
+    [text.trim(text.slice(line, 6)) for line in text.split(output, "\n") if text.starts-with(line, "start ")]
+
+word wait-file(path: String, timeout-ms: Int) -> String
+    let start = instant.now()
+    while true
+        let got = file.read(path) catch ""
+        if text.trim(got) != ""
+            return text.trim(got)
+        if duration.to-milliseconds(duration.between(start, instant.now())) > timeout-ms
+            return err(error.new("test-timeout", path + " was not written"))
+        pause(20)
+    ""
+
+word wait-status(path: String, wanted: String, timeout-ms: Int) -> Unit
+    let start = instant.now()
+    while true
+        let status = field(path, "status") catch ""
+        if status == wanted
+            return
+        if duration.to-milliseconds(duration.between(start, instant.now())) > timeout-ms
+            return err(error.new("test-timeout", path + " is " + status + ", not " + wanted))
+        pause(20)
+
+word children(pid: String) -> List<String>
+    let result = process.run(["ps", "-o", "pid=", "--ppid", pid], process.ProcessOptions()) try
+    [text.trim(line) for line in text.split(result.stdout, "\n") if text.trim(line) != ""]
+
+word descendants(root: String) -> List<String>
+    let found: List<String> = []
+    let queue: List<String> = [root]
+    var i = 0
+    while i < list.length(queue)
+        for child in children(queue[i]) try
+            list.append(found, child)
+            list.append(queue, child)
+        i = i + 1
+    found
+
+word alive(pid: String) -> Bool
+    let result = process.run(["ps", "-o", "stat=", "-p", pid], process.ProcessOptions()) try
+    let state = text.trim(result.stdout)
+    if result.exit-code != 0 or state == ""
+        return false
+    not text.starts-with(state, "Z")
+
+word wait-gone(pids: List<String>, timeout-ms: Int) -> Unit
+    let start = instant.now()
+    while true
+        var any = false
+        for pid in pids
+            if alive(pid) try
+                any = true
+        if not any
+            return
+        if duration.to-milliseconds(duration.between(start, instant.now())) > timeout-ms
+            return err(error.new("test-timeout", "processes still running: " + text.join(pids, ", ")))
+        pause(20)
+
+word kill-int(pid: String) -> Unit
+    let result = process.run(["kill", "-INT", pid], process.ProcessOptions()) try
+    if result.exit-code != 0
+        return err(error.new("setup", "kill -INT " + pid + " failed: " + result.stderr))
+
+word test-order()
+    let root = scratch(5) try
+    defer clean(root)
+    let tasks = root + "/tasks"
+    write-task(tasks, "z.md", root + "/work1", "done", "2") try
+    write-task(tasks, "a.md", root + "/work2", "done", "") try
+    write-task(tasks, "m.md", root + "/work3", "done", "1") try
+    write-task(tasks, "b.md", root + "/work4", "done", "1") try
+    write-task(tasks, "c.md", root + "/work5", "done", "") try
+    let result = run-many(tasks, "1") try
+    check.equal(result.exit-code, 0)
+    check.equal(starts(result.stdout), ["b.md", "m.md", "z.md", "a.md", "c.md"])
+    check.equal(field(tasks + "/b.md", "status") try, "review")
+    check.true(text.index-of(file.read(tasks + "/b.md.log") try, "review") >= 0, "the log has the run's output")
+
+word test-overlap()
+    let root = scratch(2) try
+    defer clean(root)
+    let tasks = root + "/tasks"
+    let a = write-task(tasks, "a.md", root + "/work1", "chatter, done") try
+    let b = write-task(tasks, "b.md", root + "/work2", "chatter, done") try
+    let pidfile = root + "/many.pid"
+    let started = instant.now()
+    let many = start-many(tasks, "2", pidfile) try
+    defer proc.kill(many)
+    wait-status(a, "building", 3000) try
+    wait-status(b, "building", 3000) try
+    check.equal(field(a, "status") try, "building")
+    check.equal(field(b, "status") try, "building")
+    let out = drain(many, 100) try
+    let code = proc.wait(many) try
+    let elapsed = duration.to-milliseconds(duration.between(started, instant.now()))
+    check.equal(code, 0)
+    check.true(elapsed < 3500, "two chatter tasks should overlap: " + elapsed + " ms")
+    check.equal(field(a, "status") try, "review")
+    check.equal(field(b, "status") try, "review")
+    check.true(text.index-of(out, "start a.md") >= 0, out)
+    check.true(text.index-of(out, "start b.md") >= 0, out)
+
+word test-max-jobs()
+    let root = scratch(3) try
+    defer clean(root)
+    let tasks = root + "/tasks"
+    let a = write-task(tasks, "a.md", root + "/work1", "silent") try
+    let b = write-task(tasks, "b.md", root + "/work2", "silent") try
+    let c = write-task(tasks, "c.md", root + "/work3", "silent") try
+    let pidfile = root + "/many.pid"
+    let many = start-many(tasks, "", pidfile) try
+    defer proc.kill(many)
+    wait-status(a, "building", 3000) try
+    wait-status(b, "building", 3000) try
+    pause(300)
+    var building = 0
+    for path in [a, b, c]
+        if (field(path, "status") try) == "building"
+            building = building + 1
+    check.equal(building, 2)
+    check.equal(field(c, "status") try, "next")
+    check.false(file.exists(c + ".log"), "the third task did not start")
+    let pid = wait-file(pidfile, 3000) try
+    let pids = descendants(pid) try
+    kill-int(pid) try
+    let _out = drain(many, 200) try
+    let _code = proc.wait(many) try
+    wait-gone(pids, 2000) try
+
+word test-same-worktree()
+    let root = scratch(1) try
+    defer clean(root)
+    file.make-folder(root + "/work1/sub") try
+    let tasks = root + "/tasks"
+    let a = write-task(tasks, "a.md", root + "/work1", "chatter, done") try
+    let b = write-task(tasks, "b.md", root + "/work1/sub", "x, x, chatter, done") try
+    let started = instant.now()
+    let result = run-many(tasks, "2") try
+    let elapsed = duration.to-milliseconds(duration.between(started, instant.now()))
+    check.equal(result.exit-code, 0)
+    check.equal(field(a, "status") try, "review")
+    check.equal(field(b, "status") try, "review")
+    check.true(elapsed > 3200, "same-worktree tasks should wait for each other: " + elapsed + " ms")
+    check.true(text.index-of(result.stdout, "end a.md") < text.index-of(result.stdout, "start b.md"), result.stdout)
+
+word test-outcomes()
+    let root = scratch(3) try
+    defer clean(root)
+    let tasks = root + "/tasks"
+    let done = write-task(tasks, "done.md", root + "/work1", "done") try
+    let blocked = write-task(tasks, "blocked.md", root + "/work2", "blocked") try
+    let failed = write-task(tasks, "failed.md", root + "/work3", "crash") try
+    let result = run-many(tasks, "3") try
+    check.equal(result.exit-code, 2)
+    check.equal(field(done, "status") try, "review")
+    check.equal(field(blocked, "status") try, "blocked")
+    check.true(text.index-of(result.stdout, "done.md: review") >= 0, result.stdout)
+    check.true(text.index-of(result.stdout, "blocked.md: blocked") >= 0, result.stdout)
+    check.true(text.index-of(result.stdout, "which key") >= 0, result.stdout)
+    check.true(text.index-of(result.stdout, "failed.md: building") >= 0, result.stdout)
+    let log = file.read(failed + ".log") try
+    check.true(text.index-of(log, "acp-agent-exit") >= 0, log)
+
+word test-not-a-task()
+    let root = scratch(0) try
+    defer clean(root)
+    let tasks = root + "/tasks"
+    file.write("# Notes\n", tasks + "/README.md") try
+    let result = run-many(tasks, "1") try
+    check.equal(result.exit-code, 0)
+    check.true(text.index-of(result.stdout, "README.md") >= 0, result.stdout)
+    check.true(text.index-of(result.stdout, "no tasks to run") >= 0, result.stdout)
+
+word test-interrupt-and-continue()
+    let root = scratch(1) try
+    defer clean(root)
+    let tasks = root + "/tasks"
+    let path = write-task(tasks, "work.md", root + "/work1", "silent") try
+    let pidfile = root + "/many.pid"
+    let many = start-many(tasks, "1", pidfile) try
+    defer proc.kill(many)
+    wait-status(path, "building", 4000) try
+    wait-file(root + "/work1/taken", 4000) try
+    let pid = wait-file(pidfile, 4000) try
+    let pids = descendants(pid) try
+    check.true(list.length(pids) >= 2, "the runner and its agent are running")
+    kill-int(pid) try
+    let _out = drain(many, 200) try
+    let code = proc.wait(many) try
+    check.true(code != 0, "an interrupted run is not a success")
+    check.equal(field(path, "status") try, "building")
+    wait-gone(pids, 2000) try
+    let contents = file.read(path) try
+    file.write(text.replace(contents, "script: silent", "script: x, done"), path) try
+    let result = run-many(tasks, "1") try
+    check.equal(result.exit-code, 0)
+    check.equal(field(path, "status") try, "review")

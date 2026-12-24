@@ -1,0 +1,251 @@
+# A pool of task runs: select the ready task files, start them in order,
+# keep same-worktree tasks apart, and collect their status at the end.
+
+use task
+
+## One task file chosen for a run, with its worktree top folder.
+type Item = record
+    path: String
+    name: String
+    worktree: String
+    priority: Option<Int>
+
+type _Running = record
+    item: Item
+    child: Proc
+
+type _Poll = choice
+    Line(value: String)
+    Idle
+    Ended
+    Cancelled
+
+type _Shown = record
+    status: String
+    reason: String
+
+const _poll-ms = 20
+
+word _default-runner() -> List<String>
+    ["zhex", "run", "runner.zhex"]
+
+word _runner() -> List<String>
+    match env.get("RUNNER")
+        case Option.Some(value)
+            let parts = [part for part in text.split(value, " ") if part != ""]
+            if list.length(parts) == 0
+                _default-runner()
+            else
+                parts
+        case Option.None
+            _default-runner()
+
+word _before(a: Item, b: Item) -> Bool
+    match a.priority
+        case Option.Some(ap)
+            match b.priority
+                case Option.Some(bp)
+                    ap < bp
+                case Option.None
+                    true
+        case Option.None
+            false
+
+word _ordered(items: List<Item>) -> List<Item>
+    let out: List<Item> = []
+    for item in items
+        var at = list.length(out)
+        for i in range(0, list.length(out))
+            if _before(item, out[i])
+                at = i
+                break
+        list.insert(out, at, item)
+    out
+
+word _maybe-task(path: String, name: String) -> Option<Item>
+    let contents = file.read(path) catch problem
+        print("skip " + name + ": " + error.message(problem))
+        return Option.None
+    let job = task.parse(contents) catch problem
+        print("skip " + name + ": " + error.message(problem))
+        return Option.None
+    if job.status != "next" and job.status != "building"
+        return Option.None
+    let tree = task.worktree(job.workdir) catch problem
+        ""
+    Option.Some(Item(path, name, tree, job.priority))
+
+## The ready task files in folder, in the order they should start.
+word select(folder: String) -> List<Item>
+    let names = list.sort(file.list(folder) try)
+    let found: List<Item> = []
+    for name in names
+        if text.ends-with(name, ".md")
+            let path = file.join(folder, name)
+            match _maybe-task(path, name)
+                case Option.Some(item)
+                    list.append(found, item)
+                case Option.None
+                    pass
+    _ordered(found)
+
+word _start(item: Item, runner: List<String>) -> Proc
+    let log = item.path + ".log"
+    file.write("", log) try
+    let argv: List<String> = []
+    for part in runner
+        list.append(argv, part)
+    list.append(argv, item.path)
+    var no-env: Map<String, String> = {}
+    proc.spawn(argv, ".", true, no-env, "file:" + log) try
+
+word _append(path: String, content: String) -> Unit
+    file.write(content, path, true) catch problem
+        console.err("note: " + path + ": " + error.message(problem))
+
+word _poll(running: _Running) -> _Poll
+    let got = proc.read-line(running.child, _poll-ms) catch problem
+        if error.code(problem) == "cancelled"
+            return _Poll.Cancelled
+        if error.detail(problem, "reason") == "timeout"
+            return _Poll.Idle
+        return _Poll.Idle
+    match got
+        case Option.Some(line)
+            _Poll.Line(line)
+        case Option.None
+            _Poll.Ended
+
+word _busy(running: List<_Running>, worktree: String) -> Bool
+    if worktree == ""
+        return false
+    for r in running
+        if r.item.worktree == worktree
+            return true
+    false
+
+word _stop-all(running: List<_Running>) -> Unit
+    for r in running
+        proc.kill(r.child)
+        _show-end(r.item)
+
+word _unquote(raw: String) -> String
+    if text.starts-with(raw, "\"")
+        let decoded = json.decode(raw, "") catch (raw)
+        return decoded
+    if text.length(raw) > 1 and text.starts-with(raw, "'") and text.ends-with(raw, "'")
+        return text.slice(raw, 1, text.length(raw) - 1)
+    raw
+
+word _reason(contents: String) -> String
+    let lines = text.split(text.replace(contents, "\r", ""), "\n")
+    var inside = false
+    for line in lines
+        let trimmed = text.trim(line)
+        if trimmed == "---"
+            if inside
+                break
+            inside = true
+        elif inside and text.starts-with(trimmed, "reason:")
+            return _unquote(text.trim(text.slice(trimmed, 7)))
+    ""
+
+word _state(path: String) -> _Shown
+    let contents = file.read(path) catch problem
+        return _Shown("unreadable", "")
+    let job = task.parse(contents) catch problem
+        return _Shown("invalid", error.message(problem))
+    _Shown(job.status, _reason(contents))
+
+word _show-end(item: Item) -> Unit
+    let shown = _state(item.path)
+    print("end " + item.name + ": " + shown.status)
+
+word _end(running: _Running) -> Bool
+    var cancelled = false
+    let code = proc.wait(running.child) catch problem
+        if error.code(problem) == "cancelled"
+            cancelled = true
+        else
+            console.err("note: " + running.item.name + ": " + error.message(problem))
+        0
+    if cancelled
+        proc.kill(running.child)
+        return true
+    _show-end(running.item)
+    false
+
+word _schedule(items: List<Item>, runner: List<String>, jobs: Int) -> Unit
+    var running: List<_Running> = []
+    var next = 0
+    var stop = false
+    while not stop and (next < list.length(items) or list.length(running) > 0)
+        while next < list.length(items) and list.length(running) < jobs
+            let item = items[next]
+            if _busy(running, item.worktree)
+                break
+            next = next + 1
+            print("start " + item.name)
+            let child = _start(item, runner) catch problem
+                if error.code(problem) == "cancelled"
+                    stop = true
+                    break
+                _append(item.path + ".log", error.code(problem) + ": " + error.message(problem) + "\n")
+                _show-end(item)
+                continue
+            list.append(running, _Running(item, child))
+        if stop
+            break
+        var i = 0
+        while i < list.length(running)
+            let r = running[i]
+            match _poll(r)
+                case _Poll.Cancelled
+                    stop = true
+                    break
+                case _Poll.Line(value)
+                    _append(r.item.path + ".log", value + "\n")
+                    i = i + 1
+                case _Poll.Idle
+                    i = i + 1
+                case _Poll.Ended
+                    if _end(r)
+                        stop = true
+                        break
+                    list.remove-at(running, i)
+    if stop
+        print("cancelled")
+        _stop-all(running)
+        if list.length(running) > 0
+            duration.sleep(duration.from-milliseconds(50)) catch problem
+                console.err("note: " + error.message(problem))
+
+word _summary(items: List<Item>) -> Int
+    print("summary:")
+    var all-review = true
+    var any-blocked = false
+    for item in items
+        let shown = _state(item.path)
+        if shown.reason == ""
+            print(item.name + ": " + shown.status)
+        else
+            print(item.name + ": " + shown.status + " - " + shown.reason)
+        if shown.status != "review"
+            all-review = false
+        if shown.status == "blocked"
+            any-blocked = true
+    if all-review
+        0
+    elif any-blocked
+        2
+    else
+        1
+
+## Run the ready tasks in folder, at most jobs at once, and return the exit status.
+word run(folder: String, jobs: Int) -> Int
+    let items = select(folder) try
+    if list.length(items) == 0
+        print("no tasks to run")
+        return 0
+    _schedule(items, _runner(), jobs)
+    _summary(items)

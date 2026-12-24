@@ -1,0 +1,20 @@
+# Run several tasks: zhex run many.zhex <folder> [jobs]
+# Exit status: 0 when every task is review, 2 when some are blocked, 1 when
+# some could not go on.
+
+use pool
+
+word _jobs() -> Int
+    let raw = console.arg(1) catch "2"
+    let jobs = text.to-int(raw) catch
+        console.fail("jobs must be a whole number, 1 or more")
+    if jobs < 1
+        console.fail("jobs must be a whole number, 1 or more")
+    jobs
+
+word main() -> Unit
+    let folder = console.arg(0) catch
+        console.fail("usage: zhex run many.zhex <folder> [jobs]")
+    let status = pool.run(folder, _jobs()) catch problem
+        console.fail(error.code(problem) + ": " + error.message(problem))
+    console.exit(status)

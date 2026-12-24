@@ -8,6 +8,7 @@ use std/process
 ## The settings and state read from a task file.
 type Task = record
     status: String
+    priority: Option<Int>
     agent: List<String>
     workdir: String
     permissions: String
@@ -35,6 +36,7 @@ word parse(contents: String) -> Task
     let fields = parts.fields
     let task = Task(
         status: _get(fields, "status", ""),
+        priority: _priority(fields) try,
         agent: _words(_get(fields, "agent", "opencode acp")),
         workdir: _get(fields, "workdir", ""),
         permissions: _get(fields, "permissions", "refuse"),
@@ -159,6 +161,14 @@ word _get(fields: Map<String, String>, name: String, fallback: String) -> String
                 value
         case Option.None
             fallback
+
+word _priority(fields: Map<String, String>) -> Result<Option<Int>, Error>
+    let raw = _get(fields, "priority", "")
+    if raw == ""
+        return ok(Option.None)
+    let value = text.to-int(raw) catch
+        return err(_invalid("priority must be a whole number"))
+    ok(Option.Some(value))
 
 word _number(fields: Map<String, String>, name: String, fallback: Int, least: Int) -> Int
     let value = text.to-int(_get(fields, name, int.to-string(fallback))) catch (least - 1)
