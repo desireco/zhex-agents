@@ -7,6 +7,15 @@ use harness
 use known
 use std/process
 
+## The agent used when a task names none.
+const default-agent = "opencode"
+
+## The permission policy for a new task.
+const default-permissions = "refuse"
+
+## The number of turns allowed in one run by default.
+const default-step-limit = 5
+
 ## The settings and state read from a task file.
 type Task = record
     status: String
@@ -26,6 +35,7 @@ type Task = record
     attempts: Int
     reason: String
     body: String
+    reply: String = ""
 
 ## A document with frontmatter and a body.
 type Parts = record
@@ -46,21 +56,22 @@ word parse(contents: String) -> Task
     let task = Task(
         status: _get(fields, "status", ""),
         priority: _priority(fields) try,
-        agent: _get(fields, "agent", "opencode"),
+        agent: _get(fields, "agent", default-agent),
         model: _get(fields, "model", ""),
         thinking: _get(fields, "thinking", ""),
         workdir: _get(fields, "workdir", ""),
         machine: _get(fields, "machine", ""),
-        permissions: _get(fields, "permissions", "refuse"),
+        permissions: _get(fields, "permissions", default-permissions),
         confine: _get(fields, "confine", "on"),
         max-cost: _get(fields, "max-cost", "1.00"),
         timeout-ms: _number(fields, "timeout-ms", 1_800_000, 1) try,
         check-timeout-ms: _number(fields, "check-timeout-ms", 1_800_000, 1) try,
-        step-limit: _number(fields, "step-limit", 5, 1) try,
+        step-limit: _number(fields, "step-limit", default-step-limit, 1) try,
         session: _get(fields, "session", ""),
         attempts: _number(fields, "attempts", 0, 0) try,
         reason: _get(fields, "reason", ""),
-        body: parts.body)
+        body: parts.body,
+        reply: _get(fields, "reply", ""))
     if task.status == ""
         return err(_invalid("the task has no status"))
     task

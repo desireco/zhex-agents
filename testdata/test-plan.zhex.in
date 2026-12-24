@@ -1,0 +1,38 @@
+use agent
+use job
+use scripted
+
+word _work(root: String, worker: String, name: String) -> job.Job
+    let tree = file.join(root, name)
+    if name == "docs"
+        return job.Job(name, "script: chatter, done, fix", ["cat fixed"], tree, worker)
+    job.Job(name, "script: silent, ask", ["true"], tree, worker)
+
+word _step(worker: String, context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+    if item.id == 1
+        let plan = agent.converse(context, state, item) try
+        for name in text.split(plan.result, "\n")
+            list.append(plan.state.items, agent.Item(list.length(plan.state.items) + 1, name))
+        return ok(plan)
+    if item.id == 2
+        let jobs = [_work(context.home, worker, part.words) for part in state.items[1:]]
+        let ends = job.run-all(context, item, jobs, 2) try
+        for i in range(0, list.length(ends))
+            if ends[i].status != "review"
+                return err(error.new("build", ends[i].reason))
+            agent.note(state, jobs[i].name, ends[i].reply) try
+        if env.get("WAIT_BEFORE_SAVE") == Option.Some("yes")
+            file.write("ready", file.join(context.home, "waiting")) try
+            read-line("") try
+    match state.notes[item.words]
+        case Option.Some(reply)
+            ok(agent.Step(state, reply))
+        case Option.None
+            err(error.new("missing", item.words))
+
+## Plan once and save all the builds with the first result.
+word main()
+    let worker = file.read("worker") try
+    let runner = text.split(file.read("runner") try, "\n")
+    let who = scripted.new(["code\ndocs\ntests"], [])
+    agent.start(agent.Agent(name: "release", executor: who, step: _step(worker, _, _, _), runner: runner))

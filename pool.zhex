@@ -31,7 +31,10 @@ const _poll-ms = 20
 word _default-runner() -> List<String>
     ["zhex", "run", "runner.zhex"]
 
-word _runner() -> List<String>
+## Use the given command, then RUNNER, then the runner in the current folder.
+word runner(command: List<String>) -> List<String>
+    if list.length(command) > 0
+        return command
     match env.get("RUNNER")
         case Option.Some(value)
             let parts = [part for part in text.split(value, " ") if part != ""]
@@ -73,6 +76,10 @@ word _maybe-task(path: String, name: String) -> Option<Item>
         return Option.None
     if job.status != "next" and job.status != "building"
         return Option.None
+    Option.Some(item(path, job))
+
+## Group tasks by their worktree root. The runner reports a bad workdir.
+word item(path: String, job: task.Task) -> Item
     let tree = if job.machine == ""
         task.worktree(job.workdir) catch problem
             ""
@@ -80,7 +87,7 @@ word _maybe-task(path: String, name: String) -> Option<Item>
         ""
     else
         file.join(job.workdir, ".")
-    Option.Some(Item(path, name, tree, job.priority, job.machine))
+    Item(path, file.base(path), tree, job.priority, job.machine)
 
 ## The ready task files in folder, in the order they should start.
 word select(folder: String) -> List<Item>
@@ -151,10 +158,10 @@ word _free-index(pending: List<Item>, running: List<_Running>) -> Int
             return i
     -1
 
-word _stop-all(running: List<_Running>) -> Unit
+word _stop-all(running: List<_Running>, show: Bool) -> Unit
     for r in running
         proc.kill(r.child)
-        _show-end(r.item)
+        _show-end(r.item, show)
 
 word _state(path: String) -> _Shown
     let contents = file.read(path) catch problem
@@ -163,11 +170,14 @@ word _state(path: String) -> _Shown
         return _Shown("invalid", error.message(problem))
     _Shown(job.status, job.reason)
 
-word _show-end(item: Item) -> Unit
+word _show-end(item: Item, show: Bool) -> Unit
+    if not show
+        return
     let shown = _state(item.path)
     print("end " + item.name + ": " + shown.status)
 
-word _last-line(path: String) -> String
+## The last line of a runner log, or empty if it printed nothing.
+word last-line(path: String) -> String
     let contents = file.read(path) catch ""
     let clean = text.trim(text.replace(contents, "\r", ""))
     if clean == ""
@@ -175,7 +185,7 @@ word _last-line(path: String) -> String
     let lines = text.split(clean, "\n")
     text.trim(lines[-1])
 
-word _end(running: _Running) -> Bool
+word _end(running: _Running, show: Bool) -> Bool
     var cancelled = false
     let code = proc.wait(running.child) catch problem
         if error.code(problem) == "cancelled"
@@ -186,10 +196,13 @@ word _end(running: _Running) -> Bool
     if cancelled
         proc.kill(running.child)
         return true
-    _show-end(running.item)
+    _show-end(running.item, show)
     false
 
-word _schedule(items: List<Item>, runner: List<String>, jobs: Int) -> Bool
+## Run the given tasks and return true on cancellation. Only many prints progress.
+word schedule(items: List<Item>, runner: List<String>, jobs: Int, show: Bool = false) -> Bool
+    if jobs < 1
+        return err(error.new("job-limit", "at-most must be positive"))
     let pending = list.slice(items, 0, list.length(items))
     var running: List<_Running> = []
     var stop = false
@@ -200,13 +213,14 @@ word _schedule(items: List<Item>, runner: List<String>, jobs: Int) -> Bool
                 break
             let item = pending[at]
             list.remove-at(pending, at)
-            print("start " + item.name)
+            if show
+                print("start " + item.name)
             let child = _start(item, runner) catch problem
                 if error.code(problem) == "cancelled"
                     stop = true
                     break
                 _append(item.path + ".log", _problem(problem) + "\n")
-                _show-end(item)
+                _show-end(item, show)
                 continue
             list.append(running, _Running(item, child))
         if stop
@@ -221,7 +235,7 @@ word _schedule(items: List<Item>, runner: List<String>, jobs: Int) -> Bool
                 case _Poll.Failed(message)
                     proc.kill(r.child)
                     _append(r.item.path + ".log", message + "\n")
-                    _show-end(r.item)
+                    _show-end(r.item, show)
                     list.remove-at(running, i)
                 case _Poll.Line(value)
                     _append(r.item.path + ".log", value + "\n")
@@ -229,13 +243,14 @@ word _schedule(items: List<Item>, runner: List<String>, jobs: Int) -> Bool
                 case _Poll.Idle
                     i = i + 1
                 case _Poll.Ended
-                    if _end(r)
+                    if _end(r, show)
                         stop = true
                         break
                     list.remove-at(running, i)
     if stop
-        print("cancelled")
-        _stop-all(running)
+        if show
+            print("cancelled")
+        _stop-all(running, show)
         if list.length(running) > 0
             duration.sleep(duration.from-milliseconds(50)) catch problem
                 console.err("note: " + error.message(problem))
@@ -250,7 +265,7 @@ word _summary(items: List<Item>) -> Int
         let shown = _state(item.path)
         var reason = shown.reason
         if shown.status != "review" and shown.status != "blocked"
-            let last = _last-line(item.path + ".log")
+            let last = last-line(item.path + ".log")
             if last != ""
                 reason = last
         if reason == ""
@@ -278,7 +293,7 @@ word run(folder: String, jobs: Int) -> Int
     if list.length(items) == 0
         print("no tasks to run")
         return 0
-    let stopped = _schedule(items, _runner(), jobs)
+    let stopped = schedule(items, runner([]), jobs, true) try
     let status = _summary(items)
     if stopped
         1

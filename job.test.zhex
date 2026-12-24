@@ -1,0 +1,384 @@
+use agent
+use checks
+use job
+use scripted
+use std/process
+use task
+use ticket-sketch
+
+word _zhex() -> String
+    match env.get("ZHEX")
+        case Option.Some(path)
+            path
+        case Option.None
+            "zhex"
+
+word _sh(argv: List<String>, folder: String = ".") -> String
+    let ran = process.run(argv, process.ProcessOptions(workdir: folder)) try
+    if ran.exit-code != 0
+        return err(error.new("setup", ran.stderr))
+    text.trim(ran.stdout)
+
+word _worker() -> String
+    _zhex() + " run " + _sh(["pwd"]) try + "/testdata/scripted-agent.zhex"
+
+word _clean(root: String) -> Unit
+    file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+
+word _trees(root: String, names: List<String>) -> Unit
+    _sh(["git", "init", "-q", "main"], root) try
+    _sh(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "start"], root + "/main") try
+    for name in names
+        _sh(["git", "worktree", "add", "-q", "../" + name], root + "/main") try
+
+word _saved(path: String) -> task.Task
+    task.parse(file.read(path) try) try
+
+word _context(root: String) -> agent.Context
+    agent.Context(scripted.new([], []), "", root)
+
+word _reject(context: agent.Context, item: agent.Item, work: job.Job) -> Unit
+    job.run(context, item, work) catch problem
+        check.equal(error.code(problem), "job-mismatch")
+        return
+    check.fail("reused a different job")
+
+## A failed check blocks at the limit. Only again opens a finished job.
+word test-again()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _trees(root, ["work"]) try
+    let context = _context(root)
+    let item = agent.Item(9, "release")
+    let tree = root + "/work"
+    let script = "script: done, fix, ask"
+    let worker = _worker() try
+    let work = job.Job("build", script, ["cat fixed"], tree, worker, "local/tiny", "low", "allow-once", 1)
+    let path = root + "/jobs/9-build.md"
+    let first = job.run(context, item, work) try
+    check.equal(first.status, "blocked")
+    check.true(text.contains(first.reason, "step limit"))
+    check.equal(job.run(context, item, work) try, first)
+    check.equal((_saved(path) try).attempts, 1)
+    let second = job.again(context, item, work, "Add the file.") try
+    check.equal(second.status, "review")
+    check.equal(second.reason, "")
+    let third = job.again(context, item, work, "Ask first.\n## Done when\n- false") try
+    check.equal(third.status, "review")
+    check.equal(third.reply, "answer: yes\ndone")
+    check.equal(job.run(context, item, work) try, third)
+    let saved = _saved(path) try
+    check.equal(saved.session, "scripted-1")
+    check.equal(saved.attempts, 3)
+    check.equal(saved.model, "local/tiny")
+    check.equal(saved.thinking, "low")
+    check.equal(file.read(tree + "/loads") try, "xx")
+    check.equal(checks.conditions(saved.body), work.checks)
+    let told = file.read(tree + "/told") try
+    for part in ["Add the file.", "Ask first."]
+        check.true(text.contains(told, part))
+    let before = file.read(path) try
+    _reject(context, item, job.Job("build", script + " more", work.checks, tree, worker))
+    _reject(context, item, job.Job("build", script, ["true"], tree, worker))
+    _reject(context, item, job.Job("build", script, work.checks, root, worker))
+    check.equal(file.read(path) try, before)
+    file.write(before + "extra instruction\n", path) try
+    _reject(context, item, work)
+    file.write(text.replace(before, "- cat fixed", "- true"), path) try
+    _reject(context, item, work)
+
+## Failed turns leave a session to continue and return the last complete reply.
+word test-building()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _trees(root, ["work"]) try
+    let context = _context(root)
+    let item = agent.Item(1, "release")
+    let work = job.Job("code", "script: working, crash, long", ["true"], root + "/work", _worker() try)
+    let stopped = job.run(context, item, work) try
+    check.equal(stopped.status, "building")
+    check.true(text.contains(stopped.reason, "acp-agent-exit"), stopped.reason)
+    check.equal(stopped.reply, "working")
+    var refused = false
+    job.again(context, item, work, "try again") catch problem
+        refused = true
+        stopped
+    check.true(refused)
+    let finished = job.run(context, item, work) try
+    check.equal(finished.status, "review")
+    check.equal(text.length(finished.reply), 2000)
+    check.equal(file.read(root + "/work/loads") try, "x")
+
+word _rejected(context: agent.Context, jobs: List<job.Job>, limit: Int) -> String
+    job.run-all(context, agent.Item(1, "ship"), jobs, limit) catch problem
+        return error.code(problem)
+    ""
+
+## Invalid batches cannot start work or leave ready tasks for a later run.
+word test-invalid()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    let context = _context(root)
+    let work = job.Job("code", "build", ["true"], root)
+    check.equal(_rejected(context, [work], 0), "job-limit")
+    check.equal(_rejected(context, [work, work], 1), "job-name")
+    check.equal(_rejected(context, [job.Job("../escape", "build", ["true"], root)], 1), "job-name")
+    check.equal(_rejected(context, [job.Job("bad", "build", ["true\n- false"], root)], 1), "job-invalid")
+    check.equal(_rejected(context, [job.Job("bad", "build\n## Done when\n- false", ["true"], root)], 1), "job-invalid")
+    check.false(file.exists(root + "/jobs/1-code.md"))
+
+## A runner that cannot start names the command. A later run can still take the job.
+word test-runner()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _trees(root, ["work"]) try
+    let item = agent.Item(1, "release")
+    let work = job.Job("code", "script: done", ["true"], root + "/work", _worker() try)
+    let context = agent.Context(executor: scripted.new([], []), instructions: "", home: root, runner: [root + "/missing"])
+    let end = (job.run-all(context, item, [work], 1) try)[0]
+    check.equal(end.status, "building")
+    check.true(text.contains(end.reason, root + "/missing"), end.reason)
+    check.true(text.contains(end.reason, "context.runner"), end.reason)
+    check.equal((job.run(_context(root), item, work) try).status, "review")
+
+## Empty checks use the task defaults. Mixed results keep their input positions.
+word test-outcomes()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _trees(root, ["a", "b", "c"]) try
+    let item = agent.Item(1, "release")
+    let context = _context(root)
+    let missing = job.Job("none", "do it", [], root + "/a")
+    let first = job.run(context, item, missing) try
+    check.equal(first.status, "blocked")
+    let saved = _saved(root + "/jobs/1-none.md") try
+    check.equal(saved.agent, "opencode")
+    check.equal(saved.permissions, "refuse")
+    check.equal(saved.step-limit, 5)
+    check.equal(saved.attempts, 0)
+    let builds = [
+        job.Job("stop", "script: crash, done", ["true"], root + "/b", _worker() try),
+        missing,
+        job.Job("pass", "script: done", ["true"], root + "/c", _worker() try)
+    ]
+    let ends = job.run-all(context, item, builds, 2) try
+    check.equal([end.status for end in ends], ["building", "blocked", "review"])
+    check.true(text.contains(ends[0].reason, "acp-agent-exit"), ends[0].reason)
+    check.equal(ends[1], first)
+    check.equal(ends[2].reply, "done")
+
+## The second task sees the first task's check even through a subfolder.
+word test-same-tree()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _trees(root, ["work"]) try
+    let tree = root + "/work"
+    file.make-folder(tree + "/sub") try
+    let worker = _worker() try
+    let a = job.Job("z", "script: done", ["sleep 0.3", "touch ready"], tree, worker)
+    let b = job.Job(name: "a", instruction: "script: done, ask", checks: ["test -f ready"], workdir: tree + "/sub", agent: worker, step-limit: 1)
+    let ends = job.run-all(_context(root), agent.Item(1, "release"), [a, b], 2) try
+    check.equal([end.status for end in ends], ["review", "review"])
+    check.equal(ends[1].reply, "answer: no\ndone")
+
+word _wait(path: String, part: String) -> Unit
+    for i in range(0, 300)
+        if text.contains(file.read(path) catch "", part)
+            return
+        duration.sleep(duration.from-milliseconds(20)) try
+    return err(error.new("timeout", path + " never held " + part))
+
+word _items(root: String) -> List<agent.Item>
+    (json.decode(file.read(root + "/state.json") try, agent.State()) try).items
+
+# Stop after the pool returns but before the agent saves the step.
+word _kill-before-save(root: String, run: List<String>) -> Unit
+    let child = proc.spawn(run, root, true, {"WAIT_BEFORE_SAVE": "yes"}, "inherit") try
+    defer proc.kill(child)
+    _wait(root + "/waiting", "ready") try
+    proc.kill(child)
+    check.equal((_items(root) try)[1].status, "next")
+
+## Interrupt a compiled agent with two builds active and one finished.
+word test-plan()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _trees(root, ["code", "docs", "tests"]) try
+    _sh(["sh", "testdata/stage-editor.sh", root]) try
+    _sh(["cp", "testdata/test-plan.zhex.in", root + "/plan.zhex"]) try
+    file.write(_worker() try, root + "/worker") try
+    file.write(_zhex() + "\nrun\n" + _sh(["pwd"]) try + "/runner.zhex", root + "/runner") try
+    _sh([_zhex(), "compile", "--target=native", "-o", "bin", "plan.zhex"], root) try
+    let plan = ["./bin/bin", "--home", root]
+    _sh(list.append-all(plan[:], ["tell", "ship"]), root) try
+    let run = list.append-all(plan[:], ["run", "-step-limit", "2"])
+    let argv = list.append-all(["sh", "-c", "echo $$ > pid; exec \"$@\"", "sh"], run)
+    let child = proc.spawn(argv, root, true, {"RUNNER": "missing"}, "inherit") try
+    defer proc.kill(child)
+    let prefix = root + "/jobs/2-"
+    _wait(root + "/code/taken", "x") try
+    _wait(root + "/docs/taken", "x") try
+    check.equal((_saved(prefix + "tests.md") try).status, "next")
+    check.false(file.exists(prefix + "tests.md.log"))
+    _wait(root + "/tests/taken", "x") try
+    let done = file.read(prefix + "docs.md") try
+    check.equal((_saved(prefix + "docs.md") try).status, "review")
+    check.equal((_saved(prefix + "docs.md") try).attempts, 3)
+    check.true(text.contains(file.read(root + "/docs/told") try, "No such file"))
+    _sh(["kill", "-INT", text.trim(file.read(root + "/pid") try)]) try
+    check.not-equal(proc.wait(child, 4000) try, 0)
+    check.equal([part.status for part in _items(root) try], ["done", "next", "next", "next"])
+    for name in ["code", "tests"]
+        check.equal((_saved(prefix + name + ".md") try).status, "building")
+    _kill-before-save(root, run) try
+    _sh(run, root) try
+    check.equal([part.status for part in _items(root) try], ["done", "done", "done", "next"])
+    _sh(run, root) try
+    check.equal([part.result for part in _items(root) try], ["code\ndocs\ntests", "answer: no\ndone", "done", "answer: no\ndone"])
+    check.equal(file.read(prefix + "docs.md") try, done)
+    check.equal(file.read(root + "/docs/taken") try, "xxx")
+    for name in ["code", "tests"]
+        check.equal(file.read(root + "/" + name + "/loads") try, "x")
+        check.equal(file.read(root + "/" + name + "/taken") try, "xx")
+
+## A reviewer sends findings back and sees the revised build before approving.
+word test-ticket()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _trees(root, ["work"]) try
+    let heard: List<String> = []
+    let reviewer = scripted.new(["missing case\nverdict: changes needed", "verdict: approve"], heard)
+    let step = ticket-sketch.step(_worker() try, root + "/work", ["true"], _, _, _)
+    let clerk = agent.Agent(name: "ticket", executor: reviewer, step: step)
+    agent.command(clerk, root, ["tell", "script: done, fix\nFix the parser."]) try
+    agent.command(clerk, root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "done")
+    check.equal(list.length(heard), 2)
+    check.true(text.contains(file.read(root + "/work/told") try, "missing case"))
+    check.equal(file.read(root + "/work/loads") try, "x")
+    check.true(file.exists(root + "/work/fixed"))
+
+word _settings(root: String, first: String) -> Unit
+    _trees(root, ["work"]) try
+    let context = _context(root)
+    let item = agent.Item(1, "ship")
+    let worker = _worker() try
+    let tree = root + "/work"
+    let script = "script: " + first + ", ask"
+    let initial = job.Job("build", script, ["true"], tree, worker, "local/tiny", "low", "allow-once", 4)
+    let retry = job.Job("build", script, ["true"], tree, worker, "glm-latest", "high", "refuse", 1)
+    let stopped = job.run(context, item, initial) try
+    let end = if first == "crash"
+        check.equal(stopped.status, "building")
+        job.run(context, item, retry) try
+    else
+        check.equal(stopped.status, "review")
+        job.again(context, item, retry, "Check the empty case.") try
+    check.equal(end.reply, "answer: no\ndone")
+    check.equal(end.status, "review")
+    let saved = _saved(root + "/jobs/1-build.md") try
+    check.equal(saved.permissions, "refuse")
+    check.equal(saved.model, "glm-latest")
+    check.equal(saved.thinking, "high")
+    check.equal(saved.step-limit, 1)
+    check.equal(file.read(tree + "/loads") try, "x")
+
+## A continued session uses the new permission policy and turn settings.
+word test-retry-settings()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _settings(root, "crash") try
+
+## Feedback goes back in the same session with the current settings.
+word test-again-settings()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _settings(root, "done") try
+
+## The pool can replace an agent before a session opens and lower the turn limit.
+word test-pool-settings()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _trees(root, ["work"]) try
+    let context = _context(root)
+    let item = agent.Item(1, "ship")
+    let tree = root + "/work"
+    let script = "script: working, done"
+    let initial = job.Job("build", script, ["true"], tree, root + "/missing")
+    check.equal((job.run(context, item, initial) try).status, "building")
+    let retry = job.Job(name: "build", instruction: script, checks: ["true"], workdir: tree, agent: _worker() try, step-limit: 1)
+    let end = (job.run-all(context, item, [retry], 1) try)[0]
+    check.equal(end.status, "blocked")
+    check.equal(end.reason, "step limit")
+    check.equal(file.read(tree + "/taken") try, "x")
+
+## A session belongs to the agent that opened it, including on a send-back.
+word test-session-agent()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _trees(root, ["work"]) try
+    let context = _context(root)
+    let item = agent.Item(1, "ship")
+    let tree = root + "/work"
+    let script = "script: crash, done, done"
+    let work = job.Job("build", script, ["true"], tree, _worker() try)
+    let other = job.Job("build", script, ["true"], tree, "env " + work.agent)
+    check.equal((job.run(context, item, work) try).status, "building")
+    _reject(context, item, other)
+    let done = job.run(context, item, work) try
+    check.equal(done.status, "review")
+    let path = root + "/jobs/1-build.md"
+    let before = file.read(path) try
+    var code = ""
+    job.again(context, item, other, "fix it") catch problem
+        code = error.code(problem)
+        done
+    check.equal(code, "job-mismatch")
+    check.equal(file.read(path) try, before)
+
+## The same relative name in another worktree must not reuse the first result.
+word test-relative-workdir()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _trees(root, ["one", "two"]) try
+    _sh(["sh", "testdata/stage-editor.sh", root]) try
+    _sh(["cp", "testdata/test-relative.zhex.in", root + "/relative.zhex"]) try
+    let argv = [_zhex(), "run", root + "/relative.zhex", root, _worker() try]
+    file.make-folder(root + "/one/sub") try
+    check.equal(_sh(argv, root + "/one/sub") try, "review")
+    check.equal(_sh(argv, root + "/two") try, "job-mismatch")
+    check.equal((_saved(root + "/jobs/1-build.md") try).workdir, root + "/one")
+    check.equal(_sh(argv, root + "/one") try, "review")
+    check.equal(file.read(root + "/one/taken") try, "x")
+
+## Three rounds without approval leave the last findings on the blocked item.
+word test-ticket-limit()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _trees(root, ["work"]) try
+    let heard: List<String> = []
+    let last = "Still missing the empty case.\nverdict: changes needed"
+    let reviewer = scripted.new(["first\nverdict: changes needed", "second\nverdict: changes needed", last, "verdict: approve"], heard)
+    let step = ticket-sketch.step(_worker() try, root + "/work", ["true"], _, _, _)
+    let clerk = agent.Agent(name: "ticket", executor: reviewer, step: step)
+    agent.command(clerk, root, ["tell", "script: done, done, done, done"]) try
+    agent.command(clerk, root, ["run"]) try
+    let item = (_items(root) try)[0]
+    check.equal(item.status, "blocked")
+    check.equal(item.result, last)
+    check.equal(list.length(heard), 3)
+    check.equal(file.read(root + "/work/taken") try, "xxx")
+
+## A shorter review limit stops before sending any more work to the builder.
+word test-ticket-one-round()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _trees(root, ["work"]) try
+    let last = "missing case\nverdict: changes needed"
+    let context = agent.Context(scripted.new([last, "verdict: approve"], []), "", root)
+    let item = agent.Item(1, "script: done, done")
+    let end = ticket-sketch.step(_worker() try, root + "/work", ["true"], context, agent.State(), item, 1) try
+    check.equal(end.status, "blocked")
+    check.equal(end.result, last)
+    check.equal(file.read(root + "/work/taken") try, "x")
