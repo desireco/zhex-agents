@@ -1,0 +1,213 @@
+# A stand-in chat completions server for tests. It listens on 127.0.0.1 on a
+# port the system picks, writes the port to a file, and serves the scenario
+# named on the command line. It needs no network and no key.
+#
+# Arguments: <port-file> <scenario> <request-log>
+
+use std/http
+use std/sse
+
+word _chunk(content: String, finish: String) -> String
+    let delta = Json.Object({"content": Json.Text(content)})
+    let fields: Map<String, Json> = {"delta": delta, "finish_reason": Json.Null}
+    if finish != ""
+        map.put(fields, "finish_reason", Json.Text(finish))
+    json.encode(Json.Object({"choices": Json.List([Json.Object(fields)])})) try
+
+word _tool-chunk(calls: List<Json>, finish: String) -> String
+    let delta = Json.Object({"tool_calls": Json.List(calls)})
+    let fields: Map<String, Json> = {"delta": delta, "finish_reason": Json.Null}
+    if finish != ""
+        map.put(fields, "finish_reason", Json.Text(finish))
+    json.encode(Json.Object({"choices": Json.List([Json.Object(fields)])})) try
+
+word _call(index: Int, id: String, name: String, arguments: String) -> Json
+    let function: Map<String, Json> = {}
+    if name != ""
+        map.put(function, "name", Json.Text(name))
+    if arguments != ""
+        map.put(function, "arguments", Json.Text(arguments))
+    let fields: Map<String, Json> = {"index": Json.Number(int.to-string(index)), "function": Json.Object(function)}
+    if id != ""
+        map.put(fields, "id", Json.Text(id))
+    Json.Object(fields)
+
+word _usage(total: Int, cost: String) -> String
+    let fields: Map<String, Json> = {
+        "prompt_tokens": Json.Number("3"),
+        "completion_tokens": Json.Number(int.to-string(total - 3)),
+        "total_tokens": Json.Number(int.to-string(total))
+    }
+    if cost != ""
+        map.put(fields, "cost", Json.Number(cost))
+    json.encode(Json.Object({"choices": Json.List([]), "usage": Json.Object(fields)})) try
+
+word _error-data(message: String, code: String) -> String
+    json.encode(Json.Object({"error": Json.Object({"message": Json.Text(message), "code": Json.Text(code)})})) try
+
+word _event(writer: NetResponseWriter, data: String) -> Result<Unit, Error>
+    sse.write(writer, sse.Event(data: data)) try
+    ok()
+
+word _finish(writer: NetResponseWriter) -> Unit
+    http.finish-response(writer) catch problem
+        console.err(error.message(problem))
+
+word _stream-ok(exchange: http.ServerExchange) -> Result<Unit, Error>
+    let writer = sse.start(exchange) try
+    defer _finish(writer)
+    sse.write-comment(writer, "ping") try
+    _event(writer, _chunk("Hel", "") try) try
+    sse.write-comment(writer, "still here") try
+    _event(writer, _chunk("lo", "stop") try) try
+    _event(writer, _usage(5, "0.0001") try) try
+    _event(writer, "[DONE]") try
+    ok()
+
+word _stream-tool(exchange: http.ServerExchange) -> Result<Unit, Error>
+    let writer = sse.start(exchange) try
+    defer _finish(writer)
+    _event(writer, _chunk("Checking.", "") try) try
+    let first: List<Json> = [
+        _call(0, "call_1", "read_file", "{\"pa"),
+        _call(1, "call_2", "list_files", "{")
+    ]
+    _event(writer, _tool-chunk(first, "") try) try
+    let second: List<Json> = [
+        _call(0, "", "", "th\":\"a.txt\"}"),
+        _call(1, "", "", "}")
+    ]
+    _event(writer, _tool-chunk(second, "tool_calls") try) try
+    _event(writer, _usage(7, "0.0002") try) try
+    _event(writer, "[DONE]") try
+    ok()
+
+word _stream-cut(exchange: http.ServerExchange) -> Result<Unit, Error>
+    let writer = sse.start(exchange) try
+    defer _finish(writer)
+    _event(writer, _chunk("half", "") try) try
+    ok()
+
+word _stream-silent(exchange: http.ServerExchange) -> Result<Unit, Error>
+    let writer = sse.start(exchange) try
+    defer _finish(writer)
+    sse.write-comment(writer, "ping") try
+    duration.sleep(duration.from-milliseconds(5000)) try
+    _event(writer, _chunk("late", "stop") try) try
+    _event(writer, "[DONE]") try
+    ok()
+
+word _stream-error(exchange: http.ServerExchange) -> Result<Unit, Error>
+    let writer = sse.start(exchange) try
+    defer _finish(writer)
+    _event(writer, _error-data("Insufficient credits", "insufficient_credits") try) try
+    ok()
+
+word _stream-broken(exchange: http.ServerExchange) -> Result<Unit, Error>
+    let writer = sse.start(exchange) try
+    defer _finish(writer)
+    _event(writer, "not json") try
+    ok()
+
+word _stream-length(exchange: http.ServerExchange) -> Result<Unit, Error>
+    let writer = sse.start(exchange) try
+    defer _finish(writer)
+    _event(writer, _chunk("cut", "length") try) try
+    _event(writer, _usage(4, "0.0001") try) try
+    _event(writer, "[DONE]") try
+    ok()
+
+word _status-response(exchange: http.ServerExchange, status: Int, message: String, retry-after: String = "") -> Unit
+    var headers = http.header-set(http.headers-new(), "content-type", "application/json")
+    if retry-after != ""
+        headers = http.header-set(headers, "retry-after", retry-after)
+    let body = json.encode(Json.Object({"error": Json.Object({"message": Json.Text(message)})})) catch ""
+    let response = http.Response(status: status, headers: headers, body: http.body-from-text(body))
+    http.respond(exchange, response) catch problem
+        console.err(error.message(problem))
+
+word _require-auth(exchange: http.ServerExchange) -> Bool
+    match http.header-get(exchange.request.headers, "authorization")
+        case Option.Some(value)
+            text.starts-with(value, "Bearer ") and text.length(value) > 7
+        case Option.None
+            false
+
+word _echo-auth-error(exchange: http.ServerExchange) -> Unit
+    let shown = match http.header-get(exchange.request.headers, "authorization")
+        case Option.Some(value)
+            value
+        case Option.None
+            "missing"
+    _status-response(exchange, 418, shown)
+
+word _handle(exchange: http.ServerExchange, scenario: String, count: Int, log: String) -> Result<Unit, Error>
+    let body = http.body-text(exchange.request.body, 5000) try
+    file.write(body + "\n", log, true) try
+    if scenario == "ok"
+        _stream-ok(exchange) try
+    elif scenario == "tool"
+        _stream-tool(exchange) try
+    elif scenario == "cut"
+        _stream-cut(exchange) try
+    elif scenario == "silent"
+        _stream-silent(exchange) try
+    elif scenario == "stream-error"
+        _stream-error(exchange) try
+    elif scenario == "broken"
+        _stream-broken(exchange) try
+    elif scenario == "length"
+        _stream-length(exchange) try
+    elif scenario == "retry"
+        if count == 1
+            _status-response(exchange, 429, "busy", "0")
+        else
+            _stream-ok(exchange) try
+    elif scenario == "retry-after"
+        if count == 1
+            _status-response(exchange, 429, "busy", "1")
+        else
+            _stream-ok(exchange) try
+    elif scenario == "retry5"
+        if count == 1
+            _status-response(exchange, 500, "server error")
+        else
+            _stream-ok(exchange) try
+    elif scenario == "always-busy"
+        _status-response(exchange, 429, "busy", "0")
+    elif scenario == "unauthorized"
+        _status-response(exchange, 401, "bad key")
+    elif scenario == "no-credit"
+        _status-response(exchange, 402, "Insufficient credits")
+    elif scenario == "too-long"
+        _status-response(exchange, 400, "maximum context length exceeded")
+    elif scenario == "status"
+        _status-response(exchange, 418, "teapot")
+    elif scenario == "echo-auth-error"
+        _echo-auth-error(exchange)
+    elif scenario == "require-auth"
+        if _require-auth(exchange)
+            _stream-ok(exchange) try
+        else
+            _status-response(exchange, 401, "bad key")
+    else
+        _status-response(exchange, 404, "no such scenario")
+    ok()
+
+word main()
+    let portfile = console.arg(0) catch
+        console.fail("usage: chat-server <port-file> <scenario> <request-log>")
+    let scenario = console.arg(1) catch ""
+    let log = console.arg(2) catch ""
+    let listener = http.listen("127.0.0.1", 0) try
+    defer http.close(listener)
+    file.write(int.to-string(http.port(listener)), portfile) try
+    var count = 0
+    while true
+        match http.accept(listener, 0) try
+            case Option.Some(exchange)
+                count = count + 1
+                _handle(exchange, scenario, count, log) catch problem
+                    console.err(error.message(problem))
+            case Option.None
+                pass

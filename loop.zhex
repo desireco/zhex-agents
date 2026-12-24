@@ -20,6 +20,15 @@ const _go-on = "Continue the task. Its instruction has not changed."
 
 ## Run the task at path until it goes to review, is blocked, or a turn fails.
 word run(path: String) -> Outcome
+    _run(path, Option.None) try
+
+## Run the task at path with a given executor instead of the agent named in
+## the task. An executor that cannot edit files is refused before the task is
+## claimed.
+word run-with(path: String, who: executor.Executor) -> Outcome
+    _run(path, Option.Some(who)) try
+
+word _run(path: String, given: Option<executor.Executor>) -> Outcome
     let lock = file.lock(path + ".lock") try
     defer file.unlock(lock)
     let contents = file.read(path) try
@@ -30,14 +39,29 @@ word run(path: String) -> Outcome
         console.err("note: the runner does not use the field \"" + name + "\"")
     task.check-ready(job) try
     let folder = task.worktree(job.workdir) try
+    match given
+        case Option.Some(who)
+            if not who.edits-files
+                return err(_cannot-edit(who))
+        case Option.None
+            pass
     if job.status == "next"
         task.replace-file(path, task.with-fields(contents, {"status": "building", "reason": "", "checks": ""}) try) try
     if list.length(checks.conditions(job.body)) == 0
         return _finish(path, Outcome("blocked", "the task has no done-condition: list commands under \"## Done when\"")) try
-    _steps(path, job, folder) try
+    _steps(path, job, folder, given) try
 
-word _steps(path: String, job: task.Task, folder: String) -> Outcome
-    let who = known.agent(job.agent, job.timeout-ms) try
+word _cannot-edit(who: executor.Executor) -> Error
+    error.new("cannot-edit", "the executor \"" + who.name + "\" cannot edit files; a task needs an executor that edits files")
+
+word _steps(path: String, job: task.Task, folder: String, given: Option<executor.Executor>) -> Outcome
+    let who = match given
+        case Option.Some(value)
+            value
+        case Option.None
+            known.agent(job.agent, job.timeout-ms) try
+    if not who.edits-files
+        return err(_cannot-edit(who))
     let talk = executor.open(who, job.session, folder) try
     defer executor.close(talk)
     if talk.session != job.session

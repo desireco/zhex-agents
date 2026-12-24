@@ -1,0 +1,354 @@
+# These tests run the endpoint executor against testdata/chat-server.zhex. They
+# need mktemp and Zhex on the PATH or named by the ZHEX environment variable.
+# They need no outside network and no real key.
+
+use endpoint
+use executor
+use std/process
+
+type _Server = record
+    child: Proc
+    address: String
+    log: String
+
+type _Failure = record
+    code: String
+    message: String
+
+word zhex() -> String
+    match env.get("ZHEX")
+        case Option.Some(path)
+            path
+        case Option.None
+            "zhex"
+
+word sh(argv: List<String>, folder: String) -> String
+    let result = process.run(argv, process.ProcessOptions(workdir: folder)) try
+    if result.exit-code != 0
+        return err(error.new("setup", argv[0] + " failed: " + result.stderr))
+    text.trim(result.stdout)
+
+word repo() -> String
+    sh(["pwd"], ".") try
+
+word scratch() -> String
+    sh(["mktemp", "-d"], ".") try
+
+word clean(root: String) -> Unit
+    file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+
+word pause(ms: Int) -> Unit
+    duration.sleep(duration.from-milliseconds(ms)) catch problem
+        console.err(error.message(problem))
+
+word wait-file(path: String, timeout-ms: Int) -> String
+    let start = instant.now()
+    while true
+        let got = file.read(path) catch ""
+        if text.trim(got) != ""
+            return text.trim(got)
+        if duration.to-milliseconds(duration.between(start, instant.now())) > timeout-ms
+            return err(error.new("test-timeout", path + " was not written"))
+        pause(20)
+    ""
+
+word start(root: String, scenario: String, name: String) -> _Server
+    let portfile = root + "/port-" + name
+    let log = root + "/requests-" + name + ".log"
+    let argv = [zhex(), "run", repo() try + "/testdata/chat-server.zhex", portfile, scenario, log]
+    let none: Map<String, String> = {}
+    let child = proc.spawn(argv, ".", true, none, "inherit") try
+    let port = wait-file(portfile, 3000) catch problem
+        proc.kill(child)
+        return err(problem)
+    _Server(child, "http://127.0.0.1:" + port, log)
+
+word stop(child: Proc) -> Unit
+    proc.kill(child)
+    let _code = proc.wait(child, 1000) catch -1
+    pass
+
+word no(question: executor.Question) -> String
+    ""
+
+word setup(address: String, root: String, model: String = "test-model", key-name: String = "", timeout-ms: Int = 2000, max-tokens: Int = 64, retries: Int = 0, retry-ms: Int = 1, name: String = "test-endpoint") -> endpoint.Setup
+    endpoint.Setup(
+        name: name,
+        address: address,
+        model: model,
+        key-name: key-name,
+        folder: root + "/chats",
+        timeout-ms: timeout-ms,
+        max-tokens: max-tokens,
+        retries: retries,
+        retry-ms: retry-ms)
+
+word say-once(config: endpoint.Setup, session: String, words: String) -> executor.Reply
+    let who = endpoint.new(config)
+    let talk = executor.open(who, session, "") try
+    defer executor.close(talk)
+    executor.say(talk, words, no(_)) try
+
+word fail-say(config: endpoint.Setup, session: String, words: String) -> _Failure
+    let who = endpoint.new(config)
+    let talk = executor.open(who, session, "") try
+    defer executor.close(talk)
+    var found = _Failure("", "")
+    let _reply = executor.say(talk, words, no(_)) catch problem
+        found = _Failure(error.code(problem), error.message(problem))
+        executor.Reply("")
+    found
+
+word first-request(srv: _Server) -> Json
+    let raw = text.trim(file.read(srv.log) try)
+    let lines = text.split(raw, "\n")
+    json.parse(lines[0]) try
+
+word request-count(srv: _Server) -> Int
+    let raw = text.trim(file.read(srv.log) try)
+    if raw == ""
+        return 0
+    list.length(text.split(raw, "\n"))
+
+word test-a-reply-streams-with-tokens-and-cost()
+    let root = scratch() try
+    defer clean(root)
+    let srv = start(root, "ok", "ok") try
+    defer stop(srv.child)
+    let config = setup(srv.address, root)
+    let reply = say-once(config, "", "hi") try
+    check.equal(reply.words, "Hello")
+    check.equal(reply.ended, "done")
+    check.equal(reply.tokens, 5)
+    check.equal(reply.cost, "0.0001")
+    check.equal(list.length(reply.tool-calls), 0)
+    let request = first-request(srv) try
+    check.equal(json.text(request, "model") try, "test-model")
+    check.equal(json.bool(request, "stream") try, true)
+    check.equal(json.bool(json.object(request, "stream_options") try, "include_usage") try, true)
+    check.equal(json.int(request, "max_tokens") try, 64)
+    let messages = json.list(request, "messages") try
+    check.equal(list.length(messages), 1)
+    check.equal(json.text(messages[0], "role") try, "user")
+    check.equal(json.text(messages[0], "content") try, "hi")
+    let names = file.list(config.folder) try
+    check.equal(list.length(names), 1)
+    let path = file.join(config.folder, names[0])
+    check.equal(sh(["stat", "-c", "%a", path], ".") try, "600")
+
+word test-tool-calls-are-assembled()
+    let root = scratch() try
+    defer clean(root)
+    let srv = start(root, "tool", "tool") try
+    defer stop(srv.child)
+    let config = setup(srv.address, root)
+    let who = endpoint.new(config)
+    let talk = executor.open(who, "", "") try
+    let reply = executor.say(talk, "look", no(_)) try
+    check.equal(reply.words, "Checking.")
+    check.equal(list.length(reply.tool-calls), 2)
+    check.equal(reply.tool-calls[0].id, "call_1")
+    check.equal(reply.tool-calls[0].name, "read_file")
+    check.equal(reply.tool-calls[0].arguments, "{\"path\":\"a.txt\"}")
+    check.equal(reply.tool-calls[1].id, "call_2")
+    check.equal(reply.tool-calls[1].name, "list_files")
+    check.equal(reply.tool-calls[1].arguments, "{}")
+    check.equal(reply.tokens, 7)
+    check.equal(reply.cost, "0.0002")
+    let session = talk.session
+    executor.close(talk)
+    let again = executor.open(who, session, "") try
+    check.equal((executor.say(again, "more", no(_)) try).words, "Checking.")
+    executor.close(again)
+    let raw = text.trim(file.read(srv.log) try)
+    let lines = text.split(raw, "\n")
+    let request = json.parse(lines[1]) try
+    let messages = json.list(request, "messages") try
+    check.equal(list.length(messages), 3)
+    let saved-calls = json.list(messages[1], "tool_calls") try
+    check.equal(list.length(saved-calls), 2)
+    check.equal(json.text(saved-calls[0], "id") try, "call_1")
+    check.equal(json.text(json.object(saved-calls[0], "function") try, "name") try, "read_file")
+
+word test-a-spending-limit-is-small-by-default()
+    let defaults = endpoint.Setup("n", "http://127.0.0.1:1", "m", "", "folder")
+    check.true(defaults.max-tokens > 0 and defaults.max-tokens <= 4096, "small default token limit")
+
+word expect-code(root: String, name: String, scenario: String, wanted: String) -> Result<Unit, Error>
+    let srv = start(root, scenario, name) try
+    defer stop(srv.child)
+    let got = fail-say(setup(srv.address, root), "", "hi") try
+    check.equal(got.code, wanted, scenario)
+    ok()
+
+word test-failures-are-named()
+    let root = scratch() try
+    defer clean(root)
+    expect-code(root, "unauth", "unauthorized", "not-signed-in") try
+    expect-code(root, "credit", "no-credit", "no-credit") try
+    expect-code(root, "long", "too-long", "too-long") try
+    expect-code(root, "status", "status", "endpoint") try
+    expect-code(root, "broken", "broken", "endpoint") try
+    expect-code(root, "stream", "stream-error", "no-credit") try
+    expect-code(root, "length", "length", "cut-short") try
+
+word test-a-missing-key-is-named()
+    let root = scratch() try
+    defer clean(root)
+    let config = setup("http://127.0.0.1:1", root, "test-model", "ZHEX_TEST_NO_SUCH_KEY")
+    let got = fail-say(config, "", "hi") try
+    check.equal(got.code, "not-signed-in")
+    check.true(text.index-of(got.message, "ZHEX_TEST_NO_SUCH_KEY") >= 0, got.message)
+
+word test-a-silent-connection-times-out()
+    let root = scratch() try
+    defer clean(root)
+    let srv = start(root, "silent", "silent") try
+    defer stop(srv.child)
+    let started = instant.now()
+    let got = fail-say(setup(srv.address, root, "test-model", "", 300), "", "hi") try
+    let elapsed = duration.to-milliseconds(duration.between(started, instant.now()))
+    check.equal(got.code, "turn-timeout")
+    check.true(elapsed < 2000, "the idle limit stopped it quickly: " + elapsed + " ms")
+
+word test-stream-cut-in-the-middle-leaves-the-file()
+    let root = scratch() try
+    defer clean(root)
+    let good = start(root, "ok", "good") try
+    let config = setup(good.address, root)
+    let who = endpoint.new(config)
+    let first = executor.open(who, "", "") try
+    check.equal((executor.say(first, "first", no(_)) try).words, "Hello")
+    let session = first.session
+    executor.close(first)
+    stop(good.child)
+    let path = file.join(config.folder, session + ".json")
+    let before = file.read(path) try
+    let cut = start(root, "cut", "cut") try
+    defer stop(cut.child)
+    let got = fail-say(setup(cut.address, root), session, "second") try
+    check.equal(got.code, "cut-short")
+    check.equal(file.read(path) try, before)
+
+word test-a-busy-service-is-tried-again()
+    let root = scratch() try
+    defer clean(root)
+    let retry = start(root, "retry", "retry") try
+    defer stop(retry.child)
+    let reply = say-once(setup(retry.address, root, "test-model", "", 2000, 64, 2, 1), "", "hi") try
+    check.equal(reply.words, "Hello")
+    check.equal(request-count(retry) try, 2)
+    let retry5 = start(root, "retry5", "retry5") try
+    defer stop(retry5.child)
+    let again = say-once(setup(retry5.address, root, "test-model", "", 2000, 64, 1, 1), "", "hi") try
+    check.equal(again.words, "Hello")
+    check.equal(request-count(retry5) try, 2)
+    let waited = start(root, "retry-after", "retry-after") try
+    defer stop(waited.child)
+    let started = instant.now()
+    let after = say-once(setup(waited.address, root, "test-model", "", 3000, 64, 1, 1), "", "hi") try
+    let elapsed = duration.to-milliseconds(duration.between(started, instant.now()))
+    check.equal(after.words, "Hello")
+    check.true(elapsed >= 800, "Retry-After was honored: " + elapsed + " ms")
+    let busy = start(root, "always-busy", "busy") try
+    defer stop(busy.child)
+    let got = fail-say(setup(busy.address, root, "test-model", "", 2000, 64, 2, 1), "", "hi") try
+    check.equal(got.code, "busy")
+    check.equal(request-count(busy) try, 3)
+
+word test-a-conversation-continues-on-a-second-run()
+    let root = scratch() try
+    defer clean(root)
+    let srv = start(root, "ok", "continue") try
+    defer stop(srv.child)
+    let config = setup(srv.address, root)
+    let who = endpoint.new(config)
+    let first = executor.open(who, "", "") try
+    check.equal((executor.say(first, "first", no(_)) try).words, "Hello")
+    let session = first.session
+    executor.close(first)
+    let second = executor.open(who, session, "") try
+    check.equal(second.session, session)
+    check.equal((executor.say(second, "second", no(_)) try).words, "Hello")
+    executor.close(second)
+    let raw = text.trim(file.read(srv.log) try)
+    let lines = text.split(raw, "\n")
+    check.equal(list.length(lines), 2)
+    let request = json.parse(lines[1]) try
+    let messages = json.list(request, "messages") try
+    check.equal(list.length(messages), 3)
+    check.equal(json.text(messages[0], "content") try, "first")
+    check.equal(json.text(messages[1], "role") try, "assistant")
+    check.equal(json.text(messages[1], "content") try, "Hello")
+    check.equal(json.text(messages[2], "content") try, "second")
+
+word test-a-second-service-needs-only-a-setup()
+    let root = scratch() try
+    defer clean(root)
+    let one = start(root, "ok", "one") try
+    defer stop(one.child)
+    let two = start(root, "ok", "two") try
+    defer stop(two.child)
+    let a = setup(one.address, root, "model-a", "", 2000, 64, 0, 1, "service-a")
+    let b = setup(two.address, root, "model-b", "", 2000, 64, 0, 1, "service-b")
+    check.equal((endpoint.new(a)).name, "service-a")
+    check.equal((endpoint.new(b)).name, "service-b")
+    check.equal((say-once(a, "", "hi") try).words, "Hello")
+    check.equal((say-once(b, "", "hi") try).words, "Hello")
+    check.equal(json.text(first-request(one) try, "model") try, "model-a")
+    check.equal(json.text(first-request(two) try, "model") try, "model-b")
+
+const _probe = "use endpoint\nuse executor\nuse std/process\n\nword no(question: executor.Question) -> String\n    \"\"\n\nword main()\n    let address = console.arg(0) catch \"\"\n    let folder = console.arg(1) catch \"\"\n    let key-name = console.arg(2) catch \"\"\n    let setup = endpoint.Setup(name: \"probe\", address: address, model: \"m\", key-name: key-name, folder: folder, timeout-ms: 2000, max-tokens: 32, retries: 0, retry-ms: 1)\n    let who = endpoint.new(setup)\n    let talk = executor.open(who, \"\", \"\") catch problem\n        console.err(\"open \" + error.code(problem) + \": \" + error.message(problem))\n        console.exit(1)\n    let reply = executor.say(talk, \"hi\", no(_)) catch problem\n        console.err(\"say \" + error.code(problem) + \": \" + error.message(problem))\n        executor.close(talk)\n        console.exit(1)\n    print(reply.words)\n    executor.close(talk)\n    let result = process.run([\"sh\", \"-c\", \"printf %s \\\"$\" + key-name + \"\\\"\"], process.ProcessOptions()) catch problem\n        console.err(error.message(problem))\n        console.exit(2)\n    let state = if result.stdout == \"\"\n        \"empty\"\n    else\n        \"set\"\n    print(\"child-env=\" + state)\n"
+
+word copy-modules(root: String) -> Result<Unit, Error>
+    file.write(file.read(repo() try + "/executor.zhex") try, root + "/executor.zhex") try
+    file.write(file.read(repo() try + "/endpoint.zhex") try, root + "/endpoint.zhex") try
+    file.write(_probe, root + "/probe.zhex") try
+    ok()
+
+word no-secret-in-folder(folder: String, secret: String, skip: String) -> Result<Unit, Error>
+    for name in file.list(folder) try
+        if name != skip
+            let path = file.join(folder, name)
+            let raw = file.read(path) catch ""
+            check.true(text.index-of(raw, secret) < 0, path + " holds the key")
+    ok()
+
+word test-key-stays-with-the-executor()
+    let root = scratch() try
+    defer clean(root)
+    let secret = "dotenv-secret-value-448"
+    let keyname = "ZHEX_TEST_DOTENV_KEY_448"
+    file.write("# a comment\n" + keyname + "=\"" + secret + "\"\n", root + "/.env") try
+    copy-modules(root) try
+    let srv = start(root, "require-auth", "auth") try
+    defer stop(srv.child)
+    let script = root + "/probe.zhex"
+    let ran = process.run([zhex(), "run", script, srv.address, root + "/chats", keyname], process.ProcessOptions(workdir: root)) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    check.equal(text.trim(ran.stdout), "Hello\nchild-env=empty")
+    check.true(text.index-of(ran.stdout, secret) < 0, ran.stdout)
+    check.true(text.index-of(ran.stderr, secret) < 0, ran.stderr)
+    no-secret-in-folder(root, secret, ".env") try
+    no-secret-in-folder(root + "/chats", secret, "") try
+    let env-name = "ZHEX_TEST_ENV_KEY_448"
+    let env-secret = "environment-secret-value-448"
+    let env-map: Map<String, String> = {}
+    map.put(env-map, env-name, env-secret)
+    let from-env = process.run([zhex(), "run", script, srv.address, root + "/chats", env-name], process.ProcessOptions(workdir: root, env: env-map)) try
+    check.equal(from-env.exit-code, 0, from-env.stderr)
+    check.equal(text.trim(from-env.stdout), "Hello\nchild-env=set")
+    check.true(text.index-of(from-env.stdout, env-secret) < 0, from-env.stdout)
+    check.true(text.index-of(from-env.stderr, env-secret) < 0, from-env.stderr)
+    no-secret-in-folder(root, env-secret, ".env") try
+    no-secret-in-folder(root + "/chats", env-secret, "") try
+    let bad = start(root, "echo-auth-error", "echo") try
+    defer stop(bad.child)
+    let failed = process.run([zhex(), "run", script, bad.address, root + "/chats", keyname], process.ProcessOptions(workdir: root)) try
+    check.equal(failed.exit-code, 1)
+    check.true(text.index-of(failed.stderr, "endpoint") >= 0, failed.stderr)
+    check.true(text.index-of(failed.stderr, secret) < 0, failed.stderr)
+    check.true(text.index-of(failed.stdout, secret) < 0, failed.stdout)
+    no-secret-in-folder(root, secret, ".env") try
+    no-secret-in-folder(root + "/chats", secret, "") try

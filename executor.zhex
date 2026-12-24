@@ -9,12 +9,23 @@ type Question = record
     choices: List<String>
     kinds: List<String>
 
+## A tool call the model asked for, left for the harness to act on. `arguments`
+## is the JSON text the model sent for it.
+type ToolCall = record
+    id: String
+    name: String
+    arguments: String = ""
+
 ## What came back from one turn. `ended` is "done" when the turn ended by
-## itself. `tokens` is 0 when the executor does not say.
+## itself. `tokens` is 0 when the executor does not say. `cost` is the
+## service's own decimal text, or "" when it gives none. `tool-calls` holds
+## what the model asked to call, without running it.
 type Reply = record
     words: String
     ended: String = "done"
     tokens: Int = 0
+    cost: String = ""
+    tool-calls: List<ToolCall> = []
 
 ## A conversation in progress. Read `session` to continue it another time.
 type Talk = record

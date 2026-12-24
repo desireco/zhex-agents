@@ -148,6 +148,8 @@ The session id is only text to the program that keeps it. A coding agent keeps t
 
 `known.agent("codex")` gives the executor for a known agent. `live.zhex` makes one from any command that speaks the Agent Client Protocol. `scripted.zhex` is an executor for tests.
 
+`endpoint.zhex` calls a model service directly over the OpenAI chat completions format. An `endpoint.Setup` holds a name, an address, a model, the name of the key variable, a folder for conversations, a time limit, and a token limit for a reply, with defaults for the rest. It streams each reply and saves the conversation to one owner-only file per session after each whole reply. Tool calls come back in `executor.Reply` for the harness to act on, and `tokens` and `cost` say what the service used. Failures use `not-signed-in`, `no-credit`, `busy`, `too-long`, `cut-short`, `turn-timeout`, or `endpoint`. A busy service is tried again within the setup's retry limit, waiting as long as `Retry-After` says or longer each time. It cannot edit files, so `loop.run-with` refuses it before a task is claimed.
+
 ## The checks
 
 List the commands that decide whether the task is done under `## Done when`, one `- ` item each. When the agent reports `done`, the runner runs them in the worktree, in order.
@@ -191,16 +193,17 @@ The runner is not a sandbox. The agent runs as you, and `permissions` only answe
 - `known.zhex` — the agents known by name.
 - `executor.zhex` — the shape of everything that can answer a request.
 - `live.zhex` — the executor for any agent over the Agent Client Protocol.
+- `endpoint.zhex` — the executor for a chat completions model service.
 - `scripted.zhex` — the scripted executor for tests.
 - `task.zhex` — reading and changing the task file.
 
 ## Keys
 
-Keys for model services go in `.env`, which git ignores. Copy `.env.example` to start. Nothing reads it yet: it is for the API executor.
+Keys for model services go in `.env`, which git ignores. Copy `.env.example` to start. `endpoint.zhex` reads the key from the environment, or else from `.env` itself. It does not load `.env` into the environment, so programs an agent starts do not get the key. The key is never written to a file, a log, an error, or a saved conversation.
 
 ## Tests
 
-The tests use a scripted agent and a scripted executor, so they need no network and no account. They do need git, `ps`, `kill`, and `mktemp`.
+The tests use a scripted agent, a scripted executor, and a stand-in chat server on `127.0.0.1`, so they need no outside network and no account or real key. They do need git, `ps`, `kill`, `stat`, and `mktemp`.
 
 ```bash
 zhex test .

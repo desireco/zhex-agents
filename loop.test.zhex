@@ -1,6 +1,7 @@
 # These tests run the loop against testdata/scripted-agent.zhex. They need git
 # and mktemp, and Zhex on the PATH or named by the ZHEX environment variable.
 
+use endpoint
 use loop
 use std/process
 use task
@@ -304,3 +305,19 @@ word test-checks-run-only-after-done()
     let path = given(root, "a, blocked", "", "next", "\n## Done when\n\n- touch ran\n") try
     check.equal((loop.run(path) try).status, "blocked")
     check.false(file.exists(root + "/work/ran"))
+
+word test-a-non-editing-executor-is-refused-before-claim()
+    let root = scratch() try
+    defer clean(root)
+    let path = given(root, "done") try
+    let config = endpoint.Setup(name: "reader", address: "http://127.0.0.1:1", model: "m", key-name: "", folder: root + "/chats")
+    let who = endpoint.new(config)
+    check.false(who.edits-files)
+    let before = file.read(path) try
+    var code = ""
+    let _outcome = loop.run-with(path, who) catch problem
+        code = error.code(problem)
+        loop.Outcome("")
+    check.equal(code, "cannot-edit")
+    check.equal(file.read(path) try, before)
+    check.equal(field(path, "status") try, "next")
