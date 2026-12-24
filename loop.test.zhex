@@ -45,6 +45,17 @@ word field(path: String, name: String) -> String
             return text.trim(text.slice(line, text.length(name) + 1))
     "(missing)"
 
+word _with-agent(path: String, agent: String) -> String
+    let lines = [_agent-line(line, agent) for line in text.split(file.read(path) try, "\n")]
+    file.write(text.join(lines, "\n"), path) try
+    path
+
+word _agent-line(line: String, agent: String) -> String
+    if text.starts-with(line, "agent: ")
+        "agent: " + agent
+    else
+        line
+
 word code-of(path: String) -> String
     var found = "no failure"
     loop.run(path) catch problem
@@ -129,6 +140,7 @@ word test-bad-setup-is-not-claimed()
     let root = scratch() try
     defer clean(root)
     expect-untouched(given(root, "done", "permissions: always\n") try, "task-invalid") try
+    expect-untouched(given(root, "done", "", "next") try |> _with-agent("codexx") try, "task-invalid") try
     let path = given(root, "done") try
     let good = file.read(path) try
     file.write(text.replace(good, root + "/work", root + "/main"), path) try
@@ -166,6 +178,13 @@ word test-failed-turns-stop-the-run()
     expect-stopped(given(root, "crash, refuse") try, "acp-agent-exit") try
     expect-stopped(given(root, "crash, refuse") try, "turn-failed") try
 
+word test-agent-that-needs-a-sign-in()
+    let root = scratch() try
+    defer clean(root)
+    let path = given(root, "locked, done") try
+    expect-stopped(path, "not-signed-in") try
+    check.equal((loop.run(path) try).status, "review")
+
 word test-timeouts-stop-the-run()
     let root = scratch() try
     defer clean(root)
@@ -201,6 +220,15 @@ word test-permissions()
     let open = given(root, "ask, ask", "permissions: allow-once\n") try
     loop.run(open) try
     check.equal(field(open, "reply") try, "\"answer: yes\\ndone\"")
+
+word test-refused-agent-that-stops-is-blocked()
+    let root = scratch() try
+    defer clean(root)
+    let path = given(root, "ask-or-stop, done") try
+    let outcome = loop.run(path) try
+    check.equal(outcome.status, "blocked")
+    check.equal(outcome.reason, "the agent asked for a permission the task refuses: write a file")
+    check.equal(field(path, "session") try, "scripted-1")
 
 word test-long-reply-keeps-its-end()
     let root = scratch() try

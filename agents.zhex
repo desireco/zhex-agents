@@ -1,0 +1,36 @@
+# The agents the runner knows by name. Each is a command that speaks the Agent
+# Client Protocol. The adapters and their versions come from the protocol's
+# registry, https://github.com/agentclientprotocol/registry, read on 2026-12-24.
+#
+# OpenCode writes outside its folder without asking, and Codex lets a reviewer
+# of its own approve that. The settings below make both ask the runner instead,
+# so the task's `permissions` decides.
+
+word _known() -> Map<String, String>
+    {
+        "opencode": "env OPENCODE_CONFIG_CONTENT={\"permission\":{\"external_directory\":\"ask\"}} opencode acp",
+        "codex": "env INITIAL_AGENT_MODE=workspace-write CODEX_CONFIG={\"approvals_reviewer\":\"user\"} npx -y @agentclientprotocol/codex-acp@2.18.0",
+        "claude": "npx -y @agentclientprotocol/claude-agent-acp@0.119.2",
+        "pi": "npx -y pi-acp@0.0.36"
+    }
+
+## The command that starts agent, as a list of arguments. One word is the name
+## of a known agent, unless it is a path; anything longer is a whole command.
+## > command("pi") try |> text.join(" ")
+## npx -y pi-acp@0.0.36
+## > command("my-agent --acp") try |> text.join(" ")
+## my-agent --acp
+word command(agent: String) -> List<String>
+    let words = _words(agent)
+    if list.length(words) == 0
+        return err(error.new("task-invalid", "agent names no agent and no command"))
+    if list.length(words) > 1 or text.index-of(agent, "/") >= 0
+        return words
+    match _known()[words[0]]
+        case Option.Some(whole)
+            _words(whole)
+        case Option.None
+            return err(error.new("task-invalid", "the runner knows no agent \"" + words[0] + "\"; use " + text.join(map.keys(_known()), ", ") + ", or give the whole command that starts it"))
+
+word _words(command: String) -> List<String>
+    [part for part in text.split(command, " ") if part != ""]

@@ -13,7 +13,7 @@ word test-parse-and-defaults()
     let job = task.parse(sample) try
     check.equal(job.status, "next")
     check.equal(job.priority, Option.None)
-    check.equal(job.agent, ["opencode", "acp"])
+    check.equal(job.agent, "opencode")
     check.equal(job.permissions, "refuse")
     check.equal(job.step-limit, 5)
     check.equal(job.attempts, 0)

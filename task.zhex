@@ -3,13 +3,14 @@
 # The file belongs to the owner. A write changes only the lines it names, and
 # starts from the file as it is at that moment, so an owner's edit is kept.
 
+use agents
 use std/process
 
 ## The settings and state read from a task file.
 type Task = record
     status: String
     priority: Option<Int>
-    agent: List<String>
+    agent: String
     workdir: String
     permissions: String
     timeout-ms: Int
@@ -37,7 +38,7 @@ word parse(contents: String) -> Task
     let task = Task(
         status: _get(fields, "status", ""),
         priority: _priority(fields) try,
-        agent: _words(_get(fields, "agent", "opencode acp")),
+        agent: _get(fields, "agent", "opencode"),
         workdir: _get(fields, "workdir", ""),
         permissions: _get(fields, "permissions", "refuse"),
         timeout-ms: _number(fields, "timeout-ms", 1_800_000, 1) try,
@@ -54,8 +55,7 @@ word parse(contents: String) -> Task
 word check-ready(task: Task) -> Result<Unit, Error>
     if task.body == ""
         return err(_invalid("the task has no instruction below its fields"))
-    if list.length(task.agent) == 0
-        return err(_invalid("agent names no command"))
+    agents.command(task.agent) try
     if task.permissions != "refuse" and task.permissions != "allow-once"
         return err(_invalid("permissions must be refuse or allow-once, found \"" + task.permissions + "\""))
     ok()
@@ -175,6 +175,3 @@ word _number(fields: Map<String, String>, name: String, fallback: Int, least: In
     if value < least
         return err(_invalid(name + " must be a whole number, " + least + " or more"))
     value
-
-word _words(command: String) -> List<String>
-    [part for part in text.split(command, " ") if part != ""]
