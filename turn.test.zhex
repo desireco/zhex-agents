@@ -152,4 +152,4 @@ word test-bad-tasks()
     expect-failure(given(root, "one", "", "refuse", 0) try, "task-invalid") try
     let path = root + "/task.json"
     file.write("{\"instruction\": \"one\", \"permission\": \"allow-once\"}", path) try
-    expect-failure(path, "task-invalid") try
+    expect-failure(path, "json-field") try

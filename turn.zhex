@@ -43,15 +43,10 @@ word run(path: String, instruction: String = "") -> Task
     save(done, path) try
     done
 
-## Read a task file. Missing fields take their defaults. A field the runner
-## does not know is refused: a misspelled setting would be lost on saving.
+## Read a task file. Missing fields take their defaults; a field the runner
+## does not know is refused by the decoder.
 word load(path: String) -> Task
-    let raw = file.read(path) try
-    let known = _fields(json.encode(Task()) try) try
-    for name, value in _fields(raw) try
-        if not map.contains(known, name)
-            return err(error.new("task-invalid", "a task has no field \"" + name + "\""))
-    json.decode(raw, Task()) try
+    json.decode(file.read(path) try, Task()) try
 
 ## Write a task file whole: a reader sees the old file or the new one.
 word save(task: Task, path: String) -> Result<Unit, Error>
