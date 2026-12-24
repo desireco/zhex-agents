@@ -18,14 +18,15 @@ type _Watch = record
 ## `timeout-ms` before it is stopped. `model` and `thinking` choose the
 ## harness's model and thinking level when they are not empty; empty lets the
 ## harness decide. It edits files in the folder `open` gets. `events` receives
-## text and commands as they arrive.
-word new(name: String, command: List<String>, timeout-ms: Int = 1_800_000, model: String = "", thinking: String = "", events: (executor.Event) -> Unit = executor.ignore(_)) -> executor.Executor
-    let open = _open(command, timeout-ms, model, thinking, events, _, _)
+## text and commands as they arrive. `mode` chooses the harness's permission
+## mode the same way, and a harness that does not offer it is not started.
+word new(name: String, command: List<String>, timeout-ms: Int = 1_800_000, model: String = "", thinking: String = "", events: (executor.Event) -> Unit = executor.ignore(_), mode: String = "") -> executor.Executor
+    let open = _open(command, timeout-ms, model, thinking, mode, events, _, _)
     executor.Executor(name, true, open)
 
-word _open(command: List<String>, timeout-ms: Int, model: String, thinking: String, events: (executor.Event) -> Unit, session: String, folder: String) -> Result<executor.Talk, Error>
+word _open(command: List<String>, timeout-ms: Int, model: String, thinking: String, mode: String, events: (executor.Event) -> Unit, session: String, folder: String) -> Result<executor.Talk, Error>
     let client = acp.spawn(command, folder, "inherit", timeout-ms) try
-    let id = _open-session(client, session, folder, model, thinking) catch problem
+    let id = _open-session(client, session, folder, model, thinking, mode) catch problem
         acp.close(client)
         return err(_named(problem, timeout-ms))
     let say = _say(client, id, timeout-ms, events, _, _)
@@ -68,7 +69,7 @@ word _named(problem: Error, limit-ms: Int) -> Error
         problem
 
 # Start a session, or resume the one the task names, and return its id.
-word _open-session(client: acp.Client, session: String, folder: String, model: String, thinking: String) -> String
+word _open-session(client: acp.Client, session: String, folder: String, model: String, thinking: String, mode: String) -> String
     let info = acp.initialize(client, acp.client-capabilities()) try
     var id = session
     if session == ""
@@ -79,16 +80,19 @@ word _open-session(client: acp.Client, session: String, folder: String, model: S
         let skip = acp.ignore-update(_)
         let refuse = acp.reject-reverse(_)
         acp.load-session(client, session, folder, [], skip, refuse) try
-    _configure(client, id, model, thinking) try
+    _configure(client, id, model, thinking, mode) try
     id
 
-# Set the model first, then the thinking level, each by category, and say
-# which values are in use.
-word _configure(client: acp.Client, session: String, model: String, thinking: String) -> Result<Unit, Error>
+# Set the model first, then the thinking level and the permission mode, each by
+# category, and say which model and level are in use. The mode comes last:
+# another model can take the harness back to its own.
+word _configure(client: acp.Client, session: String, model: String, thinking: String, mode: String) -> Result<Unit, Error>
     if model != ""
         _apply(client, session, "model", model, "model-unknown", "model") try
     if thinking != ""
         _apply(client, session, "thought_level", thinking, "thinking-unknown", "thinking") try
+    if mode != ""
+        _apply(client, session, "mode", mode, "mode-unknown", "mode") try
     _announce(client, session)
     ok()
 

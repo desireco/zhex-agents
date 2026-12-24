@@ -96,7 +96,7 @@ word _run(path: String, given: Option<executor.Executor>, on-write: (String) -> 
     _steps(path, job, folder, talk, conditions, first, on-write) try
 
 word _setting-refused(problem: Error) -> Bool
-    list.contains(["model-unknown", "thinking-unknown", "not-offered", "acp-invalid-option"], error.code(problem))
+    list.contains(["model-unknown", "thinking-unknown", "mode-unknown", "not-offered", "acp-invalid-option"], error.code(problem))
 
 word _cannot-edit(who: executor.Executor) -> Error
     error.new("cannot-edit", "the executor \"" + who.name + "\" cannot edit files; a task needs an executor that edits files")

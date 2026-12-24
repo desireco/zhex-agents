@@ -333,7 +333,7 @@ Every agent except `zhex` is driven over the [Agent Client Protocol](https://age
 | --- | --- |
 | `opencode` | Works: turns, resuming, timeouts, permissions. |
 | `codex` | Works: turns, resuming, timeouts, permissions. |
-| `claude` | Starts. Not yet tried signed in. |
+| `claude` | Works: turns, resuming, timeouts, permissions. |
 | `pi` | Works: turns, resuming, timeouts. **It never asks for permission.** |
 | `zhex` | Built in. Works: bash, edits, transcript edits, limits, confinement. |
 
@@ -366,7 +366,7 @@ The task's `permissions` becomes the `answer` word passed to the executor. With 
 - **OpenCode** is started so that it asks before touching files outside the worktree. Its own scratch folder, `/tmp/opencode`, is allowed. It does not ask for shell commands that write elsewhere in a way it cannot see.
 - **Codex** is started with its own sandbox, which allows writing in the worktree and in temporary folders, and asks for the rest. A git commit in a linked worktree writes to the main repository, so Codex needs `allow-once` to commit.
 - **Pi** never asks. `refuse` does not hold it back: on 2026-12-24 it wrote a file outside the worktree. The runner says so when it starts.
-- **Claude Code** runs with its own settings, and has not been tried signed in. Do not count on `refuse` for it.
+- **Claude Code** is started in its "accept edits" mode. It edits files in the worktree and runs simple shell commands there without asking, and asks for the rest: on 2026-12-24 a write outside the worktree, `python3`, `git add` and `git commit` were all refused under `refuse`. The runner still runs the checks, but give it `allow-once` when it has to run programs itself. In its own "auto" mode it decides by itself, and wrote outside the worktree without asking.
 
 ## Executors
 
