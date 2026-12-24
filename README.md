@@ -256,7 +256,7 @@ The prompt is FreeHand's, changed only where this harness differs. FreeHand's co
 
 The task's `permissions` becomes the `answer` word passed to the executor. With `permissions: refuse`, it picks the choice whose kind is `reject_once`, so an agent that asks to do something outside its rules is told no. If the agent stops there, the task is `blocked` and `reason` says what it wanted. With `allow-once`, it picks `allow_once`, so every request is granted, one at a time.
 
-- **OpenCode** is started so that it asks before touching files outside the worktree. It does not ask for shell commands that write elsewhere in a way it cannot see.
+- **OpenCode** is started so that it asks before touching files outside the worktree. Its own scratch folder, `/tmp/opencode`, is allowed. It does not ask for shell commands that write elsewhere in a way it cannot see.
 - **Codex** is started with its own sandbox, which allows writing in the worktree and in temporary folders, and asks for the rest. A git commit in a linked worktree writes to the main repository, so Codex needs `allow-once` to commit.
 - **Pi** never asks. `refuse` does not hold it back: on 2026-12-24 it wrote a file outside the worktree. The runner says so when it starts.
 - **Claude Code** runs with its own settings, and has not been tried signed in. Do not count on `refuse` for it.

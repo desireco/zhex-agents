@@ -5,13 +5,14 @@
 # OpenCode writes outside its folder without asking, and Codex lets a reviewer
 # of its own approve that. The settings below make both ask the runner instead,
 # so the task's `permissions` decides.
+# /tmp/opencode is OpenCode's own scratch folder, where it tries things out.
 
 use executor
 use live
 
 word _known() -> Map<String, String>
     {
-        "opencode": "env OPENCODE_CONFIG_CONTENT={\"permission\":{\"external_directory\":\"ask\"}} opencode acp",
+        "opencode": "env OPENCODE_CONFIG_CONTENT={\"permission\":{\"external_directory\":{\"*\":\"ask\",\"/tmp/opencode/*\":\"allow\"}}} opencode acp",
         "codex": "env INITIAL_AGENT_MODE=workspace-write CODEX_CONFIG={\"approvals_reviewer\":\"user\"} npx -y @agentclientprotocol/codex-acp@2.18.0",
         "claude": "npx -y @agentclientprotocol/claude-agent-acp@0.119.2",
         "pi": "npx -y pi-acp@0.0.36"
