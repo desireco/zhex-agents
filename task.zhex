@@ -12,6 +12,7 @@ type Task = record
     workdir: String
     permissions: String
     timeout-ms: Int
+    check-timeout-ms: Int
     step-limit: Int
     session: String
     attempts: Int
@@ -23,7 +24,7 @@ type _Parts = record
     body: String
 
 word _known() -> List<String>
-    ["id", "title", "status", "priority", "agent", "workdir", "permissions", "timeout-ms", "step-limit", "session", "attempts", "reason", "reply"]
+    ["id", "title", "status", "priority", "agent", "workdir", "permissions", "timeout-ms", "check-timeout-ms", "step-limit", "session", "attempts", "reason", "reply", "checks"]
 
 word _invalid(message: String) -> Error
     error.new("task-invalid", message)
@@ -38,6 +39,7 @@ word parse(contents: String) -> Task
         workdir: _get(fields, "workdir", ""),
         permissions: _get(fields, "permissions", "refuse"),
         timeout-ms: _number(fields, "timeout-ms", 1_800_000, 1) try,
+        check-timeout-ms: _number(fields, "check-timeout-ms", 1_800_000, 1) try,
         step-limit: _number(fields, "step-limit", 5, 1) try,
         session: _get(fields, "session", ""),
         attempts: _number(fields, "attempts", 0, 0) try,

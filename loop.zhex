@@ -1,6 +1,8 @@
-# The loop over one task: claim it, take turns until the agent reports or the
-# step limit is reached, and write the task file after every step.
+# The loop over one task: claim it, take turns until its done-conditions pass,
+# the agent is blocked or the step limit is reached, and write the task file
+# after every step.
 
+use checks
 use task
 use turn
 
@@ -28,38 +30,68 @@ word run(path: String) -> Outcome
     task.check-ready(job) try
     let folder = task.worktree(job.workdir) try
     if job.status == "next"
-        task.replace-file(path, task.with-fields(contents, {"status": "building", "reason": ""}) try) try
+        task.replace-file(path, task.with-fields(contents, {"status": "building", "reason": "", "checks": ""}) try) try
+    if list.length(checks.conditions(job.body)) == 0
+        return _finish(path, Outcome("blocked", "the task has no done-condition: list commands under \"## Done when\"")) try
     _steps(path, job, turn.Setup(job.agent, folder, job.permissions, job.timeout-ms)) try
 
 word _steps(path: String, job: task.Task, setup: turn.Setup) -> Outcome
+    let conditions = checks.conditions(job.body)
     var session = job.session
     var words = job.body
+    var failed = ""
     for step in range(1, job.step-limit + 1)
-        let done = _step(path, setup, session, words + "\n\n" + _report, job.attempts + step, step == job.step-limit) try
-        if done.outcome.status != "building"
-            return done.outcome
+        let done = _step(path, setup, session, words + "\n\n" + _report, job.attempts + step) try
         session = done.session
+        if done.said.status == "blocked"
+            return _finish(path, done.said) try
         words = _go-on
-    return err(error.new("step-limit", "the step limit was passed"))
+        failed = ""
+        if done.said.status == "review"
+            let verdict = checks.run(conditions, setup.folder, job.check-timeout-ms) try
+            _write(path, {"checks": task.quoted(verdict.summary) try}) try
+            if verdict.passed
+                return _finish(path, done.said) try
+            if verdict.fault != ""
+                return _finish(path, Outcome("blocked", verdict.fault)) try
+            failed = verdict.failed
+            words = _feedback(job.body, verdict)
+    let reason = if failed == ""
+        "step limit"
+    else
+        "step limit: " + failed
+    _finish(path, Outcome("blocked", reason)) try
+
+# What the agent is told after a failed check.
+word _feedback(body: String, verdict: checks.Verdict) -> String
+    let output = if verdict.output == ""
+        "It printed nothing."
+    else
+        "The end of its output:\n\n" + verdict.output
+    body + "\n\n---\n\nYou reported this task as done, but a check disagrees: " + verdict.failed + ". Fix the cause, not the check. " + output
 
 type _Step = record
     session: String
-    outcome: Outcome
+    said: Outcome
 
-# One turn, written to the file before it starts and after it ends.
-word _step(path: String, setup: turn.Setup, session: String, words: String, attempt: Int, last: Bool) -> _Step
+# One turn, written to the file before it starts and after it ends. The task
+# stays in building: the caller decides what the agent's report means.
+word _step(path: String, setup: turn.Setup, session: String, words: String, attempt: Int) -> _Step
     let started = turn.open(setup, session) try
     defer turn.close(started)
     if started.session != session
         _write(path, {"session": started.session}) try
     let reply = turn.ask(started, setup, words) try
-    let outcome = _judge(reply, last)
     let tail = text.slice(reply, text.length(reply) - _reply-limit)
-    var changes = {"status": outcome.status, "attempts": int.to-string(attempt), "reply": task.quoted(tail) try}
+    _write(path, {"attempts": int.to-string(attempt), "reply": task.quoted(tail) try}) try
+    _Step(started.session, report(reply))
+
+word _finish(path: String, outcome: Outcome) -> Outcome
+    var changes = {"status": outcome.status}
     if outcome.reason != ""
         map.put(changes, "reason", task.quoted(outcome.reason) try)
     _write(path, changes) try
-    _Step(started.session, outcome)
+    outcome
 
 # Change the runner's lines in the file as it is now. An owner who moved the
 # task out of building has taken it back, and then nothing is written.
@@ -70,13 +102,6 @@ word _write(path: String, changes: Map<String, String>) -> Result<Unit, Error>
         return err(error.new("taken-back", "the task was changed to \"" + now.status + "\" during the run; nothing more was written"))
     task.replace-file(path, task.with-fields(contents, changes) try) try
     ok()
-
-word _judge(reply: String, last: Bool) -> Outcome
-    let said = report(reply)
-    if said.status == "building" and last
-        Outcome("blocked", "step limit")
-    else
-        said
 
 ## What the last line of a reply reports. Only that line counts: an agent may
 ## write "done" and then find that it was wrong.

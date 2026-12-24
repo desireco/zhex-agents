@@ -32,11 +32,11 @@ word clean(root: String) -> Unit
         console.err(error.message(problem))
 
 # Write a task whose agent follows script, and return the path of its file.
-word given(root: String, script: String, more: String = "", status: String = "next") -> String
+word given(root: String, script: String, more: String = "", status: String = "next", ends: String = "\n## Done when\n\n- true\n") -> String
     let path = root + "/task.md"
     let agent = zhex() + " run " + sh(["pwd"], ".") try + "/testdata/scripted-agent.zhex"
     let head = "---\ntitle: Try\nstatus: " + status + "\nagent: " + agent + "\nworkdir: " + root + "/work\n" + more
-    file.write(head + "---\n\nscript: " + script + "\n", path) try
+    file.write(head + "---\n\nscript: " + script + "\n" + ends, path) try
     path
 
 word field(path: String, name: String) -> String
@@ -208,3 +208,61 @@ word test-long-reply-keeps-its-end()
     let path = given(root, "long") try
     loop.run(path) try
     check.equal(text.length(json.decode(field(path, "reply") try, "") try), 2000)
+
+const _needs-fix = "\n## Done when\n\n- test -e start\n- test -e fixed\n"
+
+word test-failed-check-goes-back-to-the-agent()
+    let root = scratch() try
+    defer clean(root)
+    file.write("", root + "/work/start") try
+    let path = given(root, "done, fix, never", "", "next", _needs-fix) try
+    check.equal((loop.run(path) try).status, "review")
+    check.equal(field(path, "attempts") try, "2")
+    check.equal(field(path, "reason") try, "")
+    check.equal(json.decode(field(path, "checks") try, "") try, "`test -e start` passed\n`test -e fixed` passed")
+    let told = file.read(root + "/work/told") try
+    check.true(text.index-of(told, "## Done when") >= 0, "the instruction is repeated")
+    check.true(text.index-of(told, "`test -e fixed` failed with exit status 1") >= 0, told)
+
+word test-failed-check-output-is-fed-back()
+    let root = scratch() try
+    defer clean(root)
+    let path = given(root, "done, done", "step-limit: 2\n", "next", "\n## Done when\n\n- ls no-such-file\n- touch second\n") try
+    let outcome = loop.run(path) try
+    check.equal(outcome.status, "blocked")
+    check.equal(outcome.reason, "step limit: `ls no-such-file` failed with exit status 2")
+    check.equal(field(path, "status") try, "blocked")
+    check.true(text.index-of(file.read(root + "/work/told") try, "No such file") >= 0, "the output is in the instruction")
+    check.true(text.index-of(field(path, "checks") try, "No such file") >= 0, "the output is in the file")
+    check.false(file.exists(root + "/work/second"), "the check after a failure did not run")
+
+word test-slow-check-counts-as-failed()
+    let root = scratch() try
+    defer clean(root)
+    let path = given(root, "done", "step-limit: 1\ncheck-timeout-ms: 300\n", "next", "\n## Done when\n\n- sleep 5\n") try
+    check.equal((loop.run(path) try).reason, "step limit: `sleep 5` ran longer than 300 ms")
+
+word test-check-that-cannot-run-blocks()
+    let root = scratch() try
+    defer clean(root)
+    let path = given(root, "done, done", "", "next", "\n## Done when\n\n- no-such-check --all\n") try
+    let outcome = loop.run(path) try
+    check.equal(outcome.status, "blocked")
+    check.true(text.starts-with(outcome.reason, "`no-such-check --all` could not run"), outcome.reason)
+    check.equal(field(path, "attempts") try, "1")
+
+word test-no-done-condition-blocks-before-a-turn()
+    let root = scratch() try
+    defer clean(root)
+    let path = given(root, "done", "", "next", "") try
+    let outcome = loop.run(path) try
+    check.equal(outcome.status, "blocked")
+    check.true(text.starts-with(outcome.reason, "the task has no done-condition"), outcome.reason)
+    check.equal(field(path, "session") try, "(missing)")
+
+word test-checks-run-only-after-done()
+    let root = scratch() try
+    defer clean(root)
+    let path = given(root, "a, blocked", "", "next", "\n## Done when\n\n- touch ran\n") try
+    check.equal((loop.run(path) try).status, "blocked")
+    check.false(file.exists(root + "/work/ran"))

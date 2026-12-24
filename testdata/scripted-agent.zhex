@@ -33,7 +33,10 @@ word owner-edits(old: String, new: String) -> Result<Unit, Error>
     ok()
 
 word on-prompt(turn: acp.Turn, params: Json) -> acp.Reply
-    let order = next-order(prompt-text(params) catch "") catch problem
+    let words = prompt-text(params) catch ""
+    file.write(words, "told") catch problem
+        console.err(error.message(problem))
+    let order = next-order(words) catch problem
         return acp.Reply.Failure(1, error.message(problem))
     if order == "crash"
         console.exit(3)
@@ -55,6 +58,10 @@ word on-prompt(turn: acp.Turn, params: Json) -> acp.Reply
     elif order == "tool"
         say(turn, "Checking first.")
         emit(turn, Json.Object({"sessionUpdate": Json.Text("tool_call"), "toolCallId": Json.Text("t1"), "title": Json.Text("look")}))
+        say(turn, "done")
+    elif order == "fix"
+        file.write("", "fixed") catch problem
+            console.err(error.message(problem))
         say(turn, "done")
     elif order == "blocked"
         say(turn, "blocked: which key: old or \"new\"?")
