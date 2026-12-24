@@ -111,13 +111,13 @@ A cancel takes effect when `std/acp` reads it. During a prompt it reads input wh
 
 ## Chat in the terminal
 
-Run `zhex run chat.zhex` in the folder you want to work in. Type a request and watch the agent work. The screen starts the same command again as a worker; set `CHAT_WORKER` to another command, such as a compiled chat or a copy of `chat.zhex` elsewhere.
+Run `zhex run chat.zhex` in the folder you want to work in. Type a request and watch the agent work. The screen starts the very program that is running as a worker: a compiled chat itself, or `zhex run` with the full path of `chat.zhex`. If it cannot tell, it stops and names `CHAT_WORKER`. Set `CHAT_WORKER` to another command, such as a compiled chat or a copy of `chat.zhex` elsewhere.
 
-The screen is a plain scrolling terminal. What the model says stays in the scrollback. A command it runs is one line, with its result folded away. Only the last lines, the input line and the meter are redrawn. The meter shows the size of the conversation, total tokens, cost and time. `NO_COLOR` turns off colours. Control characters in model or command text are shown as safe text.
+The screen is a plain scrolling terminal. What the model says stays in the scrollback. A command it runs is one line, with its result folded away. Only the last lines, the input line and the meter are redrawn. Long requests are wrapped whole in the scrollback. The input line shows its end. Words wrap at spaces, and a wide character takes two columns. The meter shows the size of the conversation, total tokens, cost and time, and while a turn is working it shows how many seconds it has worked. `NO_COLOR` turns off colours. Control characters in model or command text are shown as safe text.
 
 You can type while the agent works. The message is shown as waiting and given to the executor when its present turn ends. The harness does not take it between its own steps. The screen waits for a key with `terminal.read-key` and for a line from the worker with `proc.read-line`, in turn, a few milliseconds each. Both keep what has not arrived, so no new word is needed.
 
-Ctrl-C stops the present turn and keeps the conversation. A second Ctrl-C ends the program. On an empty line with nothing running, Ctrl-C or Ctrl-D ends the chat. Questions show their choices with numbers and wait for one. Enter alone grants nothing. The terminal is restored on every way out, including a failed worker.
+Ctrl-C stops the present turn and keeps the conversation. A second Ctrl-C ends the program. On an empty line with nothing running, Ctrl-C or Ctrl-D ends the chat. Questions show their choices with numbers and wait for one. Enter alone grants nothing. When a question appears, the draft is set aside and keys are ignored for half a second. The terminal is restored on every way out, including a failed worker.
 
 The commands are `/help`, `/output` for the whole output of the last command, and `/quit`. No other slash commands are sent to the executor.
 

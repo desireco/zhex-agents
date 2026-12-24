@@ -144,6 +144,17 @@ word on-prompt(turn: acp.Turn, params: Json) -> acp.Reply
         say(turn, "Checking first.")
         emit(turn, Json.Object({"sessionUpdate": Json.Text("tool_call"), "toolCallId": Json.Text("t1"), "title": Json.Text("look")}))
         say(turn, "done")
+    elif order == "tool-done"
+        say(turn, "Checking.")
+        emit(turn, Json.Object({"sessionUpdate": Json.Text("tool_call"), "toolCallId": Json.Text("t1"), "title": Json.Text("run tests")}))
+        let content = Json.Object({"type": Json.Text("content"), "content": Json.Object({"type": Json.Text("text"), "text": Json.Text("all passed")})})
+        emit(turn, Json.Object({"sessionUpdate": Json.Text("tool_call_update"), "toolCallId": Json.Text("t1"), "status": Json.Text("completed"), "content": Json.List([content])}))
+        say(turn, "done")
+    elif order == "tool-fail"
+        emit(turn, Json.Object({"sessionUpdate": Json.Text("tool_call"), "toolCallId": Json.Text("t2"), "title": Json.Text("build")}))
+        let content = Json.Object({"type": Json.Text("content"), "content": Json.Object({"type": Json.Text("text"), "text": Json.Text("boom")})})
+        emit(turn, Json.Object({"sessionUpdate": Json.Text("tool_call_update"), "toolCallId": Json.Text("t2"), "status": Json.Text("failed"), "content": Json.List([content])}))
+        say(turn, "failed")
     elif order == "fix"
         file.write("", "fixed") catch problem
             console.err(error.message(problem))
