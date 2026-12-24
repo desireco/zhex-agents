@@ -1,0 +1,12 @@
+use agent
+use job
+use scripted
+
+## Run the same job from each folder, sharing one agent home.
+word main()
+    let context = agent.Context(scripted.new([], []), "", console.arg(0) try)
+    let work = job.Job("build", "script: done", ["true"], ".", console.arg(1) try)
+    let end = job.run(context, agent.Item(1, "ship"), work) catch problem
+        print(error.code(problem))
+        return
+    print(end.status)

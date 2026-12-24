@@ -1,0 +1,200 @@
+use agent
+use checks
+use loop
+use pool
+use task
+
+## A coding task handed out by a step. The name belongs to one item.
+type Job = record
+    name: String
+    instruction: String
+    checks: List<String>
+    workdir: String
+    agent: String = task.default-agent
+    model: String = ""
+    thinking: String = ""
+    permissions: String = task.default-permissions
+    step-limit: Int = task.default-step-limit
+
+## The status, reason and last 2,000 characters of the reply.
+type End = record
+    status: String
+    reason: String
+    reply: String
+
+word _path(context: agent.Context, item: agent.Item, work: Job) -> String
+    let name = work.name
+    if text.trim(name) == "" or text.contains(name, "/") or text.contains(name, "\\") or text.contains(name, "\n") or text.contains(name, "\r")
+        return err(error.new("job-name", "expected a job name without a path"))
+    file.join(context.home, "jobs/" + item.id + "-" + name + ".md")
+
+word _body(work: Job) -> String
+    let words = text.trim(work.instruction)
+    if words == "" or list.length(checks.conditions(words)) > 0
+        return err(error.new("job-invalid", "give the instruction and checks separately"))
+    let lines = [words, "", "## Done when", ""]
+    for command in work.checks
+        if text.contains(command, "\n") or text.contains(command, "\r") or text.trim(text.replace(command, "`", "")) == ""
+            return err(error.new("job-invalid", "expected one command per check"))
+        list.append(lines, "- " + command)
+    text.trim(text.join(lines, "\n"))
+
+word _settings(work: Job) -> Map<String, String>
+    {
+        "agent": task.quoted(work.agent) try,
+        "model": task.quoted(work.model) try,
+        "thinking": task.quoted(work.thinking) try,
+        "permissions": task.quoted(work.permissions) try,
+        "step-limit": int.to-string(work.step-limit)
+    }
+
+const _feedback = "\n\n## Feedback\n\n> "
+
+# Only again's quoted lines may follow the original task.
+word _matches(saved: String, body: String) -> Bool
+    if saved == body
+        return true
+    if not text.starts-with(saved, body + _feedback)
+        return false
+    for line in text.split(text.slice(saved, text.length(body + _feedback)), "\n")[1:]
+        if not text.starts-with(line, ">")
+            return false
+    true
+
+word _check(path: String, contents: String, workdir: String, body: String, who: String) -> task.Task
+    let saved = task.parse(contents) try
+    if saved.workdir != workdir or not _matches(saved.body, body)
+        return err(error.new("job-mismatch", path + " has a different instruction, checks or workdir"))
+    if saved.session != "" and saved.agent != who
+        return err(error.new("job-mismatch", path + " has a session with a different agent"))
+    if not list.contains(["next", "building", "review", "blocked"], saved.status)
+        return err(error.new("job-status", path + " has status " + saved.status))
+    saved
+
+type _File = record
+    path: String
+    body: String
+    saved: task.Task
+    original: String = ""
+    updated: String = ""
+
+# Quote findings so a pasted Done when list cannot add commands.
+word _findings(saved: task.Task, body: String, words: String) -> String
+    if not _finished(saved)
+        return err(error.new("job-again", "expected a job in review or blocked"))
+    let separator = if saved.body == body
+        _feedback
+    else
+        "\n>\n> "
+    separator + text.replace(words, "\n", "\n> ") + "\n"
+
+# Resolve relative paths before deciding whether a saved job belongs to this tree.
+word _tree(path: String, folder: String) -> String
+    task.worktree(folder) catch problem
+        if file.exists(path) and error.code(problem) != "cancelled"
+            return err(error.wrap("job-mismatch", path + ": " + error.message(problem), problem))
+        return err(problem)
+
+word _new(path: String, work: Job, tree: String, body: String) -> _File
+    let fields = _settings(work) try
+    map.put(fields, "title", task.quoted(work.name) try)
+    map.put(fields, "status", "next")
+    map.put(fields, "workdir", task.quoted(tree) try)
+    let contents = task.with-fields("---\n---\n\n" + body + "\n", fields) try
+    _File(path, body, task.parse(contents) try, "", contents)
+
+# Check the whole batch before writing. Feedback and new settings go in one edit.
+word _prepare(context: agent.Context, item: agent.Item, work: Job, feedback: String = "") -> _File
+    let path = _path(context, item, work) try
+    let body = _body(work) try
+    let tree = _tree(path, work.workdir) try
+    if not file.exists(path)
+        if feedback != ""
+            return err(error.new("job-again", "no such job " + path))
+        return _new(path, work, tree, body) try
+    let original = file.read(path) try
+    let saved = _check(path, original, tree, body, work.agent) try
+    if feedback == "" and _finished(saved)
+        return _File(path, body, saved)
+    let fields = _settings(work) try
+    var contents = original
+    if feedback != ""
+        map.put(fields, "status", "next")
+        contents = text.trim(original) + _findings(saved, body, feedback) try
+    let updated = task.with-fields(contents, fields) try
+    _File(path, body, task.parse(updated) try, original, updated)
+
+word _save(entry: _File) -> Unit
+    if entry.original == entry.updated
+        return
+    if entry.original == ""
+        file.make-folder-private(file.directory-of(entry.path), true) try
+    let lock = file.lock(entry.path + ".lock") try
+    defer file.unlock(lock)
+    let changed = if entry.original == ""
+        file.exists(entry.path)
+    else
+        file.read(entry.path) try != entry.original
+    if changed
+        return err(error.new("job-changed", entry.path + " changed before the run"))
+    task.replace-file(entry.path, entry.updated) try
+
+word _after(entry: _File) -> task.Task
+    _check(entry.path, file.read(entry.path) try, entry.saved.workdir, entry.body, entry.saved.agent) try
+
+word _finished(saved: task.Task) -> Bool
+    saved.status == "review" or saved.status == "blocked"
+
+word _end(saved: task.Task, reason: String) -> End
+    if _finished(saved)
+        return End(saved.status, saved.reason, saved.reply)
+    End("building", reason, saved.reply)
+
+## Run one task in this process. Keep a finished result until explicitly sent back.
+word run(context: agent.Context, item: agent.Item, work: Job) -> End
+    _run(_prepare(context, item, work) try) try
+
+word _run(entry: _File) -> End
+    if _finished(entry.saved)
+        return _end(entry.saved, "")
+    _save(entry) try
+    let outcome = loop.run(entry.path) catch problem
+        if error.code(problem) == "cancelled"
+            return err(problem)
+        loop.Outcome("building", error.code(problem) + ": " + error.message(problem))
+    _end(_after(entry) try, outcome.reason)
+
+## Run only these jobs through the task pool. Return one end per job in input order.
+word run-all(context: agent.Context, item: agent.Item, jobs: List<Job>, at-most: Int) -> List<End>
+    if at-most < 1
+        return err(error.new("job-limit", "at-most must be positive"))
+    let names = [work.name for work in jobs]
+    if list.length(list.unique(names)) != list.length(names)
+        return err(error.new("job-name", "each job needs a different name"))
+    let entries = [_prepare(context, item, work) try for work in jobs]
+    let pending: List<pool.Item> = []
+    for entry in entries
+        if not _finished(entry.saved)
+            _save(entry) try
+            list.append(pending, pool.item(entry.path, entry.saved))
+    let runner = pool.runner(context.runner)
+    if pool.schedule(pending, runner, at-most) try
+        return err(error.new("cancelled", "job run cancelled"))
+    [_pooled(_after(entry) try, entry.path, runner) for entry in entries]
+
+word _pooled(saved: task.Task, path: String, runner: List<String>) -> End
+    if _finished(saved)
+        return _end(saved, "")
+    let last = pool.last-line(path + ".log")
+    if saved.status == "building" and last != "" and not text.starts-with(last, "process-spawn")
+        return _end(saved, last)
+    let command = text.join(runner, " ")
+    let hint = "Check context.runner or RUNNER and the task settings."
+    _end(saved, "Runner \"" + command + "\" could not finish " + path + ". " + hint + " " + last)
+
+## Add findings to a finished task and continue it in its own session.
+word again(context: agent.Context, item: agent.Item, work: Job, words: String) -> End
+    let feedback = text.trim(words)
+    if feedback == ""
+        return err(error.new("job-again", "expected feedback for the job"))
+    _run(_prepare(context, item, work, feedback) try) try
