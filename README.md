@@ -3,7 +3,7 @@
 A runner that steers coding agents, written in [Zhex](https://github.com/desireco/zhex).
 You write a task file. The runner starts an agent, gives it the task, and keeps going until your own checks pass or the agent is blocked. It writes what happened back to the file after every step.
 
-You need Zhex, git, and at least one coding agent: OpenCode, Codex, Claude Code or Pi, signed in, or the built-in `zhex` agent with an OpenRouter key.
+You need Zhex from 2026-12-25 or later, git, and at least one coding agent: OpenCode, Codex, Claude Code or Pi, signed in, or the built-in `zhex` agent with an OpenRouter key.
 
 ## Write an agent
 
@@ -181,7 +181,7 @@ Every agent except `zhex` is driven over the [Agent Client Protocol](https://age
 | `opencode` | Works: turns, resuming, timeouts, permissions. |
 | `codex` | Works: turns, resuming, timeouts, permissions. |
 | `claude` | Starts. Not yet tried signed in. |
-| `pi` | Starts. Not yet tried with a working model account. |
+| `pi` | Works: turns, resuming, timeouts. **It never asks for permission.** |
 | `zhex` | Built in. Works: bash, edits, transcript edits, limits, confinement. |
 
 Any other agent that speaks the protocol works by its command, for example `agent: my-agent --acp`. That includes one you write in Zhex with `std/acp`.
@@ -212,7 +212,8 @@ The task's `permissions` becomes the `answer` word passed to the executor. With 
 
 - **OpenCode** is started so that it asks before touching files outside the worktree. It does not ask for shell commands that write elsewhere in a way it cannot see.
 - **Codex** is started with its own sandbox, which allows writing in the worktree and in temporary folders, and asks for the rest. A git commit in a linked worktree writes to the main repository, so Codex needs `allow-once` to commit.
-- **Claude Code and Pi** run with their own settings. Do not count on `refuse` for them yet.
+- **Pi** never asks. `refuse` does not hold it back: on 2026-12-24 it wrote a file outside the worktree. The runner says so when it starts.
+- **Claude Code** runs with its own settings, and has not been tried signed in. Do not count on `refuse` for it.
 
 ## Executors
 

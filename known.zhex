@@ -35,6 +35,13 @@ word command(agent: String) -> List<String>
         case Option.None
             return err(error.new("task-invalid", "the runner knows no agent \"" + words[0] + "\"; use " + text.join(map.keys(_known()), ", ") + ", or give the whole command that starts it"))
 
+## Whether a known agent was seen to ask before it leaves its folder. Of an
+## agent given by its command nothing is known, and the answer is true.
+## > asks("pi")
+## false
+word asks(agent: String) -> Bool
+    not list.contains(["claude", "pi"], agent)
+
 ## Choices for a known agent: the turn's time limit, and the model and
 ## thinking level it should use. Empty values let the agent's harness decide.
 type Choice = record

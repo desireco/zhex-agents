@@ -78,6 +78,8 @@ word _cannot-edit(who: executor.Executor) -> Error
     error.new("cannot-edit", "the executor \"" + who.name + "\" cannot edit files; a task needs an executor that edits files")
 
 word _steps(path: String, job: task.Task, folder: String, talk: executor.Talk, conditions: List<String>) -> Outcome
+    if job.permissions == "refuse" and not known.asks(job.agent)
+        console.err("note: " + job.agent + " was not seen to ask for permission, so do not count on refuse")
     let kind = answer-kind(job.permissions)
     let reply-to = executor.choose(kind, _)
     var words = job.body
