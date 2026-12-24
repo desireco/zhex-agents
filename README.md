@@ -468,11 +468,9 @@ The runner and the harness build into one native binary:
 zhex compile --target=native -o /tmp/runner-native runner.zhex
 ```
 
-```bash
-zhex test .
-```
+`./test.sh` runs everything a change has to pass: the format, every test file, four at a time, and the examples in the comments. It ends with the number of tests that ran. `JOBS` changes how many files run at once, and `ZHEX=/path/to/zhex ./test.sh` names a `zhex` that is not on your PATH. One file alone: `zhex test loop.test.zhex`.
 
-If `zhex` is not on your PATH, name it: `ZHEX=/path/to/zhex /path/to/zhex test .`
+GitHub runs the same script on every push to `main`, every pull request, and once a day, with Zhex built from its `main` branch: the programs here need it, so a change there can break them.
 
 To run the command tests against a compiled clerk, set `AGENT_BINARY` to the binary inside the output folder.
 
