@@ -1,0 +1,22 @@
+use executor
+use scripted
+
+word no(question: executor.Question) -> String
+    ""
+
+word test-a-conversation()
+    let heard: List<String> = []
+    let who = scripted.new(["one", "fail: tired", "two"], heard)
+    let answer = no(_)
+    let talk = executor.open(who, "", ".") try
+    check.equal((executor.say(talk, "a", answer) try).words, "one")
+    var problem-code = ""
+    executor.say(talk, "b", answer) catch problem
+        problem-code = error.code(problem)
+        executor.Reply("")
+    check.equal(problem-code, "turn-failed")
+    executor.close(talk)
+    let again = executor.open(who, talk.session, ".") try
+    check.equal(again.session, talk.session)
+    check.equal((executor.say(again, "c", answer) try).words, "two")
+    check.equal(heard, ["a", "b", "c"])

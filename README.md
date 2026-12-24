@@ -138,6 +138,7 @@ The runner is not a sandbox. The agent runs as you, and `permissions` only answe
 - `loop.zhex` — the claim, the turns and the report.
 - `checks.zhex` — the done-conditions.
 - `agents.zhex` — the agents known by name.
+- `executor.zhex` — the shape of everything that can answer a request; `scripted.zhex` is one for tests.
 - `task.zhex` — reading and changing the task file.
 - `turn.zhex` — one turn with an agent.
 

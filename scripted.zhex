@@ -1,0 +1,32 @@
+# An executor that follows a script, for tests: it answers with each reply in
+# turn and keeps what it was told. It needs no network and no account.
+
+use executor
+
+## A scripted executor. `replies` are used one after the other, over all of its
+## conversations; "fail: <words>" fails that turn. What it is told is added to
+## `heard`.
+word new(replies: List<String>, heard: List<String>) -> executor.Executor
+    let open = _open(replies, heard, _, _)
+    executor.Executor("scripted", false, open)
+
+word _open(replies: List<String>, heard: List<String>, session: String, folder: String) -> Result<executor.Talk, Error>
+    let say = _say(replies, heard, _, _)
+    let close = _close(_)
+    var id = session
+    if session == ""
+        id = "scripted-1"
+    ok(executor.Talk(id, say, close))
+
+word _say(replies: List<String>, heard: List<String>, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+    if list.length(replies) == 0
+        return err(error.new("script-ended", "the script has no more replies"))
+    list.append(heard, words)
+    let next = replies[0]
+    list.remove-at(replies, 0)
+    if text.starts-with(next, "fail: ")
+        return err(error.new("turn-failed", text.slice(next, 6)))
+    ok(executor.Reply(next))
+
+word _close(reason: String) -> Unit
+    pass

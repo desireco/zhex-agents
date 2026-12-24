@@ -1,0 +1,46 @@
+# The shape of everything that can answer a request: a coding agent, a model
+# behind an API, or a script in a test. A program picks one by name and drives
+# them all the same way.
+
+## A question an executor asks while it works, such as a permission. `kinds`
+## says what each choice means, in the same order: "allow_once", "reject_once".
+type Question = record
+    words: String
+    choices: List<String>
+    kinds: List<String>
+
+## What came back from one turn. `ended` is "done" when the turn ended by
+## itself. `tokens` is 0 when the executor does not say.
+type Reply = record
+    words: String
+    ended: String = "done"
+    tokens: Int = 0
+
+## A conversation in progress. Read `session` to continue it another time.
+type Talk = record
+    session: String
+    say: (String, (Question) -> String) -> Result<Reply, Error>
+    close: (String) -> Unit
+
+## Something that can hold a conversation. `edits-files` is true when it can
+## do work in a folder. `open` takes a session, "" for a new one, and a folder.
+type Executor = record
+    name: String
+    edits-files: Bool
+    open: (String, String) -> Result<Talk, Error>
+
+## Start a conversation, or continue the one session names.
+word open(executor: Executor, session: String, folder: String) -> Talk
+    let start = executor.open
+    start(session, folder) try
+
+## Send words and wait for the reply. `answer` is called with each question
+## and returns one of its choices; any other text refuses.
+word say(talk: Talk, words: String, answer: (Question) -> String) -> Reply
+    let send = talk.say
+    send(words, answer) try
+
+## End the conversation. It can be continued later by its session.
+word close(talk: Talk) -> Unit
+    let stop = talk.close
+    stop("")
