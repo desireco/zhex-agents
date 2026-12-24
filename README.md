@@ -45,6 +45,17 @@ A run takes the first `next` item each time, up to 20 steps by default. It saves
 
 Only your account can read the state file. Only one run can hold the folder. A damaged file or a newer version stops the run. `status` shows the items and the names of the notes.
 
+### A reviewer
+
+`reviewer.zhex` is a complete agent that reviews a change in a git repository. It fetches the change itself, asks Codex about it, and changes nothing.
+
+```bash
+zhex run reviewer.zhex tell "/path/to/repository main..my-branch"
+zhex run reviewer.zhex run
+```
+
+It thinks with Codex at a high level unless you say otherwise. Set `REVIEWER` to another known agent, `REVIEWER_MODEL` to a model, and `REVIEWER_THINKING` to a level that agent offers.
+
 ## Serve an agent
 
 Run `./my-agent serve` or `zhex run example.zhex serve`. The agent speaks the Agent Client Protocol on standard input and output. Keep both streams for the protocol. In your own events, use `console.err` for messages.
