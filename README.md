@@ -92,11 +92,21 @@ A task keeps its session with the agent that started it. To hand it to another a
 
 ### Permissions
 
-With `permissions: refuse`, an agent that asks to do something outside its rules is told no. If it stops there, the task is `blocked` and `reason` says what it wanted. With `allow-once`, every request is granted, one at a time.
+The task's `permissions` becomes the `answer` word passed to the executor. With `permissions: refuse`, it picks the choice whose kind is `reject_once`, so an agent that asks to do something outside its rules is told no. If the agent stops there, the task is `blocked` and `reason` says what it wanted. With `allow-once`, it picks `allow_once`, so every request is granted, one at a time.
 
 - **OpenCode** is started so that it asks before touching files outside the worktree. It does not ask for shell commands that write elsewhere in a way it cannot see.
 - **Codex** is started with its own sandbox, which allows writing in the worktree and in temporary folders, and asks for the rest. A git commit in a linked worktree writes to the main repository, so Codex needs `allow-once` to commit.
 - **Claude Code and Pi** run with their own settings. Do not count on `refuse` for them yet.
+
+## Executors
+
+An executor is anything that can answer a request: a coding agent with a live session, a model behind an API, the harness of our own, or a script in a test. It has a name, says whether it edits files (`edits-files`), and opens a conversation with `open(session, folder)`. An empty session starts a new one; a saved one continues it. Several executors can be used in one program.
+
+A conversation keeps its session id and stays open between turns. `say(words, answer)` sends words and returns a reply: its words, how the turn ended, and what it used. While it works, the executor can ask a question, such as a permission. `answer` receives the question and returns one of its choices. The program decides the answer: a fixed rule, a person at the terminal, or another executor. `close` ends the conversation.
+
+The session id is only text to the program that keeps it. A coding agent keeps the conversation itself; an endpoint has none, so our side stores it. An executor's failures use the runner's codes: `not-signed-in`, `turn-timeout`, `permission-refused` and `turn-failed`.
+
+`live.zhex` is the executor over the Agent Client Protocol. It is made from a name, a command and a time limit. `scripted.zhex` is an executor for tests.
 
 ## The checks
 
@@ -137,14 +147,15 @@ The runner is not a sandbox. The agent runs as you, and `permissions` only answe
 - `pool.zhex` — the many-task scheduler.
 - `loop.zhex` — the claim, the turns and the report.
 - `checks.zhex` — the done-conditions.
-- `agents.zhex` — the agents known by name.
-- `executor.zhex` — the shape of everything that can answer a request; `scripted.zhex` is one for tests.
+- `known.zhex` — the agents known by name.
+- `executor.zhex` — the shape of everything that can answer a request.
+- `live.zhex` — the executor for any agent over the Agent Client Protocol.
+- `scripted.zhex` — the scripted executor for tests.
 - `task.zhex` — reading and changing the task file.
-- `turn.zhex` — one turn with an agent.
 
 ## Tests
 
-The tests use a scripted agent, so they need no network and no account. They do need git, `ps`, `kill`, and `mktemp`.
+The tests use a scripted agent and a scripted executor, so they need no network and no account. They do need git, `ps`, `kill`, and `mktemp`.
 
 ```bash
 zhex test .

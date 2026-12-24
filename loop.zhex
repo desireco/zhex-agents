@@ -2,10 +2,11 @@
 # the agent is blocked or the step limit is reached, and write the task file
 # after every step.
 
-use agents
 use checks
+use executor
+use known
+use live
 use task
-use turn
 
 ## How a run ended: the task's status, and the reason when it is blocked.
 type Outcome = record
@@ -34,22 +35,26 @@ word run(path: String) -> Outcome
         task.replace-file(path, task.with-fields(contents, {"status": "building", "reason": "", "checks": ""}) try) try
     if list.length(checks.conditions(job.body)) == 0
         return _finish(path, Outcome("blocked", "the task has no done-condition: list commands under \"## Done when\"")) try
-    _steps(path, job, turn.Setup(agents.command(job.agent) try, folder, job.permissions, job.timeout-ms)) try
+    _steps(path, job, folder) try
 
-word _steps(path: String, job: task.Task, setup: turn.Setup) -> Outcome
+word _steps(path: String, job: task.Task, folder: String) -> Outcome
+    let who = live.new(job.agent, known.command(job.agent) try, job.timeout-ms)
+    let talk = executor.open(who, job.session, folder) try
+    defer executor.close(talk)
+    if talk.session != job.session
+        _write(path, {"session": talk.session}) try
+    let reply-to = answer(job.permissions, _)
     let conditions = checks.conditions(job.body)
-    var session = job.session
     var words = job.body
     var failed = ""
     for step in range(1, job.step-limit + 1)
-        let done = _step(path, setup, session, words + "\n\n" + _report, job.attempts + step) try
-        session = done.session
+        let done = _step(path, talk, reply-to, words + "\n\n" + _report, job.attempts + step) try
         if done.said.status == "blocked"
             return _finish(path, done.said) try
         words = _go-on
         failed = ""
         if done.said.status == "review"
-            let verdict = checks.run(conditions, setup.folder, job.check-timeout-ms) try
+            let verdict = checks.run(conditions, folder, job.check-timeout-ms) try
             _write(path, {"checks": task.quoted(verdict.summary) try}) try
             if verdict.passed
                 return _finish(path, done.said) try
@@ -72,23 +77,31 @@ word _feedback(body: String, verdict: checks.Verdict) -> String
     body + "\n\n---\n\nYou reported this task as done, but a check disagrees: " + verdict.failed + ". Fix the cause, not the check. " + output
 
 type _Step = record
-    session: String
     said: Outcome
 
-# One turn, written to the file before it starts and after it ends. The task
-# stays in building: the caller decides what the agent's report means.
-word _step(path: String, setup: turn.Setup, session: String, words: String, attempt: Int) -> _Step
-    let started = turn.open(setup, session) try
-    defer turn.close(started)
-    if started.session != session
-        _write(path, {"session": started.session}) try
-    let reply = turn.ask(started, setup, words) catch problem
+## The answer rule for a task's `permissions` setting: it picks the choice
+## whose kind is "allow_once" for allow-once and "reject_once" otherwise, or
+## "" when the question offers neither.
+word answer(setting: String, question: executor.Question) -> String
+    let wanted = if setting == "allow-once"
+        "allow_once"
+    else
+        "reject_once"
+    for i in range(0, list.length(question.kinds))
+        if question.kinds[i] == wanted
+            return question.choices[i]
+    ""
+
+# One turn, written to the file after it ends. The task stays in building:
+# the caller decides what the agent's report means.
+word _step(path: String, talk: executor.Talk, reply-to: (executor.Question) -> String, words: String, attempt: Int) -> _Step
+    let reply = executor.say(talk, words, reply-to) catch problem
         if error.code(problem) == "permission-refused"
-            return _Step(started.session, Outcome("blocked", error.message(problem)))
+            return _Step(Outcome("blocked", error.message(problem)))
         return err(problem)
-    let tail = text.slice(reply, text.length(reply) - _reply-limit)
+    let tail = text.slice(reply.words, text.length(reply.words) - _reply-limit)
     _write(path, {"attempts": int.to-string(attempt), "reply": task.quoted(tail) try}) try
-    _Step(started.session, report(reply))
+    _Step(report(reply.words))
 
 word _finish(path: String, outcome: Outcome) -> Outcome
     var changes = {"status": outcome.status}

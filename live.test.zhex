@@ -1,0 +1,88 @@
+# These tests run the live executor against testdata/scripted-agent.zhex. They
+# need mktemp, and Zhex on the PATH or named by the ZHEX environment variable.
+
+use executor
+use live
+use std/process
+
+word zhex() -> String
+    match env.get("ZHEX")
+        case Option.Some(path)
+            path
+        case Option.None
+            "zhex"
+
+word sh(argv: List<String>, folder: String) -> String
+    let result = process.run(argv, process.ProcessOptions(workdir: folder)) try
+    if result.exit-code != 0
+        return err(error.new("setup", argv[0] + " failed: " + result.stderr))
+    text.trim(result.stdout)
+
+word scratch() -> String
+    sh(["mktemp", "-d"], ".") try
+
+word clean(root: String) -> Unit
+    file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+
+word scripted() -> executor.Executor
+    let argv = [zhex(), "run", sh(["pwd"], ".") try + "/testdata/scripted-agent.zhex"]
+    live.new("scripted", argv, 10_000)
+
+word pick(kind: String, question: executor.Question) -> String
+    for i in range(0, list.length(question.kinds))
+        if question.kinds[i] == kind
+            return question.choices[i]
+    ""
+
+word test-two-turns-then-reopen()
+    let root = scratch() try
+    defer clean(root)
+    let who = scripted() try
+    let talk = executor.open(who, "", root) try
+    let answer = pick("allow_once", _)
+    check.equal((executor.say(talk, "script: one, two, three", answer) try).words, "one")
+    check.equal((executor.say(talk, "Continue", answer) try).words, "two")
+    check.equal(talk.session, "scripted-1")
+    check.false(file.exists(root + "/loads"), "the second turn stayed in the same process")
+    executor.close(talk)
+    let again = executor.open(who, talk.session, root) try
+    check.equal(again.session, talk.session)
+    check.equal((executor.say(again, "Continue", answer) try).words, "three")
+    check.true(file.exists(root + "/loads"), "reopening resumed the session")
+    executor.close(again)
+
+word test-a-question-answered-each-way()
+    let root = scratch() try
+    defer clean(root)
+    let who = scripted() try
+    let talk = executor.open(who, "", root) try
+    var asked = ""
+    let yes = _record-question(root, "allow_once", _)
+    let no = _record-question(root, "reject_once", _)
+    check.equal((executor.say(talk, "script: ask, ask", yes) try).words, "answer: yes\ndone")
+    check.equal((executor.say(talk, "Continue", no) try).words, "answer: no\ndone")
+    asked = file.read(root + "/asked") try
+    check.equal(asked, "write a file|yes,no|allow_once,reject_once")
+    executor.close(talk)
+
+word _record-question(root: String, kind: String, question: executor.Question) -> String
+    file.write(question.words + "|" + text.join(question.choices, ",") + "|" + text.join(question.kinds, ","), root + "/asked") catch problem
+        console.err(error.message(problem))
+    pick(kind, question)
+
+word test-a-refusal-that-stops-is-named()
+    let root = scratch() try
+    defer clean(root)
+    let who = scripted() try
+    let talk = executor.open(who, "", root) try
+    defer executor.close(talk)
+    let no = pick("reject_once", _)
+    var code = ""
+    var words = ""
+    executor.say(talk, "script: ask-or-stop", no) catch problem
+        code = error.code(problem)
+        words = error.message(problem)
+        executor.Reply("")
+    check.equal(code, "permission-refused")
+    check.true(text.index-of(words, "write a file") >= 0, words)

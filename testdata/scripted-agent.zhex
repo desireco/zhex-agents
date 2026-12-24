@@ -11,6 +11,8 @@ word on-load(turn: acp.Turn, params: Json) -> acp.Reply
     if turn.session-id != "scripted-1"
         return acp.Reply.Failure(acp.resource-not-found, "no such session")
     say(turn, "old text")
+    file.write("x", "loads", true) catch problem
+        console.err(error.message(problem))
     console.err("resumed")
     acp.Reply.Ok(Json.Null)
 

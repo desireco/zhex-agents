@@ -104,6 +104,16 @@ word test-blocked-keeps-the-reason()
     check.equal(field(path, "reason") try, "")
     check.equal(field(path, "attempts") try, "2")
 
+word test-one-conversation-per-run()
+    let root = scratch() try
+    defer clean(root)
+    let path = given(root, "a, b, done") try
+    let ran = process.run([zhex(), "run", "runner.zhex", path], process.ProcessOptions()) try
+    check.equal(ran.exit-code, 0)
+    check.equal(field(path, "status") try, "review")
+    check.equal(field(path, "attempts") try, "3")
+    check.false(file.exists(root + "/work/loads"), "the run did not start the agent again for each turn")
+
 word test-step-limit()
     let root = scratch() try
     defer clean(root)

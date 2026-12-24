@@ -4,6 +4,45 @@ use scripted
 word no(question: executor.Question) -> String
     ""
 
+word _outside-open(seen: List<String>, session: String, folder: String) -> Result<executor.Talk, Error>
+    let say = _outside-say(seen, _, _)
+    let close = _outside-close(_)
+    var id = session
+    if id == ""
+        id = "outside-1"
+    ok(executor.Talk(id, say, close))
+
+word _outside-say(seen: List<String>, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+    list.append(seen, words)
+    if words == "ask"
+        let question = executor.Question("allow?", ["yes", "no"], ["allow_once", "reject_once"])
+        return ok(executor.Reply("you said " + answer(question), "done", 2))
+    ok(executor.Reply(words + "!", "done", 2))
+
+word _outside-close(reason: String) -> Unit
+    pass
+
+word pick(kind: String, question: executor.Question) -> String
+    for i in range(0, list.length(question.kinds))
+        if question.kinds[i] == kind
+            return question.choices[i]
+    ""
+
+word test-an-executor-from-outside()
+    let seen: List<String> = []
+    let start = _outside-open(seen, _, _)
+    let who = executor.Executor("outside", true, start)
+    let talk = executor.open(who, "", ".") try
+    check.equal(who.name, "outside")
+    check.true(who.edits-files)
+    let reply = executor.say(talk, "hello", no(_)) try
+    check.equal(reply.words, "hello!")
+    check.equal(reply.ended, "done")
+    check.equal(reply.tokens, 2)
+    check.equal((executor.say(talk, "ask", pick("allow_once", _)) try).words, "you said yes")
+    executor.close(talk)
+    check.equal(seen, ["hello", "ask"])
+
 word test-a-conversation()
     let heard: List<String> = []
     let who = scripted.new(["one", "fail: tired", "two"], heard)

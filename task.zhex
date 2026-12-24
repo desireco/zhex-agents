@@ -3,7 +3,7 @@
 # The file belongs to the owner. A write changes only the lines it names, and
 # starts from the file as it is at that moment, so an owner's edit is kept.
 
-use agents
+use known
 use std/process
 
 ## The settings and state read from a task file.
@@ -57,7 +57,7 @@ word parse(contents: String) -> Task
 word check-ready(task: Task) -> Result<Unit, Error>
     if task.body == ""
         return err(_invalid("the task has no instruction below its fields"))
-    agents.command(task.agent) try
+    known.command(task.agent) try
     if task.permissions != "refuse" and task.permissions != "allow-once"
         return err(_invalid("permissions must be refuse or allow-once, found \"" + task.permissions + "\""))
     ok()

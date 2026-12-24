@@ -1,0 +1,139 @@
+# An executor for any agent that speaks the Agent Client Protocol: one open
+# session with a turn's time limit, its failure codes, and questions answered
+# by the program.
+
+use executor
+use std/acp
+
+type _Watch = record
+    client: acp.Client
+    started: Instant
+    limit-ms: Int
+    reply: Buffer
+    refused: List<String>
+
+## An executor named `name` that starts `command` and gives each turn
+## `timeout-ms` before it is stopped. It edits files in the folder `open` gets.
+word new(name: String, command: List<String>, timeout-ms: Int = 1_800_000) -> executor.Executor
+    let open = _open(command, timeout-ms, _, _)
+    executor.Executor(name, true, open)
+
+word _open(command: List<String>, timeout-ms: Int, session: String, folder: String) -> Result<executor.Talk, Error>
+    let client = acp.spawn(command, folder, "inherit", timeout-ms) try
+    let id = _open-session(client, session, folder) catch problem
+        acp.close(client)
+        return err(_named(problem, timeout-ms))
+    let say = _say(client, id, timeout-ms, _, _)
+    let close = _close(client, _)
+    ok(executor.Talk(id, say, close))
+
+word _say(client: acp.Client, session: String, timeout-ms: Int, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+    let watch = _Watch(client, instant.now(), timeout-ms, buffer.new(), [])
+    let on-update = _on-update(watch, _)
+    let on-permission = _on-permission(watch, answer, _)
+    let refuse = acp.reject-reverse(_)
+    let result = acp.prompt(client, session, acp.text-prompt(words), on-update, on-permission, refuse) catch problem
+        return err(_named(problem, timeout-ms))
+    if _overdue(watch)
+        return err(_timeout("ran longer than", timeout-ms))
+    if result.stop-reason == "cancelled" and list.length(watch.refused) > 0
+        return err(error.new("permission-refused", "the agent asked for a permission the task refuses: " + watch.refused[-1]))
+    if result.stop-reason != "end_turn"
+        return err(error.new("turn-failed", "the turn ended with \"" + result.stop-reason + "\""))
+    ok(executor.Reply(_tidy(buffer.to-text(watch.reply) try), "done", _tokens(result.usage)))
+
+word _close(client: acp.Client, reason: String) -> Unit
+    acp.close(client)
+
+word _timeout(what: String, limit-ms: Int) -> Error
+    error.new("turn-timeout", "the turn " + what + " " + limit-ms + " ms")
+
+# Say what went wrong in the runner's own terms: a silent agent shows up as a
+# read timeout, and one that needs a sign-in as a numbered protocol error.
+word _named(problem: Error, limit-ms: Int) -> Error
+    if error.detail(problem, "reason") == "timeout"
+        _timeout("said nothing for", limit-ms)
+    elif error.detail(problem, "rpc-code") == int.to-string(acp.auth-required)
+        error.new("not-signed-in", "the agent is not signed in; sign in with its own command, then run the task again")
+    else
+        problem
+
+# Start a session, or resume the one the task names, and return its id.
+word _open-session(client: acp.Client, session: String, folder: String) -> String
+    let info = acp.initialize(client, acp.client-capabilities()) try
+    if session == ""
+        return acp.new-session(client, folder) try
+    if not _can-resume(info)
+        return err(error.new("no-resume", info.agent-name + " cannot resume a session"))
+    let skip = acp.ignore-update(_)
+    let refuse = acp.reject-reverse(_)
+    acp.load-session(client, session, folder, [], skip, refuse) try
+    session
+
+word _can-resume(info: acp.AgentInfo) -> Bool
+    json.bool(info.agent-capabilities, "loadSession") catch false
+
+word _overdue(watch: _Watch) -> Bool
+    duration.to-milliseconds(duration.between(watch.started, instant.now())) > watch.limit-ms
+
+# Collect the reply, with what the agent says after using a tool on a line of
+# its own, and cancel a turn that is still talking past its limit.
+# A turn that goes silent is ended by the client's own read timeout.
+word _on-update(watch: _Watch, update: acp.SessionUpdate) -> Unit
+    let kind = acp.update-kind(update)
+    if kind == "agent_message_chunk"
+        buffer.append(watch.reply, _chunk-text(update.update) catch "")
+    elif kind == "tool_call"
+        buffer.append(watch.reply, "\n")
+    if _overdue(watch)
+        acp.cancel(watch.client, update.session-id) catch problem
+            console.err(error.message(problem))
+
+word _chunk-text(update: Json) -> String
+    json.text(json.object(update, "content") try, "text") try
+
+# Ask the program's answer word which choice to take. A refused or cancelled
+# question is remembered so a turn that stops there can say what was asked for.
+word _on-permission(watch: _Watch, answer: (executor.Question) -> String, request: acp.PermissionRequest) -> acp.PermissionOutcome
+    let choices: List<String> = []
+    let kinds: List<String> = []
+    for option in request.options
+        list.append(choices, json.text(option, "optionId") catch "")
+        list.append(kinds, json.text(option, "kind") catch "")
+    let asked = _asked-for(request)
+    let picked = answer(executor.Question(asked, choices, kinds))
+    for i in range(0, list.length(choices))
+        if picked != "" and choices[i] == picked
+            if kinds[i] == "reject_once"
+                list.append(watch.refused, asked)
+            return acp.PermissionOutcome.Selected(picked)
+    list.append(watch.refused, asked)
+    acp.PermissionOutcome.Cancelled
+
+word _asked-for(request: acp.PermissionRequest) -> String
+    json.text(request.tool-call, "title") catch "it did not say what for"
+
+# Every tool call leaves a line break, so a busy turn has long blank runs.
+## > _tidy("\n\n\nLooking.\n\n\n\nFixed.\n\ndone\n") |> text.split("\n") |> text.join("/")
+## Looking.//Fixed.//done
+word _tidy(reply: String) -> String
+    let kept: List<String> = []
+    var blank = false
+    for line in text.split(text.trim(reply), "\n")
+        let empty = text.trim(line) == ""
+        if not (empty and blank)
+            list.append(kept, line)
+        blank = empty
+    text.join(kept, "\n")
+
+word _tokens(usage: Option<Json>) -> Int
+    match usage
+        case Option.Some(value)
+            let total = json.int(value, "totalTokens") catch -1
+            if total >= 0
+                return total
+            let input = json.int(value, "inputTokens") catch 0
+            let output = json.int(value, "outputTokens") catch 0
+            input + output
+        case Option.None
+            0
