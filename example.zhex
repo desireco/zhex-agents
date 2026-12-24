@@ -1,0 +1,26 @@
+use agent
+use scripted
+
+word _replies() -> List<String>
+    match env.get("CLERK_SCRIPT")
+        case Option.Some(script)
+            text.split(script, "\n")
+        case Option.None
+            let replies: List<String> = []
+            for i in range(0, 20)
+                list.append(replies, "filed")
+            replies
+
+word _file(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+    let answer = agent.converse(context, state, item) try
+    if text.starts-with(answer.result, "blocked: ")
+        return ok(agent.Step(answer.state, text.slice(answer.result, 9), "blocked"))
+    if answer.result == "wait"
+        file.write(item.words, file.join(context.home, "waiting")) try
+        return ok(agent.Step(answer.state, read-line("") try))
+    ok(answer)
+
+## Run the clerk with one scripted reply per line.
+word main()
+    let step = _file(_, _, _)
+    agent.start(agent.Agent(name: "clerk", executor: scripted.new(_replies(), []), step: step))

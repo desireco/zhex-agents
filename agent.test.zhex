@@ -1,0 +1,257 @@
+use agent
+use executor
+use scripted
+use std/process
+
+word _scratch() -> String
+    let made = process.run(["mktemp", "-d"], process.ProcessOptions()) try
+    if made.exit-code != 0 or text.trim(made.stdout) == ""
+        return err(error.new("setup", made.stderr))
+    text.trim(made.stdout)
+
+word _clean(root: String) -> Unit
+    file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+
+word _state(root: String) -> agent.State
+    json.decode(file.read(root + "/state.json") try, agent.State()) try
+
+word _mark(name: String, state: agent.State) -> Result<agent.State, Error>
+    map.put(state.notes, name, "private")
+    ok(state)
+
+word _note(state: agent.State, words: String) -> Result<agent.State, Error>
+    ok(_mark(words, state) try)
+
+word _block(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+    ok(agent.Step(state, context.instructions, "blocked"))
+
+word _record(seen: List<String>, state: agent.State, item: agent.Item, problem: Error) -> Unit
+    list.append(seen, item.words + error.message(problem))
+
+word _who() -> executor.Executor
+    scripted.new(["fail: tired"], [])
+
+word sh-mode(path: String) -> String
+    let listed = process.run(["ls", "-l", path]) try
+    text.slice(listed.stdout, 0, 10)
+
+## Only a new home calls init. Only its owner can read the state.
+word test-init()
+    let root = _scratch() try
+    defer _clean(root)
+    let init = _mark("first", _)
+    agent.command(agent.Agent(name: "a", executor: _who(), init: init), root, ["init"]) try
+    let again = _mark("second", _)
+    agent.command(agent.Agent(name: "a", executor: _who(), init: again), root, ["init"]) try
+    check.equal((_state(root) try).notes, {"first": "private"})
+    check.equal(sh-mode(root + "/state.json") try, "-rw-------")
+
+## Receive can keep a note instead of adding work.
+word test-receive()
+    let root = _scratch() try
+    defer _clean(root)
+    let receive = _note(_, _)
+    agent.command(agent.Agent(name: "a", executor: _who(), receive: receive), root, ["tell", "key"]) try
+    check.equal((_state(root) try).notes, {"key": "private"})
+    check.equal(list.length((_state(root) try).items), 0)
+    let shown = _call(root, ["status"]) try
+    check.true(text.index-of(shown, "key") >= 0)
+    check.false(text.index-of(shown, "private") >= 0)
+
+## Wake runs even on an empty queue.
+word test-wake()
+    let root = _scratch() try
+    defer _clean(root)
+    let wake = _mark("awake", _)
+    agent.command(agent.Agent(name: "a", executor: _who(), wake: wake), root, ["run"]) try
+    check.true(map.contains((_state(root) try).notes, "awake"))
+
+## Step can block an item.
+word test-step()
+    let root = _scratch() try
+    defer _clean(root)
+    let step = _block(_, _, _)
+    let clerk = agent.Agent(name: "a", executor: _who(), instructions: "hold", step: step)
+    agent.command(clerk, root, ["tell", "one"]) try
+    agent.command(clerk, root, ["run"]) try
+    check.equal((_state(root) try).items[0], agent.Item(1, "one", "blocked", "hold"))
+
+## Failed sees the item and the executor error.
+word test-failed()
+    let root = _scratch() try
+    defer _clean(root)
+    let seen: List<String> = []
+    let failed = _record(seen, _, _, _)
+    let clerk = agent.Agent(name: "a", executor: _who(), failed: failed)
+    agent.command(clerk, root, ["tell", "one"]) try
+    var stopped = false
+    agent.command(clerk, root, ["run"]) catch problem
+        stopped = true
+        check.equal(error.code(problem), "turn-failed")
+    check.true(stopped)
+    check.equal(seen, ["onetired"])
+    check.equal((_state(root) try).items[0].status, "next")
+
+## Rest saves its changes.
+word test-rest()
+    let root = _scratch() try
+    defer _clean(root)
+    let rest = _mark("asleep", _)
+    agent.command(agent.Agent(name: "a", executor: _who(), rest: rest), root, ["run"]) try
+    check.true(map.contains((_state(root) try).notes, "asleep"))
+
+## A name and an executor suffice. A saved session survives both steps and runs.
+word test-defaults()
+    let root = _scratch() try
+    defer _clean(root)
+    let heard: List<String> = []
+    let clerk = agent.Agent(name: "a", executor: scripted.new(["A", "B", "C"], heard))
+    for words in ["a", "b", "c"]
+        agent.command(clerk, root, ["tell", words]) try
+    agent.command(clerk, root, ["run", "--step-limit", "1"]) try
+    check.equal((_state(root) try).session, "scripted-1")
+    let path = root + "/state.json"
+    file.write(text.replace(file.read(path) try, "scripted-1", "saved"), path) try
+    agent.command(clerk, root, ["run"]) try
+    check.equal((_state(root) try).session, "saved")
+    check.equal(heard, ["a", "b", "c"])
+    check.equal((_state(root) try).items[2].result, "C")
+
+word _example(root: String) -> List<String>
+    match env.get("AGENT_BINARY")
+        case Option.Some(path)
+            [path, "--home", root]
+        case Option.None
+            let zhex = match env.get("ZHEX")
+                case Option.Some(path)
+                    path
+                case Option.None
+                    "zhex"
+            [zhex, "run", "example.zhex", "-home", root]
+
+word _call(root: String, args: List<String>, script: String = "ok", code: Int = 0) -> String
+    let options = process.ProcessOptions(env: {"CLERK_SCRIPT": script}, timeout-ms: 3000)
+    let result = process.run(list.append-all(_example(root), args), options) try
+    check.equal(result.exit-code, code, result.stderr)
+    result.stdout
+
+## A block consumes a step. A failure stops before the next item.
+word test-commands()
+    let root = _scratch() try
+    defer _clean(root)
+    _call(root, ["init"]) try
+    for words in ["one", "two", "three", "four"]
+        _call(root, ["tell", words]) try
+    _call(root, ["run", "-step-limit", "2"], "blocked: key\nyes") try
+    let items = (_state(root) try).items
+    check.equal(items[0], agent.Item(1, "one", "blocked", "key"))
+    check.equal(items[1].result, "yes")
+    check.equal(items[2].status, "next")
+    _call(root, ["run"], "fail: tired", 1) try
+    check.equal((_state(root) try).items, items)
+    _call(root, ["run"], "third\nfourth") try
+    let shown = _call(root, ["status"]) try
+    for part in ["blocked", "key", "three", "fourth"]
+        check.true(text.index-of(shown, part) >= 0, shown)
+
+## A broken or future file stays byte for byte the same.
+word test-bad-state()
+    let root = _scratch() try
+    defer _clean(root)
+    let path = root + "/state.json"
+    let duplicate = agent.State(items: [agent.Item(1, "a"), agent.Item(1, "b")])
+    for bad in ["{", "{\"version\":1}", json.encode(agent.State(version: 2)) try, json.encode(duplicate) try]
+        file.write(bad, path) try
+        _call(root, ["run"], "ok", 1) try
+        check.equal(file.read(path) try, bad)
+
+## Kill the second step while it waits for input. Only that item runs again.
+word test-interrupted()
+    let root = _scratch() try
+    defer _clean(root)
+    _call(root, ["tell", "first"]) try
+    _call(root, ["tell", "second"]) try
+    let child = proc.spawn(list.append(_example(root), "run"), ".", true, {"CLERK_SCRIPT": "saved\nwait"}, "inherit") try
+    defer proc.kill(child)
+    for i in range(0, 200)
+        if file.exists(root + "/waiting")
+            break
+        duration.sleep(duration.from-milliseconds(10)) try
+    check.true(file.exists(root + "/waiting"))
+    _call(root, ["run"], "other", 1) try
+    proc.kill(child)
+    let items = (_state(root) try).items
+    check.equal(items[0].result, "saved")
+    check.equal(items[1].status, "next")
+    _call(root, ["run"], "retried") try
+    check.equal((_state(root) try).items[1].result, "retried")
+
+## The default limit leaves the twenty-first request for the next run.
+word test-twenty()
+    let root = _scratch() try
+    defer _clean(root)
+    let state = agent.State()
+    for id in range(1, 22)
+        list.append(state.items, agent.Item(id, "request"))
+    file.write(json.encode(state) try, root + "/state.json") try
+    _call(root, ["run"], text.repeat("reply\n", 21)) try
+    let items = (_state(root) try).items
+    check.equal(items[19].status, "done")
+    check.equal(items[20].status, "next")
+
+word _ask(words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+    let picked = answer(executor.Question(words, ["yes", "deny"], ["allow_once", "reject_once"]))
+    let fallback = answer(executor.Question(words, ["yes"], ["allow_once"]))
+    ok(executor.Reply(picked + "/" + fallback))
+
+word _closed(log: List<String>, reason: String) -> Unit
+    list.append(log, "closed")
+
+word _open(log: List<String>, session: String, folder: String) -> Result<executor.Talk, Error>
+    let say = _ask(_, _)
+    let close = _closed(log, _)
+    ok(executor.Talk("test", say, close))
+
+## The default step refuses questions and closes the conversation.
+word test-question()
+    let root = _scratch() try
+    defer _clean(root)
+    let log: List<String> = []
+    let open = _open(log, _, _)
+    let context = agent.Context(executor.Executor("ask", false, open), "", root)
+    let answer = agent.converse(context, agent.State(), agent.Item(1, "allow?")) try
+    check.equal(answer.result, "deny/")
+    check.equal(log, ["closed"])
+
+## Instructions introduce the conversation only once.
+word test-instructions()
+    let root = _scratch() try
+    defer _clean(root)
+    let heard: List<String> = []
+    let clerk = agent.Agent(name: "a", executor: scripted.new(["A", "B"], heard), instructions: "Be brief.")
+    for words in ["first", "second"]
+        agent.command(clerk, root, ["tell", words]) try
+        agent.command(clerk, root, ["run"]) try
+    check.equal(heard, ["Be brief.\n\nfirst", "second"])
+
+word _abandon(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+    map.put(state.notes, "draft", item.words)
+    list.append(state.items, agent.Item(2, "extra"))
+    return err(error.new("abandoned", "unfinished"))
+
+## A failed step leaves even the spacing in the saved file alone.
+word test-abandoned-changes()
+    let root = _scratch() try
+    defer _clean(root)
+    let step = _abandon(_, _, _)
+    let clerk = agent.Agent(name: "a", executor: _who(), step: step)
+    agent.command(clerk, root, ["tell", "first"]) try
+    let path = root + "/state.json"
+    file.write("\n", path, true) try
+    let before = file.read(path) try
+    var code = ""
+    agent.command(clerk, root, ["run"]) catch problem
+        code = error.code(problem)
+    check.equal(code, "abandoned")
+    check.equal(file.read(path) try, before)
