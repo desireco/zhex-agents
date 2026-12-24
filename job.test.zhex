@@ -4,7 +4,6 @@ use job
 use scripted
 use std/process
 use task
-use ticket-sketch
 
 word _zhex() -> String
     match env.get("ZHEX")
@@ -242,23 +241,6 @@ word test-plan()
         check.equal(file.read(root + "/" + name + "/loads") try, "x")
         check.equal(file.read(root + "/" + name + "/taken") try, "xx")
 
-## A reviewer sends findings back and sees the revised build before approving.
-word test-ticket()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
-    _trees(root, ["work"]) try
-    let heard: List<String> = []
-    let reviewer = scripted.new(["missing case\nverdict: changes needed", "verdict: approve"], heard)
-    let step = ticket-sketch.step(_worker() try, root + "/work", ["true"], _, _, _)
-    let clerk = agent.Agent(name: "ticket", executor: reviewer, step: step)
-    agent.command(clerk, root, ["tell", "script: done, fix\nFix the parser."]) try
-    agent.command(clerk, root, ["run"]) try
-    check.equal((_items(root) try)[0].status, "done")
-    check.equal(list.length(heard), 2)
-    check.true(text.contains(file.read(root + "/work/told") try, "missing case"))
-    check.equal(file.read(root + "/work/loads") try, "x")
-    check.true(file.exists(root + "/work/fixed"))
-
 word _settings(root: String, first: String) -> Unit
     _trees(root, ["work"]) try
     let context = _context(root)
@@ -351,34 +333,3 @@ word test-relative-workdir()
     check.equal((_saved(root + "/jobs/1-build.md") try).workdir, root + "/one")
     check.equal(_sh(argv, root + "/one") try, "review")
     check.equal(file.read(root + "/one/taken") try, "x")
-
-## Three rounds without approval leave the last findings on the blocked item.
-word test-ticket-limit()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
-    _trees(root, ["work"]) try
-    let heard: List<String> = []
-    let last = "Still missing the empty case.\nverdict: changes needed"
-    let reviewer = scripted.new(["first\nverdict: changes needed", "second\nverdict: changes needed", last, "verdict: approve"], heard)
-    let step = ticket-sketch.step(_worker() try, root + "/work", ["true"], _, _, _)
-    let clerk = agent.Agent(name: "ticket", executor: reviewer, step: step)
-    agent.command(clerk, root, ["tell", "script: done, done, done, done"]) try
-    agent.command(clerk, root, ["run"]) try
-    let item = (_items(root) try)[0]
-    check.equal(item.status, "blocked")
-    check.equal(item.result, last)
-    check.equal(list.length(heard), 3)
-    check.equal(file.read(root + "/work/taken") try, "xxx")
-
-## A shorter review limit stops before sending any more work to the builder.
-word test-ticket-one-round()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
-    _trees(root, ["work"]) try
-    let last = "missing case\nverdict: changes needed"
-    let context = agent.Context(scripted.new([last, "verdict: approve"], []), "", root)
-    let item = agent.Item(1, "script: done, done")
-    let end = ticket-sketch.step(_worker() try, root + "/work", ["true"], context, agent.State(), item, 1) try
-    check.equal(end.status, "blocked")
-    check.equal(end.result, last)
-    check.equal(file.read(root + "/work/taken") try, "x")

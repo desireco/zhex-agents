@@ -1,0 +1,26 @@
+use project
+
+const _sample = "---\nrepository: /repo\nbase: main\nworktrees: /trees\n---\nKeep this.\n## Done when\n- true\n## Notes\nKeep this too."
+
+## Parse the checks separately and retain instructions on both sides.
+word test-defaults()
+    let p = project.parse(_sample) try
+    check.equal(p.builder.name, "codex")
+    check.equal(p.reviewer.name, "opencode")
+    check.equal(p.rounds, 3)
+    check.equal(p.checks, ["true"])
+    check.true(text.contains(p.instructions, "Keep this too."))
+    check.false(text.contains(p.instructions, "- true"))
+
+## Bad project settings name the field before a ticket starts.
+word test-invalid()
+    for field in ["rounds: 0", "rounds: 1.5", "reviewer-permissions: allow-once", "builder-permissions: yes", "builder: codxe", "base: other", "round: 1"]
+        let raw = text.replace(_sample, "base: main", "base: main\n" + field)
+        project.parse(raw) catch problem
+            check.true(text.contains(error.message(problem), text.split(field, ":")[0]), error.message(problem))
+            continue
+        check.fail(field)
+    for missing in ["repository: /repo", "base: main", "worktrees: /trees", "- true"]
+        project.parse(text.replace(_sample, missing, "")) catch problem
+            continue
+        check.fail(missing)

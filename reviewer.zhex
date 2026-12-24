@@ -1,38 +1,28 @@
-# An agent that reviews a change in a git repository and says what is wrong
-# with it. It changes nothing.
-#
-#   zhex run reviewer.zhex tell "/path/to/repository main..my-branch"
-#   zhex run reviewer.zhex run
-
 use agent
+use checkout
 use known
-use std/process
+use review
 
-const _rules = "You review changes to code. Look for what tests miss: lost data, wrong results, unsafe use of files or input, and promises in the documentation that the code does not keep. Read the change closely and think of inputs that break it. Do not edit anything. Report only what you can explain with a concrete input and what goes wrong, worst first, at most five, each with its file. Do not praise and do not list style. End with one line: `verdict: approve` or `verdict: changes needed`."
-
-# The change named by an item, "<repository> <range>", as git shows it.
-word _change(item: agent.Item) -> String
+word _review(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
     let parts = [part for part in text.split(item.words, " ") if part != ""]
     if list.length(parts) != 2
-        return err(error.new("request", "say: <repository> <range>, such as /work/app main..fix"))
-    let shown = process.run(["git", "diff", parts[1]], process.ProcessOptions(workdir: parts[0])) try
-    if shown.exit-code != 0
-        return err(error.new("git", text.trim(shown.stderr)))
-    if shown.stdout == ""
-        return err(error.new("git", parts[1] + " changes nothing"))
-    shown.stdout
-
-# One step: fetch the change, and let the agent's own conversation review it.
-word _review(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
-    let change = _change(item) catch problem
+        return ok(agent.Step(state, "say: <repository> <range>, such as /work/app main..fix", "blocked"))
+    let folder = checkout.git(parts[0], ["rev-parse", "--show-toplevel"]) catch problem
         return ok(agent.Step(state, error.message(problem), "blocked"))
-    let request = agent.Item(item.id, "Review this change.\n\n" + change)
-    ok(agent.converse(context, state, request) try)
+    let home = file.join(context.home, "reviews/" + item.id)
+    let reply = review.run(context.executor, home, folder, parts[1]) catch problem
+        if error.code(problem) == "range"
+            return ok(agent.Step(state, error.message(problem), "blocked"))
+        return err(problem)
+    if reply.verdict == "void" or reply.verdict == "blocked"
+        return ok(agent.Step(state, reply.words, "blocked"))
+    ok(agent.Step(state, reply.words))
 
+## Review a repository and Git range without granting permission requests.
 word main()
     let step = _review(_, _, _)
     let who = known.agent(_setting("REVIEWER", "codex"), known.Choice(model: _setting("REVIEWER_MODEL", ""), thinking: _setting("REVIEWER_THINKING", "high"))) try
-    agent.start(agent.Agent(name: "reviewer", executor: who, instructions: _rules, step: step))
+    agent.start(agent.Agent(name: "reviewer", executor: who, step: step))
 
 word _setting(name: String, fallback: String) -> String
     match env.get(name)

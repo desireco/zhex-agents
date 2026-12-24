@@ -2,6 +2,7 @@
 # account.
 
 use std/acp
+use std/process
 
 const _default-model = "openai/gpt-6.2-astra"
 const _default-thinking = "medium"
@@ -88,7 +89,12 @@ word on-load(turn: acp.Turn, params: Json) -> acp.Reply
     if turn.session-id != "scripted-1"
         return acp.Reply.Failure(acp.resource-not-found, "no such session")
     say(turn, "old text")
-    file.write("x", "loads", true) catch problem
+    let log = match env.get("TICKET_SCRIPT")
+        case Option.Some(path)
+            path + ".loads"
+        case Option.None
+            "loads"
+    file.write("x", log, true) catch problem
         console.err(error.message(problem))
     console.err("resumed")
     acp.Reply.Ok(acp.config-options-result(_options(turn.conn)))
@@ -113,6 +119,14 @@ word owner-edits(old: String, new: String) -> Result<Unit, Error>
 
 word on-prompt(turn: acp.Turn, params: Json) -> acp.Reply
     let words = prompt-text(params) catch ""
+    match env.get("TICKET_SCRIPT")
+        case Option.Some(path)
+            let reply = _ticket(turn, path, words) catch problem
+                return acp.Reply.Failure(1, error.message(problem))
+            say(turn, reply)
+            return acp.Reply.Ok(acp.prompt-result("end_turn"))
+        case Option.None
+            pass
     file.write(words, "told") catch problem
         console.err(error.message(problem))
     let order = next-order(words) catch problem
@@ -163,6 +177,45 @@ word on-prompt(turn: acp.Turn, params: Json) -> acp.Reply
     else
         say(turn, order)
     acp.Reply.Ok(acp.prompt-result("end_turn"))
+
+# Keep the script and log outside the worktree so a review can be read-only.
+word _ticket(turn: acp.Turn, path: String, words: String) -> String
+    let n = text.length(file.read(path + ".taken") catch "")
+    let orders = text.split(file.read(path) try, "\n")
+    if n >= list.length(orders)
+        return err(error.new("script", "no more turns in " + path))
+    file.write(words, path + "." + n) try
+    file.write("x", path + ".taken", true) try
+    let order = orders[n]
+    if order == "build" or order == "fix"
+        let value = if order == "build"
+            "built"
+        else
+            "fixed"
+        file.write(value + "\n", value) try
+        return "done"
+    if order == "blocked"
+        return "blocked: which key?"
+    if order == "changes"
+        return "missing case " + (n + 1) + "\nverdict: changes needed"
+    if order == "invalid"
+        return "verdict: approve\nActually, wait."
+    if order == "ask-review"
+        return "answer: " + ask(turn) + "\nverdict: approve"
+    if order == "wait"
+        file.write("spoiled", "source") try
+        file.write("yes", path + ".waiting") try
+        read-line("") try
+    if order == "spoil"
+        file.write("spoiled", "source") try
+        let ran = process.run(["git", "-c", "core.hooksPath=/dev/null", "commit", "-qam", "spoiled"]) try
+        if ran.exit-code != 0
+            return err(error.new("script", ran.stderr))
+        file.write("spoiled", "new") try
+        file.write("spoiled", "cache") try
+    if order == "done"
+        return order
+    "verdict: approve"
 
 word prompt-text(params: Json) -> String
     json.text((json.list(params, "prompt") try)[0], "text") try

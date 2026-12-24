@@ -1,0 +1,115 @@
+use checks
+use known
+use std/process
+use task
+
+## One side of a ticket. An empty model or thinking level uses the agent's own.
+type Role = record
+    name: String
+    model: String
+    thinking: String
+    permissions: String
+
+## Settings shared by all tickets in a project.
+type Project = record
+    repository: String
+    base: String
+    worktrees: String
+    prepare: String
+    builder: Role
+    reviewer: Role
+    rounds: Int
+    instructions: String
+    checks: List<String>
+
+word _bad(message: String) -> Error
+    error.new("project", message)
+
+word _field(parts: task.Parts, key: String, fallback: String = "") -> String
+    match parts.fields[key]
+        case Option.Some(value)
+            text.trim(value)
+        case Option.None
+            fallback
+
+word _required(parts: task.Parts, key: String) -> String
+    let value = _field(parts, key)
+    if value == ""
+        return err(_bad("the project needs " + key))
+    value
+
+word _role(parts: task.Parts, key: String, fallback: String) -> Role
+    let name = _field(parts, key, fallback)
+    let permissions = _field(parts, key + "-permissions", "refuse")
+    let model = _field(parts, key + "-model")
+    let thinking = _field(parts, key + "-thinking")
+    if key == "reviewer" and permissions != "refuse"
+        return err(_bad("reviewer-permissions must be refuse"))
+    if not list.contains(["refuse", "allow-once"], permissions)
+        return err(_bad(key + "-permissions must be refuse or allow-once"))
+    if name == "zhex" and key == "builder"
+        if model == "" or not list.contains(["", "low", "medium", "high"], thinking)
+            return err(_bad("builder zhex needs builder-model and accepts low, medium or high for builder-thinking"))
+    else
+        known.command(name) catch problem
+            return err(_bad(key + ": " + error.message(problem)))
+    Role(name, model, thinking, permissions)
+
+word _instructions(body: String) -> String
+    let kept: List<String> = []
+    var inside = false
+    for raw in text.split(body, "\n")
+        let line = text.trim(raw)
+        if text.starts-with(line, "#")
+            inside = text.lower(line) == "## done when"
+        if not inside
+            list.append(kept, raw)
+    text.trim(text.join(kept, "\n"))
+
+## Read project frontmatter and take checks only from the project's Done when list.
+word parse(contents: String) -> Project
+    let parts = task.split(contents) try
+    let fields = ["repository", "base", "worktrees", "prepare", "rounds"]
+    for key in ["builder", "reviewer"]
+        list.append-all(fields, [key, key + "-model", key + "-thinking", key + "-permissions"])
+    for key in map.keys(parts.fields)
+        if not list.contains(fields, key)
+            return err(_bad("unknown project field " + key))
+    let rounds = text.to-int(_field(parts, "rounds", "3")) catch 0
+    if rounds < 1
+        return err(_bad("rounds must be a positive whole number"))
+    let commands = checks.conditions(parts.body)
+    if list.length(commands) == 0
+        return err(_bad("list at least one check under ## Done when"))
+    Project(
+        repository: _required(parts, "repository") try,
+        base: _required(parts, "base") try,
+        worktrees: _required(parts, "worktrees") try,
+        prepare: _field(parts, "prepare"),
+        builder: _role(parts, "builder", "codex") try,
+        reviewer: _role(parts, "reviewer", "opencode") try,
+        rounds: rounds,
+        instructions: _instructions(parts.body),
+        checks: commands)
+
+## Resolve a folder from the directory where the command was started.
+word absolute(folder: String) -> String
+    let result = process.run(["realpath", "-m", "--", folder]) try
+    if result.exit-code != 0 or result.truncated
+        return err(_bad("cannot resolve " + folder + ": " + result.stderr))
+    text.trim(result.stdout)
+
+## Read PROJECT or project.md in the current directory.
+word read() -> Project
+    let path = match env.get("PROJECT")
+        case Option.Some(value)
+            value
+        case Option.None
+            "project.md"
+    let p = parse(file.read(path) try) catch problem
+        return err(_bad(path + ": " + error.message(problem)))
+    let repo = absolute(p.repository) try
+    let trees = absolute(p.worktrees) try
+    if p.builder.name == p.reviewer.name and p.builder.model == p.reviewer.model
+        console.err("note: builder and reviewer use the same agent and model")
+    Project(repo, p.base, trees, p.prepare, p.builder, p.reviewer, p.rounds, p.instructions, p.checks)

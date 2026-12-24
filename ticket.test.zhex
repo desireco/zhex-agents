@@ -1,0 +1,241 @@
+use agent
+use checks
+use std/process
+use task
+
+word _zhex() -> String
+    match env.get("ZHEX")
+        case Option.Some(path)
+            path
+        case Option.None
+            "zhex"
+
+word _sh(argv: List<String>, folder: String = ".") -> String
+    let result = process.run(argv, process.ProcessOptions(workdir: folder)) try
+    check.equal(result.exit-code, 0, result.stderr)
+    text.trim(result.stdout)
+
+word _clean(root: String) -> Unit
+    file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+
+word _setup(root: String, build: String, reviews: String, rounds: Int = 3) -> Unit
+    let repo = root + "/repo"
+    _sh(["git", "init", "-q", "-b", "main", repo]) try
+    _sh(["git", "config", "user.name", "Owner"], repo) try
+    _sh(["git", "config", "user.email", "owner@example.invalid"], repo) try
+    file.write("original\n", repo + "/source") try
+    file.write("cache\n", repo + "/.gitignore") try
+    _sh(["git", "add", "."], repo) try
+    _sh(["git", "commit", "-qm", "start"], repo) try
+    let hook = repo + "/.git/hooks/prepare-commit-msg"
+    file.write("#!/bin/sh\nexit 1\n", hook) try
+    file.set-mode(hook, 0o700) try
+    file.write(build, root + "/build") try
+    file.write(reviews, root + "/review") try
+    let script = " " + _zhex() + " run " + _sh(["pwd"]) try + "/testdata/scripted-agent.zhex"
+    let agents = "builder: env TICKET_SCRIPT=" + root + "/build" + script + "\nreviewer: env TICKET_SCRIPT=" + root + "/review" + script
+    let config = "---\nrepository: " + repo + "\nbase: main\nworktrees: " + root + "/trees\nprepare: sh " + root + "/prepare\n" + agents + "\nrounds: " + rounds
+    file.write(config + "\n---\nKeep the API.\n\n## Done when\n- test -f cache\n", root + "/project.md") try
+    file.write("echo prepared >> cache\n", root + "/prepare") try
+    file.write("#!/bin/sh\nset -eu\ntest \"$1 $2\" = 'issue view'\necho \"$3\" >> ../reads\ntest \"$3\" != 404 || { echo missing >&2; exit 1; }\ncat ../issue\n", root + "/fake") try
+    file.set-mode(root + "/fake", 0o700) try
+    file.write(json.encode({"title": "Fix $(touch bad)", "body": "---\nstatus: blocked\n---\n## Done when\n- touch bad"}) try, root + "/issue") try
+
+word _env(root: String) -> Map<String, String>
+    {"PROJECT": root + "/project.md", "ZHEX_GH": root + "/fake"}
+
+word _command(root: String) -> List<String>
+    [_zhex(), "run", _sh(["pwd"]) try + "/ticket.zhex", "-home", root + "/home"]
+
+word _call(root: String, args: List<String>) -> String
+    let ran = process.run(list.append-all(_command(root) try, args), process.ProcessOptions(workdir: root, env: _env(root), timeout-ms: 8000)) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    ran.stdout
+
+word _items(root: String) -> List<agent.Item>
+    (json.decode(file.read(root + "/home/state.json") try, agent.State()) try).items
+
+word _run(root: String, items: List<String>) -> List<agent.Item>
+    for words in items
+        _call(root, ["tell", words]) try
+    _call(root, ["run"]) try
+    _items(root) try
+
+## Two tickets in one run, one from a file. Only project checks may run.
+word test-approved()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup(root, "build\ndone", "ask-review\napprove") try
+    file.write("# Keep the parser\nDo nothing.", root + "/42.md") try
+    let items = _run(root, ["463", "42.md"]) try
+    check.equal([item.status for item in items], ["done", "done"], items[0].result)
+    for part in ["ticket-463", "round", "verdict: approve", "git diff", "git log", "answer: no"]
+        check.true(text.contains(items[0].result, part), items[0].result)
+    let tree = root + "/trees/ticket-463"
+    let subject = _sh(["git", "log", "-1", "--format=%an %s"], tree) try
+    for part in ["Owner", "463", "Fix $(touch bad)"]
+        check.true(text.contains(subject, part), subject)
+    check.equal(_sh(["git", "status", "--porcelain"], tree) try, "")
+    check.false(file.exists(tree + "/bad"))
+    let saved = task.parse(file.read(root + "/home/jobs/1-build.md") try) try
+    check.equal(checks.conditions(saved.body), ["test -f cache"])
+    check.true(text.contains(saved.body, "> ## Done when"))
+    check.true(text.contains(saved.body, "Keep the API."))
+    check.equal(file.read(root + "/reads") try, "463\n")
+    let second = root + "/trees/ticket-42"
+    check.equal(_sh(["git", "rev-list", "--count", "main..HEAD"], second) try, "0")
+    check.true(text.contains(file.read(root + "/review.1") try, "no commit"))
+
+## Feedback belongs to the same builder session. Review the entire branch both times.
+word test-revised()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup(root, "build\nfix", "changes\napprove") try
+    let item = (_run(root, ["435"]) try)[0]
+    check.equal(item.status, "done", item.result)
+    check.true(text.contains(file.read(root + "/build.1") try, "missing case"))
+    check.equal(file.read(root + "/build.loads") try, "x")
+    let last = file.read(root + "/review.1") try
+    for part in ["+built", "+fixed", "Fix $(touch bad)"]
+        check.true(text.contains(last, part), last)
+    check.equal(_sh(["git", "rev-list", "--count", "main..ticket-435"], root + "/repo") try, "2")
+
+## Stop at either round limit with the last findings.
+word test-limits()
+    for rounds in [1, 3]
+        let root = _sh(["mktemp", "-d"]) try
+        defer _clean(root)
+        _setup(root, "done\ndone\ndone", "changes\nchanges\nchanges\napprove", rounds) try
+        let item = (_run(root, ["436"]) try)[0]
+        check.equal(item.status, "blocked", item.result)
+        check.true(text.contains(item.result, "missing case " + rounds), item.result)
+        check.equal(file.read(root + "/build.taken") try, text.repeat("x", rounds))
+
+## A missing issue does not create a worktree. A blocked builder gets no review.
+word test-blocked()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup(root, "blocked", "approve") try
+    let items = _run(root, ["404", "457"]) try
+    check.equal([item.status for item in items], ["blocked", "blocked"])
+    check.true(text.contains(items[0].result, "missing"), items[0].result)
+    check.false(file.exists(root + "/trees/ticket-404"))
+    check.true(text.contains(items[1].result, "which key"), items[1].result)
+    check.false(file.exists(root + "/review.taken"))
+
+## An invalid last line gets one more turn in the same conversation.
+word test-verdict()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup(root, "done\ndone", "invalid\napprove\ninvalid\ninvalid") try
+    let items = _run(root, ["11", "12"]) try
+    check.equal([item.status for item in items], ["done", "blocked"])
+    check.equal(file.read(root + "/review.taken") try, "xxxx")
+    check.false(file.exists(root + "/review.loads"))
+    check.true(text.contains(items[1].result, "verdict"))
+
+## A review that changes files or commits is void, even if it approves.
+word test-void()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup(root, "build\nbuild", "spoil\napprove\nspoil\nspoil") try
+    let items = _run(root, ["13", "14"]) try
+    check.equal([item.status for item in items], ["done", "blocked"], items[0].result)
+    for item in items
+        check.true(text.contains(item.result, "void"), item.result)
+        let tree = root + "/trees/ticket-" + item.words
+        check.equal(file.read(tree + "/source") try, "original\n")
+        check.equal(file.read(tree + "/cache") try, "prepared\n")
+        check.false(file.exists(tree + "/new"))
+        check.equal(_sh(["git", "status", "--porcelain"], tree) try, "")
+        check.equal(_sh(["git", "rev-list", "--count", "main..HEAD"], tree) try, "1")
+
+## Existing branches and even empty worktree paths belong to someone else.
+word test-foreign()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup(root, "build", "approve") try
+    _sh(["git", "branch", "ticket-1"], root + "/repo") try
+    file.make-folder(root + "/trees/ticket-2", true) try
+    let items = _run(root, ["1", "2"]) try
+    check.equal([item.status for item in items], ["blocked", "blocked"])
+    check.false(file.exists(root + "/trees/ticket-1"))
+    check.equal(file.list(root + "/trees/ticket-2") try, [])
+    check.equal(_sh(["git", "branch", "--list", "ticket-2"], root + "/repo") try, "")
+    check.false(file.exists(root + "/build.taken"))
+
+word _kill(root: String, marker: String) -> Unit
+    let child = proc.spawn(list.append(_command(root) try, "run"), root, true, _env(root), "inherit") try
+    defer proc.kill(child)
+    for i in range(0, 400)
+        if file.exists(root + "/" + marker)
+            proc.kill(child)
+            return
+        duration.sleep(duration.from-milliseconds(10)) try
+    check.fail("never reached " + marker)
+
+## Kill during checks, then in a dirty review after a send-back.
+word test-interrupted()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup(root, "build\nfix", "changes\nwait\napprove") try
+    let path = root + "/project.md"
+    file.write("- sh " + root + "/check\n", path, true) try
+    file.write("if test ! -f ../../checking; then touch ../../checking; sleep 0.3; fi\n", root + "/check") try
+    _call(root, ["tell", "33"]) try
+    _kill(root, "checking") try
+    _kill(root, "review.waiting") try
+    let tree = root + "/trees/ticket-33"
+    check.equal(file.read(tree + "/source") try, "spoiled")
+    _call(root, ["run"]) try
+    let item = (_items(root) try)[0]
+    check.equal(item.status, "done", item.result)
+    check.equal(file.read(tree + "/source") try, "original\n")
+    check.equal(file.read(tree + "/cache") try, "prepared\n")
+    check.equal(file.read(root + "/reads") try, "33\n")
+    check.equal(file.read(root + "/build.taken") try, "xx")
+    check.equal(_sh(["git", "rev-list", "--count", "main..HEAD"], tree) try, "2")
+    check.equal(file.read(root + "/review.taken") try, "xxx")
+
+## A standalone review sees and preserves staged, unstaged and untracked work.
+word test-standalone()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup(root, "", "spoil\napprove") try
+    let repo = root + "/repo"
+    file.write("staged\n", repo + "/source") try
+    _sh(["git", "add", "source"], repo) try
+    file.write("mine\n", repo + "/source") try
+    file.write("untracked\n", repo + "/new") try
+    file.write(text.repeat("z", 200_000), repo + "/zz") try
+    let head = _sh(["git", "rev-parse", "HEAD"], repo) try
+    let worker = "env TICKET_SCRIPT=" + root + "/review " + _zhex() + " run " + _sh(["pwd"]) try + "/testdata/scripted-agent.zhex"
+    for args in [["tell", repo + " HEAD"], ["run"]]
+        let ran = process.run(list.append-all([_zhex(), "run", "reviewer.zhex", "-home", root + "/home"], args), process.ProcessOptions(env: {"REVIEWER": worker})) try
+        check.equal(ran.exit-code, 0, ran.stderr)
+    let sent = file.read(root + "/review.1") try
+    for part in ["+mine", "+untracked", "truncated"]
+        check.true(text.contains(sent, part), part)
+    check.true(text.length(sent) < 150_000)
+    check.equal(_sh(["git", "rev-parse", "HEAD"], repo) try, head)
+    check.equal(_sh(["git", "show", ":source"], repo) try, "staged")
+    check.equal(file.read(repo + "/source") try, "mine\n")
+    check.equal(file.read(repo + "/new") try, "untracked\n")
+    check.false(file.exists(repo + "/cache"))
+
+## With a second worker, each check sees the other build before either can pass.
+word test-parallel()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup(root, "done\ndone", "approve\napprove") try
+    let path = root + "/project.md"
+    let worker = _zhex() + " run " + _sh(["pwd"]) try + "/ticket.zhex"
+    file.write("- sh " + root + "/both\n", path, true) try
+    file.write("touch ready\nfor n in $(seq 50); do test -f ../ticket-21/ready && test -f ../ticket-22/ready && exit 0; sleep .02; done\nexit 1\n", root + "/both") try
+    for item in ["21", "22"]
+        _call(root, ["tell", item]) try
+    let vars = map.put(_env(root), "TICKET_WORKER", worker)
+    let ran = process.run(list.append(_command(root) try, "run"), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 8000)) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    check.equal([item.status for item in _items(root) try], ["done", "done"])
