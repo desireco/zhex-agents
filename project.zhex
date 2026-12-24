@@ -38,8 +38,8 @@ word _required(parts: task.Parts, key: String) -> String
         return err(_bad("the project needs " + key))
     value
 
-word _role(parts: task.Parts, key: String, fallback: String) -> Role
-    let name = _field(parts, key, fallback)
+word _role(parts: task.Parts, key: String) -> Role
+    let name = _required(parts, key) try
     let permissions = _field(parts, key + "-permissions", "refuse")
     let model = _field(parts, key + "-model")
     let thinking = _field(parts, key + "-thinking")
@@ -47,9 +47,9 @@ word _role(parts: task.Parts, key: String, fallback: String) -> Role
         return err(_bad("reviewer-permissions must be refuse"))
     if not list.contains(["refuse", "allow-once"], permissions)
         return err(_bad(key + "-permissions must be refuse or allow-once"))
-    if name == "zhex" and key == "builder"
+    if name == "zhex"
         if model == "" or not list.contains(["", "low", "medium", "high"], thinking)
-            return err(_bad("builder zhex needs builder-model and accepts low, medium or high for builder-thinking"))
+            return err(_bad(key + " zhex needs " + key + "-model and accepts low, medium or high for " + key + "-thinking"))
     else
         known.command(name) catch problem
             return err(_bad(key + ": " + error.message(problem)))
@@ -86,8 +86,8 @@ word parse(contents: String) -> Project
         base: _required(parts, "base") try,
         worktrees: _required(parts, "worktrees") try,
         prepare: _field(parts, "prepare"),
-        builder: _role(parts, "builder", "codex") try,
-        reviewer: _role(parts, "reviewer", "opencode") try,
+        builder: _role(parts, "builder") try,
+        reviewer: _role(parts, "reviewer") try,
         rounds: rounds,
         instructions: _instructions(parts.body),
         checks: commands)

@@ -1,0 +1,173 @@
+# A confined command under bwrap: the folders it may write, the paths it cannot
+# see, and the environment it gets without secrets.
+
+use std/process
+
+## Where and how one command is confined. `work` is the writable worktree,
+## `temp` is bound at /tmp, and `placeholder` is an empty file that hides single
+## files. `writable` adds folders, `hidden` adds paths, and `network` false
+## removes the network while keeping loopback.
+type Box = record
+    work: String
+    temp: String
+    placeholder: String
+    writable: List<String> = []
+    hidden: List<String> = []
+    network: Bool = true
+
+## Whether bwrap is installed and can run.
+word available() -> Bool
+    let result = process.run(["bwrap", "--version"], process.ProcessOptions(timeout-ms: 5000)) catch problem
+        return false
+    result.exit-code == 0
+
+## Make the empty file that hides single files at path.
+word make-placeholder(path: String) -> Result<Unit, Error>
+    if not file.exists(path)
+        file.write-private("", path) try
+    file.set-mode(path, 0o000) try
+    ok()
+
+## The bwrap arguments that run program in box.work. Missing writable folders
+## are skipped, the worktree's .git stays read-only, and hidden paths are
+## replaced with an empty file or a fresh folder.
+word argv(box: Box, program: List<String>) -> List<String>
+    let argv: List<String> = [
+        "bwrap",
+        "--die-with-parent",
+        "--new-session",
+        "--unshare-pid",
+        "--unshare-ipc"
+    ]
+    if not box.network
+        list.append(argv, "--unshare-net")
+    _base-args(argv, box)
+    _bind-args(argv, box)
+    _hidden-args(argv, box)
+    list.append(argv, "--chdir")
+    list.append(argv, box.work)
+    list.append-all(argv, program)
+    argv
+
+word _base-args(argv: List<String>, box: Box) -> Unit
+    list.append(argv, "--ro-bind")
+    list.append(argv, "/")
+    list.append(argv, "/")
+    list.append(argv, "--dev")
+    list.append(argv, "/dev")
+    list.append(argv, "--proc")
+    list.append(argv, "/proc")
+    list.append(argv, "--tmpfs")
+    list.append(argv, "/run")
+    list.append(argv, "--ro-bind-try")
+    list.append(argv, "/run/systemd/resolve")
+    list.append(argv, "/run/systemd/resolve")
+    list.append(argv, "--bind")
+    list.append(argv, box.temp)
+    list.append(argv, "/tmp")
+    _tmp-parent(argv, box.work)
+    list.append(argv, "--bind")
+    list.append(argv, box.work)
+    list.append(argv, box.work)
+    _git-args(argv, box.work)
+
+# /tmp is replaced by the temporary folder, so a worktree under /tmp needs
+# its parent bound back read-only.
+word _tmp-parent(argv: List<String>, work: String) -> Unit
+    if not text.starts-with(work, "/tmp/")
+        return
+    let parent = file.directory-of(work)
+    if parent == "/tmp" or parent == "/"
+        return
+    list.append(argv, "--ro-bind")
+    list.append(argv, parent)
+    list.append(argv, parent)
+
+word _git-args(argv: List<String>, work: String) -> Unit
+    let git-file = file.join(work, ".git")
+    if file.exists(git-file)
+        list.append(argv, "--ro-bind")
+        list.append(argv, git-file)
+        list.append(argv, git-file)
+
+word _bind-args(argv: List<String>, box: Box) -> Unit
+    for folder in box.writable
+        if file.exists(folder)
+            list.append(argv, "--bind")
+            list.append(argv, folder)
+            list.append(argv, folder)
+
+word _default-hidden() -> List<String>
+    [".ssh", ".gnupg", ".aws", ".config/gh", ".codex", ".claude", ".local/share/opencode"]
+
+word _cwd() -> String
+    let result = process.run(["pwd"], process.ProcessOptions(timeout-ms: 5000)) catch problem
+        return "."
+    text.trim(result.stdout)
+
+word _is-folder(path: String) -> Bool
+    let names = file.list(path) catch problem
+        return false
+    true
+
+word _append-suffixes(paths: List<String>, home-dir: String) -> Unit
+    for suffix in _default-hidden()
+        list.append(paths, file.join(home-dir, suffix))
+
+word _append-home-hidden(paths: List<String>) -> Unit
+    match env.get("HOME")
+        case Option.Some(home-dir)
+            if home-dir != ""
+                _append-suffixes(paths, home-dir)
+        case Option.None
+            pass
+
+word _hidden-args(argv: List<String>, box: Box) -> Unit
+    let paths: List<String> = []
+    _append-home-hidden(paths)
+    list.append(paths, file.join(_cwd(), ".env"))
+    for path in box.hidden
+        list.append(paths, path)
+    let seen: Set<String> = set.new()
+    for path in paths
+        if file.exists(path) and not set.contains(seen, path)
+            set.add(seen, path)
+            if _is-folder(path)
+                list.append(argv, "--tmpfs")
+                list.append(argv, path)
+            else
+                list.append(argv, "--ro-bind")
+                list.append(argv, box.placeholder)
+                list.append(argv, path)
+
+word _secret-name(name: String) -> Bool
+    let low = text.lower(name)
+    for part in ["key", "token", "secret", "password", "credential"]
+        if text.index-of(low, part) >= 0
+            return true
+    false
+
+word _socket-variable(name: String) -> Bool
+    list.contains(["DBUS_SESSION_BUS_ADDRESS", "SSH_AUTH_SOCK", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR"], name)
+
+word _removed-variable(name: String, key-name: String, keep-env: List<String>) -> Bool
+    if key-name != "" and name == key-name
+        return true
+    if _socket-variable(name)
+        return true
+    _secret-name(name) and not list.contains(keep-env, name)
+
+## The command's environment: the current one without key-name, socket
+## variables, and secret-named variables except keep-env. XDG_CACHE_HOME points
+## under /tmp. GOCACHE points to gocache, or under /tmp when gocache is empty.
+word environment(key-name: String, keep-env: List<String>, gocache: String) -> Map<String, String>
+    let out: Map<String, String> = {}
+    for key, value in env.all()
+        if not _removed-variable(key, key-name, keep-env)
+            map.put(out, key, value)
+    map.put(out, "XDG_CACHE_HOME", "/tmp/.cache")
+    if gocache == ""
+        map.put(out, "GOCACHE", "/tmp/.cache/go-build")
+    else
+        map.put(out, "GOCACHE", gocache)
+    out

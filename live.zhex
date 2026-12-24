@@ -11,26 +11,30 @@ type _Watch = record
     limit-ms: Int
     reply: Buffer
     refused: List<String>
+    events: (executor.Event) -> Unit
+    titles: Map<String, String>
 
 ## An executor named `name` that starts `command` and gives each turn
 ## `timeout-ms` before it is stopped. `model` and `thinking` choose the
 ## harness's model and thinking level when they are not empty; empty lets the
-## harness decide. It edits files in the folder `open` gets.
-word new(name: String, command: List<String>, timeout-ms: Int = 1_800_000, model: String = "", thinking: String = "") -> executor.Executor
-    let open = _open(command, timeout-ms, model, thinking, _, _)
+## harness decide. It edits files in the folder `open` gets. `events` receives
+## text and commands as they arrive.
+word new(name: String, command: List<String>, timeout-ms: Int = 1_800_000, model: String = "", thinking: String = "", events: (executor.Event) -> Unit = executor.ignore(_)) -> executor.Executor
+    let open = _open(command, timeout-ms, model, thinking, events, _, _)
     executor.Executor(name, true, open)
 
-word _open(command: List<String>, timeout-ms: Int, model: String, thinking: String, session: String, folder: String) -> Result<executor.Talk, Error>
+word _open(command: List<String>, timeout-ms: Int, model: String, thinking: String, events: (executor.Event) -> Unit, session: String, folder: String) -> Result<executor.Talk, Error>
     let client = acp.spawn(command, folder, "inherit", timeout-ms) try
     let id = _open-session(client, session, folder, model, thinking) catch problem
         acp.close(client)
         return err(_named(problem, timeout-ms))
-    let say = _say(client, id, timeout-ms, _, _)
+    let say = _say(client, id, timeout-ms, events, _, _)
     let close = _close(client, _)
     ok(executor.Talk(id, say, close))
 
-word _say(client: acp.Client, session: String, timeout-ms: Int, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
-    let watch = _Watch(client, instant.now(), timeout-ms, buffer.new(), [])
+word _say(client: acp.Client, session: String, timeout-ms: Int, events: (executor.Event) -> Unit, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+    let titles: Map<String, String> = {}
+    let watch = _Watch(client, instant.now(), timeout-ms, buffer.new(), [], events, titles)
     let on-update = _on-update(watch, _)
     let on-permission = _on-permission(watch, answer, _)
     let refuse = acp.reject-reverse(_)
@@ -42,7 +46,10 @@ word _say(client: acp.Client, session: String, timeout-ms: Int, words: String, a
         return err(error.new("permission-refused", "the agent asked for a permission and was refused: " + watch.refused[-1]))
     if result.stop-reason != "end_turn"
         return err(error.new("turn-failed", "the turn ended with \"" + result.stop-reason + "\""))
-    ok(executor.Reply(_tidy(buffer.to-text(watch.reply) try), "done", _tokens(result.usage)))
+    let tokens = _tokens(result.usage)
+    let elapsed = duration.to-milliseconds(duration.between(watch.started, instant.now()))
+    events(executor.Event.Usage(tokens, tokens, "", elapsed))
+    ok(executor.Reply(_tidy(buffer.to-text(watch.reply) try), "done", tokens))
 
 word _close(client: acp.Client, reason: String) -> Unit
     acp.close(client)
@@ -231,13 +238,73 @@ word _overdue(watch: _Watch) -> Bool
 # A turn that goes silent is ended by the client's own read timeout.
 word _on-update(watch: _Watch, update: acp.SessionUpdate) -> Unit
     let kind = acp.update-kind(update)
+    let events = watch.events
     if kind == "agent_message_chunk"
-        buffer.append(watch.reply, _chunk-text(update.update) catch "")
+        let piece = _chunk-text(update.update) catch ""
+        buffer.append(watch.reply, piece)
+        if piece != ""
+            events(executor.Event.Text(piece))
     elif kind == "tool_call"
         buffer.append(watch.reply, "\n")
+        let id = json.text(update.update, "toolCallId") catch ""
+        let title = json.text(update.update, "title") catch "tool"
+        if id != ""
+            map.put(watch.titles, id, title)
+        events(executor.Event.CommandStarted(title))
+    elif kind == "tool_call_update"
+        _on-tool-update(watch, update.update, events)
     if _overdue(watch)
         acp.cancel(watch.client, update.session-id) catch problem
             console.err(error.message(problem))
+
+word _content-list(body: Json) -> List<Json>
+    match json.field(body, "content")
+        case Option.Some(value)
+            match value
+                case Json.List(items)
+                    return items
+                case _
+                    pass
+        case Option.None
+            pass
+    let none: List<Json> = []
+    none
+
+word _tool-text(body: Json) -> String
+    let parts: List<String> = []
+    for entry in _content-list(body)
+        let kind = json.text(entry, "type") catch ""
+        var shown = ""
+        if kind == "content"
+            let inner = json.object(entry, "content") catch (Json.Null)
+            shown = json.text(inner, "text") catch ""
+        elif kind == "text"
+            shown = json.text(entry, "text") catch ""
+        if shown != ""
+            list.append(parts, shown)
+    match json.field(body, "rawOutput")
+        case Option.Some(value)
+            match value
+                case Json.Text(shown)
+                    if shown != "" and list.length(parts) == 0
+                        list.append(parts, shown)
+                case _
+                    pass
+        case Option.None
+            pass
+    text.join(parts, "\n")
+
+word _on-tool-update(watch: _Watch, body: Json, events: (executor.Event) -> Unit) -> Unit
+    let status = json.text(body, "status") catch ""
+    if status != "completed" and status != "failed"
+        return
+    let id = json.text(body, "toolCallId") catch ""
+    let title = match watch.titles[id]
+        case Option.Some(found)
+            found
+        case Option.None
+            json.text(body, "title") catch "tool"
+    events(executor.Event.CommandEnded(title, status, _tool-text(body)))
 
 word _chunk-text(update: Json) -> String
     json.text(json.object(update, "content") try, "text") try

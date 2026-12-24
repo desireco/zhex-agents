@@ -66,11 +66,11 @@ word build(context: agent.Context, state: agent.State, item: agent.Item) -> Resu
     ok(agent.Step(state, end.reply))
 ```
 
-A job has a `name`, `instruction`, list of `checks` and `workdir`. Its `agent`, `model`, `thinking`, `permissions` and `step-limit` have the same defaults as a task file. Put the commands in `checks`. The runner sends failures back to the builder with the output. The job's step limit counts turns of the builder.
+A job has a `name`, `instruction`, list of `checks` and `workdir`. Its `agent`, `model`, `thinking`, `permissions`, `step-limit` and `machine` have the same defaults as a task file. Put the commands in `checks`. The runner sends failures back to the builder with the output. The job's step limit counts turns of the builder. A job with a `machine` runs on that machine.
 
 `job.run` writes an ordinary task file in the agent's home at `jobs/<item id>-<name>.md` and runs it in the current process. The result has `status`, `reason` and `reply`, the last 2,000 characters of the answer. A task in `review` passed its checks. A `blocked` task needs an answer. A run that could not go on returns `building`. Returning an error from the step leaves the item ready to try again.
 
-Keep the item id and job name the same on a retry. The task file stores the full path to the top of the linked worktree. You can name any folder in that worktree. Changing the worktree, instruction or checks under the same name is an error.
+Keep the item id and job name the same on a retry. The task file stores the full path to the top of the linked worktree. You can name any folder in that worktree. Changing the worktree, instruction, checks or machine under the same name is an error.
 
 A job in `building` continues its session. One in `review` or `blocked` returns its saved result. To send it back, call `job.again(context, item, work, words) try`. It adds the words as quoted feedback and runs the task again in the same session.
 
@@ -82,14 +82,69 @@ The pool starts `zhex run runner.zhex` from the current folder, or the command i
 
 ### A reviewer
 
-`reviewer.zhex` is a complete agent that reviews a change in a git repository. It fetches the change itself, asks Codex about it, and changes nothing.
+`reviewer.zhex` is a small agent that reviews a change in a git repository, uncommitted work included. It changes nothing: when the agent it thinks with does, the files are put back and the review counts as void.
 
 ```bash
 zhex run reviewer.zhex tell "/path/to/repository main..my-branch"
 zhex run reviewer.zhex run
 ```
 
-It thinks with Codex at a high level unless you say otherwise. Set `REVIEWER` to another known agent, `REVIEWER_MODEL` to a model, and `REVIEWER_THINKING` to a level that agent offers.
+It thinks with Codex and Codex's own settings unless you say otherwise. Set `REVIEWER` to another known agent, `REVIEWER_MODEL` to a model, and `REVIEWER_THINKING` to a level that agent offers.
+
+### The ticket agent
+
+`ticket.zhex` is the example to start from. It takes a ticket, has one agent build it and another review it, sends the findings back, and leaves you a branch.
+
+Write `project.md` once for each repository:
+
+```markdown
+---
+repository: /work/app
+base: main
+worktrees: /work/app-tickets
+prepare: npm ci
+builder: zhex
+builder-model: some/model
+reviewer: codex
+rounds: 3
+---
+
+Read AGENTS.md first. Write the tests before the change.
+
+## Done when
+
+- just check
+- just test
+```
+
+Then hand it tickets, by number or as a Markdown file:
+
+```bash
+zhex run ticket.zhex tell 463
+zhex run ticket.zhex tell notes/idea.md
+zhex run ticket.zhex run
+```
+
+For each ticket it reads the text with `gh`, makes the branch `ticket-<number>` and a worktree from `base`, runs `prepare` there, and gives the builder the ticket with your instructions and checks. It commits what the builder left, and shows the whole change to the reviewer. Findings go back to the builder in the same conversation. When the reviewer agrees, the item is `done`; after `rounds` rounds without agreement it is `blocked` with the last findings. `status` shows the result: the branch, the last review, and the commands to look at the change.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `repository`, `base`, `worktrees` | required | The repository, where branches start, and the folder for worktrees. |
+| `prepare` | none | One command, run once in each new worktree. |
+| `builder`, `reviewer` | required | A known agent, `zhex`, or a whole command. |
+| `builder-model`, `builder-thinking`, and the same for `reviewer` | the agent's own | As in a task file. `zhex` needs a model. |
+| `builder-permissions` | `refuse` | `refuse` or `allow-once`. A reviewer is always refused. |
+| `rounds` | 3 | How often a change may be built and reviewed. |
+
+The text is given to the builder for every ticket. The checks come only from `## Done when` in this file. A list like that in a ticket is part of its text and runs nothing.
+
+- **It never merges, pushes, or writes to a ticket.** That is yours.
+- **Stopped at any point, the next run goes on** and does not repeat a build, a review or a branch that was finished.
+- **A branch or worktree of that name that it did not make is left alone**, and the item is `blocked`.
+- **Each round costs a turn or more of both agents.** Builder and reviewer have to be named, so that no account is used by default.
+- Before a review the worktree is copied to `~/.zhex-agents/ticket`, large ignored folders included, and deleted after it.
+
+`PROJECT` names another project file. `TICKET_WORKER` set to `zhex run ticket.zhex` works on two tickets at once. It needs `gh`, `rsync`, `flock` and `realpath`.
 
 ## Serve an agent
 
@@ -108,6 +163,30 @@ A text prompt adds one item and runs up to 20 steps, the same default as `run`. 
 Each saved step sends a progress update. The final message gives the new item's result, or `blocked: ` and its reason. A failed step returns a protocol error. Its item stays next.
 
 A cancel takes effect when `std/acp` reads it. During a prompt it reads input while waiting for the client to answer a request, such as a permission. Sending progress does not read input. Once the agent sees a cancel, it finishes the current step, saves it and answers `cancelled`. A long step cannot be interrupted this way. With no request to the client, the whole prompt can finish before the agent reads the cancel.
+
+## Chat in the terminal
+
+Run `zhex run chat.zhex` in the folder you want to work in. Type a request and watch the agent work. The screen starts the very program that is running as a worker: a compiled chat itself, or `zhex run` with the full path of `chat.zhex`. If it cannot tell, it stops and names `CHAT_WORKER`. Set `CHAT_WORKER` to another command, such as a compiled chat or a copy of `chat.zhex` elsewhere.
+
+The screen is a plain scrolling terminal. What the model says stays in the scrollback. A command it runs is one line, with its result folded away. Only the last lines, the input line and the meter are redrawn. Long requests are wrapped whole in the scrollback. The input line shows its end. Words wrap at spaces, and a wide character takes two columns. The meter shows the size of the conversation, total tokens, cost and time, and while a turn is working it shows how many seconds it has worked. `NO_COLOR` turns off colours. Control characters in model or command text are shown as safe text.
+
+You can type while the agent works. The message is shown as waiting and given to the executor when its present turn ends. The harness does not take it between its own steps. The screen waits for a key with `terminal.read-key` and for a line from the worker with `proc.read-line`, in turn, a few milliseconds each. Both keep what has not arrived, so no new word is needed.
+
+Ctrl-C stops the present turn and keeps the conversation. A second Ctrl-C ends the program. On an empty line with nothing running, Ctrl-C or Ctrl-D ends the chat. Questions show their choices with numbers and wait for one. Enter alone grants nothing. When a question appears, the draft is set aside and keys are ignored for half a second. The terminal is restored on every way out, including a failed worker.
+
+The commands are `/help`, `/output` for the whole output of the last command, and `/quit`. No other slash commands are sent to the executor.
+
+Choose the executor with `--agent`, `--model` and `--thinking`, as in a task file. Under `zhex run`, put them after `--`:
+
+```bash
+zhex run chat.zhex -- --agent codex --model gpt-6.2-astra
+zhex run chat.zhex -- --agent zhex --model openrouter-model
+zhex run chat.zhex -- --agent codex --continue
+```
+
+The default agent is `opencode`. `--agent zhex` needs `--model` and works confined in the present folder, which must be in a git repository. `--continue` takes up the last conversation of this folder with the same agent. Conversations are kept in `~/.zhex-agents/chat`, readable only by their owner.
+
+When output is not a terminal there is no screen. The program makes one request from the arguments or from standard input, prints the reply as plain text, and its exit status says how it went.
 
 ## Notes
 
@@ -176,6 +255,30 @@ zhex run runner.zhex task.md
 
 `status: next` is your go-ahead. The runner takes no other task, except one that an earlier run left at `building`.
 
+## Run a task on another machine
+
+Put `machine: sidian` in the task file. The value is a host name as `ssh` knows it: letters, digits, dots, hyphens and underscores, not starting with a hyphen, with an optional user before `@`. Without `machine`, nothing changes.
+
+The task file at home is the one that counts. Before the claim, the runner connects once and checks the machine with `runner doctor`. If the runner is missing or has a different protocol version, git, the agent's command or the worktree is missing, or the machine cannot be reached, it names what is wrong and leaves the task untouched. Then one SSH connection carries the run. The far side keeps its copy in `~/.zhex-agents/remote/<id>.md`, readable only by its owner, and runs `loop.zhex` on it. The task sent there has no `machine` field. The state after each change comes back at once, and this side writes only the runner's own fields into the task file, so an edit you make during the run is kept. If you change the status away from `building`, the run there stops at the next change of state.
+
+The run uses your SSH configuration for names, keys and known hosts. It runs `ssh -T -o BatchMode=yes -o ConnectTimeout=10 -o StrictHostKeyChecking=yes`, so it never asks for a password and never accepts an unknown host key. Set `ZHEX_SSH` to use another program in place of `ssh`.
+
+The runner and the doctor start from the owner's login shell, `bash -l` when it exists and `sh` otherwise, so the agent and `npx` are found where the owner has them. What the login prints goes to the log, not into the JSON.
+
+If the connection breaks, or you stop the run at home, the run there stops with its agent, and the task stays `building`. The next run continues the session there. No service is installed and nothing keeps running.
+
+A machine needs:
+
+- The compiled runner at `~/.zhex-agents/bin/runner`, installed with `runner machine install <host>`.
+- `git`.
+- The command for the task's agent, or for `agent: zhex` a key in `OPENROUTER_API_KEY` or `.env` there. This side never sends its key.
+- The linked git worktree at `workdir`. Paths in the task are paths on that machine.
+- `bwrap` for `agent: zhex` when `confine` is on, and for any agent when `check-confine` is on.
+
+`runner machine install <host>` sends the running program itself when it is compiled, writes it beside `~/.zhex-agents/bin/runner`, moves it over, sets mode 700, and says what it did. Under `zhex run` it says to compile the runner first.
+
+`runner doctor` prints as JSON what this machine has: the runner's version, git, bwrap, and each known agent's command and whether it is available. `runner doctor --machine <host>` shows it for another machine. Under `zhex run`, put options that begin with two hyphens after `--`, for example `zhex run runner.zhex -- doctor --machine sidian`.
+
 ## Run several tasks
 
 Put task files in one folder and run them together:
@@ -204,9 +307,13 @@ Fields come first, one `key: value` on each line between two `---` lines. Everyt
 | `model` | you | empty | The model to use. Empty lets the agent's harness decide. Needed by `agent: zhex`. |
 | `thinking` | you | empty | The thinking level to use. Empty lets the agent's harness decide. For `agent: zhex`, one of `low`, `medium` or `high`. |
 | `workdir` | you | required | A folder in a linked git worktree. The agent works from the worktree's top folder. |
+| `machine` | you | empty | The host to run the task on, as `ssh` knows it. Empty runs it here. |
 | `permissions` | you | `refuse` | How to answer a permission request: `refuse` or `allow-once`. It does not turn off the harness confinement. |
 | `max-cost` | you | `1.00` | The most dollars the `zhex` agent may spend on this task, over all runs. To go on after the limit, raise it. It is an error for any other agent. |
 | `confine` | you | `on` | `off` turns off the `zhex` agent's sandbox. It is an error for any other agent. |
+| `check-confine` | you | `on` for `zhex` unless `confine: off`, else `off` | `on` runs the checks under `bwrap`; `off` runs them as you. |
+| `check-writable` | you | empty | Folders a confined check may write, separated by spaces. Each is absolute or starts with `~/`. |
+| `check-network` | you | `on` | `off` removes the network from a confined check with `--unshare-net`; loopback `127.0.0.1` still works inside. |
 | `timeout-ms` | you | 1800000 | The limit for one turn: 30 minutes. |
 | `check-timeout-ms` | you | 1800000 | The limit for one check: 30 minutes. |
 | `step-limit` | you | 5 | The most turns in one run. |
@@ -248,7 +355,7 @@ It ends when the model answers without a tool call. Limits are 100 turns, `run-t
 
 Commands are confined by default with `bwrap`. A command can write only in the worktree, `context/` and `tmp/`. `writable` adds folders. `hidden` adds folders or files a command cannot read; by default these are `~/.ssh`, `~/.gnupg`, `~/.aws`, `~/.config/gh`, `~/.codex`, `~/.claude`, `~/.local/share/opencode`, and any `.env` in the folder the program was started in, when they exist. `/run` is a fresh temporary folder, with only the system resolver bound back. The key's variable, socket variables, and every variable whose name has `KEY`, `TOKEN`, `SECRET`, `PASSWORD` or `CREDENTIAL` are removed from the command's environment, confined or not; `keep-env` names secret-named variables to pass anyway. `XDG_CACHE_HOME` and `GOCACHE` point under `/tmp`. Without `bwrap` the harness refuses to start with `not-confined`, unless `confine` is false or the task says `confine: off`. The `.git` of a linked worktree is outside the worktree and stays read-only, so the model cannot commit; the prompt says so.
 
-The confinement is not a full boundary. A command can use the network and can read any file that is not hidden. The checks under `## Done when` run outside the confinement, with whatever the model wrote in the worktree.
+The confinement is not a full boundary. A command can use the network and can read any file that is not hidden. Checks under `## Done when` run confined by default as well; see The checks. Set `check-confine: off` to run them as you.
 
 The prompt is FreeHand's, changed only where this harness differs. FreeHand's copyright and MIT licence are in `THIRD_PARTY.md`.
 
@@ -271,6 +378,8 @@ The session id is only text to the program that keeps it. A coding agent keeps t
 
 `known.agent("codex")` gives the executor for a known agent, using the harness's own model and thinking level. Pass a `known.Choice` to choose them or the time limit: `known.agent("codex", known.Choice(model: "gpt-6.2-astra", thinking: "high"))`. Its `timeout-ms` defaults to 30 minutes, and its `model` and `thinking` default to empty. `live.zhex` makes an executor from any command that speaks the Agent Client Protocol; its `new` takes the name, command, time limit, model and thinking level, with the last three optional. `scripted.zhex` is an executor for tests.
 
+An executor can report what happens while it works with an `executor.Event`: text that arrived, a command that started, a command that ended with its status and output, and usage. Give a word that receives events in `known.Choice(events: ...)` for a live agent or `harness.Settings(events: ...)` for the harness. The default word ignores them. The endpoint sends its text as it arrives.
+
 `endpoint.zhex` calls a model service directly over the OpenAI chat completions format. An `endpoint.Setup` holds a name, an address, a model, the name of the key variable, a folder for conversations, a time limit, token limits for a reply and a run, and a thinking level sent as OpenRouter's reasoning effort, with defaults for the rest. `max-tokens` limits one reply and 0 leaves it out of the request. `run-tokens` limits all turns of one executor value together, over all its conversations. It streams each reply and saves the conversation to one owner-only file per session after each whole reply. Tool calls come back in `executor.Reply` for the harness to act on, and `tokens` and `cost` say what the service used. Failures use `not-signed-in`, `no-credit`, `busy`, `too-long`, `cut-short`, `turn-timeout`, `limit-reached`, or `endpoint`. A busy service is tried again within the setup's retry limit, waiting as long as `Retry-After` says or longer each time, unless that wait would pass the turn's time limit. It cannot edit files, so `loop.run-with` refuses it before a task is claimed.
 
 `endpoint.send(setup, messages, tools)` sends a list of `endpoint.Message` values with `endpoint.Tool` definitions and returns the reply, keeping no conversation. A message can carry `tool-calls`, or be a `tool` message with its `tool-call-id`. The conversation executor uses `endpoint.send` too. `harness.zhex` makes an executor that edits files from an endpoint setup and `harness.Settings`.
@@ -284,6 +393,12 @@ List the commands that decide whether the task is done under `## Done when`, one
 - **One cannot run at all**, because no such program exists: the task is `blocked`, since the task file is what needs fixing.
 
 A task needs at least one check; without any it is `blocked` before the agent starts. Commands are split on spaces and run without a shell, so pipes and quotes do not work. Put those in a script.
+
+Checks run as you unless they are confined. A confined check runs under `bwrap` in the worktree. It may write in the worktree, in its own temporary folder mounted at `/tmp` that lasts for the run, and in the folders named by `check-writable`. The rest of the disk is read-only, the hidden paths listed for the harness are hidden, and the worktree's `.git` stays read-only, so a check that needs git to write gets a clear failure from git. `check-network: off` takes the network away; `127.0.0.1` still works inside because bwrap brings loopback up. `GOCACHE` points under `/tmp` unless `~/.cache/go-build` is named in `check-writable`, when it points there. Caches such as `~/.cache/go-build` and `~/go` are read-only unless named.
+
+`check-confine` defaults to `on` when `agent` is `zhex` and `confine` is not `off`, and to `off` for every other agent. Only the `zhex` agent is confined by default. OpenCode, Codex, Claude Code and Pi are not confined by the runner, and their checks are not confined unless `check-confine: on`. Codex's own sandbox ends where the checks begin. When a check is to be confined and `bwrap` is missing, the task is not claimed and the error says to install bubblewrap or set `check-confine: off`.
+
+The summary in the task file is the same as before, except that a confined check is marked `(confined)`.
 
 The agent can edit anything in the worktree, including the scripts and tests your checks run. Look for that when you review.
 
@@ -307,11 +422,15 @@ The agent is asked to end its reply with a line `done`, `blocked: <reason>` or `
 
 The runner is not a sandbox. The agent runs as you, and `permissions` only answers the requests an agent sends. Give an agent only work you would let it do in your account.
 
-For the `zhex` agent, commands are confined by default, but that confinement is not a full boundary. A command can use the network and can read any file that is not hidden. The checks under `## Done when` run outside it, with whatever the model wrote in the worktree.
+For the `zhex` agent, commands are confined by default, but that confinement is not a full boundary. A command can use the network and can read any file that is not hidden. Checks under `## Done when` are confined by default too, but checks for other agents are not unless `check-confine: on`. The agent can still change the scripts and tests the checks run. Look for that when you review.
 
 ## The code
 
 - `agent.zhex` — the state, events and commands for an agent. `example.zhex` runs a scripted clerk.
+- `chat.zhex` — the terminal chat command and its worker.
+- `screen.zhex` — the pure words that decide what the chat screen draws.
+- `ticket.zhex` — the ticket agent. `project.zhex` reads its project file, `checkout.zhex` makes its branches and worktrees, and `review.zhex` holds a review.
+- `reviewer.zhex` — the reviewer by itself.
 - `job.zhex` — tasks an agent hands out from a step.
 - `serve.zhex` — sessions, prompts and permissions over the Agent Client Protocol.
 - `memory.zhex` — notes, prompts and replies.
@@ -320,16 +439,20 @@ For the `zhex` agent, commands are confined by default, but that confinement is 
 - `many.zhex` — the command that runs several tasks.
 - `pool.zhex` — the many-task scheduler.
 - `loop.zhex` — the claim, the turns and the report.
-- `checks.zhex` — the done-conditions.
+- `checks.zhex` — the done-conditions, run confined when the task says so.
 - `known.zhex` — the agents known by name.
 - `executor.zhex` — the shape of everything that can answer a request.
 - `live.zhex` — the executor for any agent over the Agent Client Protocol.
 - `endpoint.zhex` — the executor and `send` word for a chat completions model service.
+- `sandbox.zhex` — the bwrap confinement: folders, hidden paths and the environment without secrets.
 - `harness.zhex` — the coding agent: bash, transcript, meter, limits and confinement.
 - `prompt.zhex` — the harness system prompt, adapted from FreeHand.
 - `THIRD_PARTY.md` — FreeHand's copyright and licence.
 - `scripted.zhex` — the scripted executor for tests.
 - `task.zhex` — reading and changing the task file.
+- `remote.zhex` — both sides of a run on another machine.
+- `doctor.zhex` — what a machine has, and the check before a remote run.
+- `install.zhex` — sending the compiled runner to another machine.
 
 ## Keys
 
@@ -337,7 +460,7 @@ Keys for model services go in `.env`, which git ignores. Copy `.env.example` to 
 
 ## Tests
 
-The tests use a scripted agent, a scripted executor, and a stand-in chat server on `127.0.0.1`, so they need no outside network and no account or real key. They do need git, `ps`, `kill`, `stat`, `mktemp`, `ln`, `realpath`, and `bwrap`.
+The tests use a scripted agent, a scripted executor, and a stand-in chat server on `127.0.0.1`, so they need no outside network and no account or real key. They do need git, `ps`, `kill`, `stat`, `mktemp`, `ln`, `realpath`, `bwrap`, and `python3` for the terminal tests. The remote tests use a stand-in for `ssh` set with `ZHEX_SSH`, and also need `mkfifo` and `setsid`.
 
 The runner and the harness build into one native binary:
 

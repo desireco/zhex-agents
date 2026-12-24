@@ -7,7 +7,9 @@
 # so the task's `permissions` decides.
 # /tmp/opencode is OpenCode's own scratch folder, where it tries things out.
 
+use endpoint
 use executor
+use harness
 use live
 
 word _known() -> Map<String, String>
@@ -17,6 +19,10 @@ word _known() -> Map<String, String>
         "claude": "npx -y @agentclientprotocol/claude-agent-acp@0.119.2",
         "pi": "npx -y pi-acp@0.0.36"
     }
+
+## The names of the known agents, in order.
+word names() -> List<String>
+    list.sort(map.keys(_known()))
 
 ## The command that starts agent, as a list of arguments. One word is the name
 ## of a known agent, unless it is a path; anything longer is a whole command.
@@ -43,17 +49,37 @@ word command(agent: String) -> List<String>
 word asks(agent: String) -> Bool
     not list.contains(["claude", "pi"], agent)
 
-## Choices for a known agent: the turn's time limit, and the model and
-## thinking level it should use. Empty values let the agent's harness decide.
+## Choices for a known agent: the turn's time limit, the model and thinking
+## level it should use, and a word that receives its events. Empty model and
+## thinking let the agent's harness decide.
 type Choice = record
     timeout-ms: Int = 1_800_000
     model: String = ""
     thinking: String = ""
+    events: (executor.Event) -> Unit = executor.ignore(_)
 
 ## An executor for a known agent, or for the whole command that starts one.
 ## Without a choice it uses the agent's own model and thinking level.
+## "zhex" is the harness of this repository, on OpenRouter: it needs a model, and
+## spends at most one dollar on a conversation.
 word agent(name: String, options: Choice = Choice()) -> executor.Executor
-    live.new(name, command(name) try, options.timeout-ms, options.model, options.thinking)
+    if name == "zhex"
+        return _zhex(options) try
+    live.new(name, command(name) try, options.timeout-ms, options.model, options.thinking, options.events)
+
+word _zhex(options: Choice) -> executor.Executor
+    if options.model == ""
+        return err(error.new("task-invalid", "agent zhex needs a model"))
+    let setup = endpoint.Setup(
+        name: "zhex",
+        address: "https://openrouter.ai/api/v1",
+        model: options.model,
+        key-name: "OPENROUTER_API_KEY",
+        folder: "",
+        timeout-ms: options.timeout-ms,
+        thinking: options.thinking)
+    let settings = harness.Settings(turns: 1000, run-tokens: 0, max-cost: harness.cost("1.00"), events: options.events)
+    harness.new(setup, settings)
 
 word _words(command: String) -> List<String>
     [part for part in text.split(command, " ") if part != ""]

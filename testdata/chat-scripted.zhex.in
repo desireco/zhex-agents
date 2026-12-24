@@ -1,0 +1,81 @@
+# A chat worker for tests. It wraps the scripted executor so replies stream
+# slowly, and answers a few words directly for the screen tests.
+
+use chat-worker
+use executor
+use scripted
+
+word _replies() -> List<String>
+    let path = match env.get("CHAT_TEST_SCRIPT")
+        case Option.Some(value)
+            value
+        case Option.None
+            ""
+    if path == ""
+        return ["ok"]
+    let raw = file.read(path) catch ""
+    [line for line in text.split(raw, "\n") if line != ""]
+
+word _stream-reply(reply: executor.Reply, events: (executor.Event) -> Unit) -> Result<executor.Reply, Error>
+    let words = reply.words
+    let total = text.length(words)
+    if total == 0
+        return ok(reply)
+    let size = if total <= 40
+        total
+    else
+        total / 20 + 1
+    var at = 0
+    while at < total
+        var end = at + size
+        if end > total
+            end = total
+        events(executor.Event.Text(text.slice(words, at, end)))
+        at = end
+        if at < total
+            duration.sleep(duration.from-milliseconds(30)) try
+    ok(reply)
+
+word _slow-say(talk: executor.Talk, events: (executor.Event) -> Unit, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+    if words == "ask"
+        let picked = answer(executor.Question("allow outside?", ["yes", "no"], ["allow_once", "reject_once"]))
+        let reply = _stream-reply(executor.Reply("answer: " + picked + "\ndone"), events) try
+        return ok(reply)
+    if words == "ask-later"
+        duration.sleep(duration.from-milliseconds(300)) try
+        let picked = answer(executor.Question("allow outside?", ["yes", "no"], ["allow_once", "reject_once"]))
+        let reply = _stream-reply(executor.Reply("answer: " + picked + "\ndone"), events) try
+        return ok(reply)
+    if words == "think"
+        duration.sleep(duration.from-milliseconds(1300)) try
+        return ok(executor.Reply("thought"))
+    if words == "crash"
+        console.exit(3)
+    if words == "command"
+        events(executor.Event.CommandStarted("echo hi"))
+        events(executor.Event.CommandEnded("echo hi", "[exit 0, 0.0 s]", "whole-output-marker\nsecond line"))
+        return ok(executor.Reply("done"))
+    let reply = executor.say(talk, words, answer) try
+    let shown = _stream-reply(reply, events) try
+    ok(shown)
+
+word _slow-close(talk: executor.Talk, reason: String) -> Unit
+    executor.close(talk)
+
+word _slow-open(inner: executor.Executor, events: (executor.Event) -> Unit, session: String, folder: String) -> Result<executor.Talk, Error>
+    let talk = executor.open(inner, session, folder) try
+    let say = _slow-say(talk, events, _, _)
+    let close = _slow-close(talk, _)
+    ok(executor.Talk(talk.session, say, close))
+
+word _slow(inner: executor.Executor, events: (executor.Event) -> Unit) -> executor.Executor
+    let open = _slow-open(inner, events, _, _)
+    executor.Executor("scripted-slow", false, open)
+
+word _make(config: Json, events: (executor.Event) -> Unit) -> Result<executor.Executor, Error>
+    let inner = scripted.new(_replies(), [], executor.ignore(_))
+    ok(_slow(inner, events))
+
+word main()
+    chat-worker.worker(_make(_, _)) catch problem
+        console.fail(error.code(problem) + ": " + error.message(problem))

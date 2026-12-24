@@ -1,0 +1,721 @@
+# Talk to an executor in the terminal: zhex run chat.zhex [-- options]
+# The screen owns the terminal and starts this file again as a worker that
+# holds the executor. They exchange one JSON object on each line.
+
+use chat-worker
+use executor
+use screen
+use std/process
+
+type _Saved = record
+    id: String
+    folder: String
+    agent: String
+    model: String
+    thinking: String
+    session: String
+
+type _Options = record
+    agent: String = "opencode"
+    model: String = ""
+    thinking: String = ""
+    continue: Bool = false
+    words: List<String> = []
+
+type _Start = record
+    id: String
+    session: String
+    model: String
+    thinking: String
+
+type _Ui = record
+    input: List<String> = [""]
+    pending: List<String> = []
+    running: List<Bool> = [false]
+    stopping: List<Bool> = [false]
+    reply: List<String> = [""]
+    command: List<String> = [""]
+    ask: List<Option<screen.Ask>> = [Option.None]
+    ask-id: List<String> = [""]
+    meter: List<screen.Meter> = [screen.Meter()]
+    last-output: List<String> = [""]
+    quit: List<Bool> = [false]
+    draft: List<String> = [""]
+    question-at: List<Int> = [0]
+    work-at: List<Int> = [-1]
+    work-ms: List<Int> = [0]
+
+type _Poll = choice
+    Line(value: String)
+    Idle
+    Ended
+    Cancelled
+    Failed(message: String)
+
+type _Plain = choice
+    More
+    Finished
+    Failed(problem: Error)
+
+const _poll-ms = 10
+const _most-keys = 500
+const _line-limit = 67_108_864
+
+word _args() -> List<String>
+    let out: List<String> = []
+    for i in range(0, console.args-count())
+        list.append(out, console.arg(i) catch "")
+    out
+
+word _parse(args: List<String>) -> _Options
+    var agent = "opencode"
+    var model = ""
+    var thinking = ""
+    var keep = false
+    let words: List<String> = []
+    var i = 0
+    while i < list.length(args)
+        let part = args[i]
+        if part == "--agent" or part == "--model" or part == "--thinking"
+            if i + 1 >= list.length(args)
+                return err(error.new("usage", part + " needs a value"))
+            let value = args[i + 1]
+            if part == "--agent"
+                agent = value
+            elif part == "--model"
+                model = value
+            else
+                thinking = value
+            i = i + 2
+            continue
+        if part == "--continue"
+            keep = true
+            i = i + 1
+            continue
+        if text.starts-with(part, "--")
+            return err(error.new("usage", "unknown option " + part))
+        list.append(words, part)
+        i = i + 1
+    _Options(agent, model, thinking, keep, words)
+
+word _root() -> String
+    match env.get("HOME")
+        case Option.Some(home)
+            if home != ""
+                return file.join(home, ".zhex-agents/chat")
+        case Option.None
+            pass
+    return err(error.new("chat", "set HOME to remember conversations"))
+
+word _chomp-line(raw: String) -> String
+    if text.ends-with(raw, "\r\n")
+        return text.slice(raw, 0, text.length(raw) - 2)
+    if text.ends-with(raw, "\n")
+        return text.slice(raw, 0, text.length(raw) - 1)
+    raw
+
+word _cwd() -> String
+    let ran = process.run(["pwd", "-P"], process.ProcessOptions()) catch problem
+        return err(error.new("chat", "cannot find the present folder: " + error.message(problem)))
+    if ran.exit-code != 0
+        return err(error.new("chat", "cannot find the present folder: " + text.trim(ran.stderr)))
+    _chomp-line(ran.stdout)
+
+word _write-private(path: String, contents: String) -> Result<Unit, Error>
+    let next = path + ".next"
+    file.write-private(contents, next) try
+    file.sync(next) try
+    file.move(next, path, true) try
+    file.sync(file.directory-of(path)) try
+    ok()
+
+word _read-index(root: String) -> List<String>
+    let path = file.join(root, "index.json")
+    if not file.exists(path)
+        return []
+    let raw = file.read(path) catch problem
+        return err(error.new("chat-store", "cannot read the conversation index: " + error.message(problem)))
+    let empty: List<String> = []
+    json.decode(raw, empty) catch problem
+        return err(error.new("chat-store", "cannot read the conversation index: " + error.message(problem)))
+
+word _load-saved(path: String) -> Option<_Saved>
+    let raw = file.read(path) catch ""
+    if raw == ""
+        return Option.None
+    let saved = json.decode(raw, _Saved("", "", "", "", "", "")) catch
+        return Option.None
+    Option.Some(saved)
+
+word _last(root: String, folder: String, agent: String) -> Option<_Saved>
+    let ids = _read-index(root) catch
+        return Option.None
+    var i = list.length(ids) - 1
+    while i >= 0
+        let path = file.join(root, ids[i] + ".json")
+        match _load-saved(path)
+            case Option.Some(saved)
+                if saved.folder == folder and saved.agent == agent
+                    return Option.Some(saved)
+            case Option.None
+                pass
+        i = i - 1
+    Option.None
+
+word _remember(root: String, saved: _Saved) -> Result<Unit, Error>
+    file.make-folder-private(root, true) try
+    let lock = file.lock(file.join(root, "index.lock"), false, true) try
+    defer file.unlock(lock)
+    let ids = _read-index(root) try
+    let kept: List<String> = [id for id in ids if id != saved.id]
+    list.append(kept, saved.id)
+    _write-private(file.join(root, saved.id + ".json"), json.encode(saved) try) try
+    _write-private(file.join(root, "index.json"), json.encode(kept) try) try
+    ok()
+
+word _start(options: _Options, folder: String) -> _Start
+    if not options.continue
+        let id = random.uuid() catch problem
+            return err(error.new("chat", "cannot make a conversation id: " + error.message(problem)))
+        return _Start(id, "", options.model, options.thinking)
+    let root = _root() try
+    match _last(root, folder, options.agent)
+        case Option.Some(saved)
+            let model = if options.model == ""
+                saved.model
+            else
+                options.model
+            let thinking = if options.thinking == ""
+                saved.thinking
+            else
+                options.thinking
+            _Start(saved.id, saved.session, model, thinking)
+        case Option.None
+            return err(error.new("chat-continue", "no conversation to continue in this folder with agent " + options.agent))
+
+word _save-conversation(options: _Options, folder: String, start: _Start, session: String) -> Result<Unit, Error>
+    let root = _root() try
+    let saved = _Saved(start.id, folder, options.agent, start.model, start.thinking, session)
+    _remember(root, saved) try
+    ok()
+
+word _unknown-worker() -> Error
+    error.new("chat-worker", "cannot tell which program is running; set CHAT_WORKER to the command that starts the worker")
+
+word _self-command() -> List<String>
+    let script = "exe=$(readlink /proc/$PPID/exe) || exit 1; cwd=$(readlink /proc/$PPID/cwd) || exit 1; printf '%s\\n%s\\n' \"$exe\" \"$cwd\"; tr '\\0' '\\n' < /proc/$PPID/cmdline"
+    let ran = process.run(["sh", "-c", script], process.ProcessOptions(timeout-ms: 5000)) catch problem
+        return err(_unknown-worker())
+    if ran.exit-code != 0
+        return err(_unknown-worker())
+    let lines = text.split(_chomp-line(ran.stdout), "\n")
+    if list.length(lines) < 3 or lines[0] == ""
+        return err(_unknown-worker())
+    let exe = lines[0]
+    let cwd = lines[1]
+    let args = lines[2:]
+    if list.length(args) >= 3 and args[1] == "run" and text.ends-with(args[2], ".zhex")
+        let file = if text.starts-with(args[2], "/")
+            args[2]
+        else
+            file.join(cwd, args[2])
+        return [exe, "run", file]
+    [exe]
+
+word _worker-command() -> List<String>
+    match env.get("CHAT_WORKER")
+        case Option.Some(value)
+            let parts = [part for part in text.split(value, " ") if part != ""]
+            if list.length(parts) > 0
+                return parts
+        case Option.None
+            pass
+    _self-command() try
+
+word _spawn(folder: String, options: _Options, start: _Start) -> Proc
+    let argv = _worker-command() try
+    list.append(argv, "__worker")
+    let root = _root() try
+    let no-env: Map<String, String> = {}
+    let child = proc.spawn(argv, folder, true, no-env, "discard") try
+    let fields: Map<String, Json> = {
+        "type": Json.Text("init"),
+        "folder": Json.Text(folder),
+        "home": Json.Text(root),
+        "agent": Json.Text(options.agent),
+        "model": Json.Text(start.model),
+        "thinking": Json.Text(start.thinking),
+        "session": Json.Text(start.session)
+    }
+    proc.write-line(child, json.encode(Json.Object(fields)) try) catch problem
+        proc.kill(child)
+        return err(error.new("chat-worker", "cannot start the worker: " + error.message(problem)))
+    child
+
+word _ready(child: Proc) -> Json
+    while true
+        let line = proc.read-line(child, 30_000, _line-limit) catch problem
+            return err(error.new("chat-worker", "the worker did not answer: " + error.message(problem)))
+        match line
+            case Option.None
+                return err(error.new("chat-worker", "the worker ended before it was ready"))
+            case Option.Some(raw)
+                let doc = json.parse(raw) catch problem
+                    return err(error.new("chat-worker", "the worker sent invalid JSON"))
+                let kind = json.text(doc, "type") catch ""
+                if kind == "ready"
+                    return ok(doc)
+                if kind == "error"
+                    return err(error.new(json.text(doc, "code") catch "chat-worker", json.text(doc, "message") catch "the worker failed"))
+    return err(error.new("chat-worker", "unreachable"))
+
+word _width(cols: Int) -> Int
+    if cols > 1
+        cols - 1
+    else
+        1
+
+word _room(width: Int, reserve: Int) -> Int
+    if width > reserve
+        width - reserve
+    else
+        1
+
+word _color-enabled() -> Bool
+    match env.get("NO_COLOR")
+        case Option.Some(_)
+            false
+        case Option.None
+            true
+
+word _commit(lines: List<String>, drawn: List<Int>) -> Unit
+    if list.length(lines) == 0
+        return
+    console.write(screen.erase(drawn[0]))
+    drawn[0] = 0
+    for line in lines
+        console.write(line + "\r\n")
+
+word _view(ui: _Ui, cols: Int, rows: Int, color: Bool) -> screen.View
+    let working = if ui.running[0]
+        ui.work-ms[0]
+    else
+        -1
+    screen.View(
+        cols: cols,
+        rows: rows,
+        color: color,
+        input: ui.input[0],
+        waiting: ui.pending,
+        reply: ui.reply[0],
+        command: ui.command[0],
+        ask: ui.ask[0],
+        meter: ui.meter[0],
+        working-ms: working)
+
+word _redraw(ui: _Ui, drawn: List<Int>, cols: Int, rows: Int, color: Bool) -> Unit
+    let lines = screen.live-lines(_view(ui, cols, rows, color))
+    console.write(screen.draw(lines, drawn[0]))
+    drawn[0] = list.length(lines)
+
+word _texts(values: List<Json>) -> List<String>
+    let out: List<String> = []
+    for value in values
+        match value
+            case Json.Text(shown)
+                list.append(out, shown)
+            case _
+                list.append(out, "")
+    out
+
+word _send-fields(child: Proc, fields: Map<String, Json>) -> Unit
+    let line = json.encode(Json.Object(fields)) catch
+        return
+    proc.write-line(child, line) catch problem
+        pass
+
+word _send-say(ui: _Ui, words: String, child: Proc, drawn: List<Int>, width: Int) -> Unit
+    _commit(screen.request-lines(words, width), drawn)
+    ui.running[0] = true
+    _send-fields(child, {"type": Json.Text("say"), "words": Json.Text(words)})
+
+word _clear-turn(ui: _Ui, drawn: List<Int>, width: Int) -> Unit
+    if ui.reply[0] != ""
+        _commit([ui.reply[0]], drawn)
+        ui.reply[0] = ""
+    if ui.command[0] != ""
+        _commit([screen.command-line(ui.command[0], "", width)], drawn)
+        ui.command[0] = ""
+    match ui.ask[0]
+        case Option.Some(ask)
+            _commit(screen.question-lines(ask, width), drawn)
+            ui.input[0] = ui.draft[0]
+            ui.draft[0] = ""
+        case Option.None
+            pass
+    ui.ask[0] = Option.None
+    ui.ask-id[0] = ""
+    ui.running[0] = false
+    ui.stopping[0] = false
+    ui.work-at[0] = -1
+    ui.work-ms[0] = 0
+
+word _resume-pending(ui: _Ui, child: Proc, drawn: List<Int>, width: Int) -> Unit
+    if list.length(ui.pending) == 0
+        return
+    let next = ui.pending[0]
+    list.remove-at(ui.pending, 0)
+    _send-say(ui, next, child, drawn, width)
+
+word _clear-then-next(ui: _Ui, child: Proc, drawn: List<Int>, width: Int) -> Unit
+    _clear-turn(ui, drawn, width)
+    _resume-pending(ui, child, drawn, width)
+
+word _interrupt(pid: String) -> Unit
+    if pid == ""
+        return
+    let _ran = process.run(["kill", "-INT", pid], process.ProcessOptions()) catch problem
+        process.ProcessResult(0, false, "", "", false, 0)
+    pass
+
+word _on-answer(ui: _Ui, ask: screen.Ask, child: Proc, drawn: List<Int>, width: Int) -> Unit
+    let picked = screen.answer(ask, ui.input[0])
+    match picked
+        case Option.Some(picked)
+            let asked = screen.question-lines(ask, width)
+            list.append(asked, "answer> " + screen.one-line(ui.input[0], _room(width, 8)))
+            _commit(asked, drawn)
+            let id = ui.ask-id[0]
+            ui.ask[0] = Option.None
+            ui.ask-id[0] = ""
+            ui.input[0] = ui.draft[0]
+            ui.draft[0] = ""
+            _send-fields(child, {"type": Json.Text("answer"), "id": Json.Text(id), "choice": Json.Text(picked)})
+        case Option.None
+            if text.trim(ui.input[0]) != ""
+                _commit(["choose a number from 1 to " + list.length(ask.choices)], drawn)
+                ui.input[0] = ""
+
+word _on-command(ui: _Ui, text: String, drawn: List<Int>, width: Int) -> Unit
+    if text == "/help"
+        _commit(["commands: /help, /output, /quit", "/output shows the whole output of the last command"], drawn)
+    elif text == "/output"
+        if ui.last-output[0] == ""
+            _commit(["no output yet"], drawn)
+        else
+            _commit(screen.wrap(screen.clean(ui.last-output[0]), width), drawn)
+    elif text == "/quit"
+        ui.quit[0] = true
+    else
+        _commit(["unknown command: " + screen.one-line(text, _room(width, 17))], drawn)
+
+word _submit(ui: _Ui, child: Proc, drawn: List<Int>, width: Int) -> Unit
+    match ui.ask[0]
+        case Option.Some(ask)
+            _on-answer(ui, ask, child, drawn, width)
+            return
+        case Option.None
+            pass
+    let text = ui.input[0]
+    if text == ""
+        return
+    ui.input[0] = ""
+    if text.starts-with(text, "/")
+        _on-command(ui, text, drawn, width)
+        return
+    if ui.running[0]
+        list.append(ui.pending, text)
+        return
+    _send-say(ui, text, child, drawn, width)
+
+word _on-ctrl-c(ui: _Ui, pid: String) -> Unit
+    if ui.running[0]
+        if ui.stopping[0]
+            ui.quit[0] = true
+        else
+            ui.stopping[0] = true
+            _interrupt(pid)
+        return
+    if ui.input[0] == ""
+        ui.quit[0] = true
+    else
+        ui.input[0] = ""
+
+word _answer-waiting(ui: _Ui, now-ms: Int) -> Bool
+    match ui.ask[0]
+        case Option.Some(_)
+            now-ms - ui.question-at[0] < 500
+        case Option.None
+            false
+
+word _on-key(ui: _Ui, key: String, child: Proc, pid: String, drawn: List<Int>, width: Int, now-ms: Int) -> Unit
+    if key == "\x03"
+        _on-ctrl-c(ui, pid)
+    elif key == "\x04"
+        if not ui.running[0] and ui.input[0] == ""
+            ui.quit[0] = true
+    elif _answer-waiting(ui, now-ms)
+        pass
+    elif key == "\r" or key == "\n"
+        _submit(ui, child, drawn, width)
+    else
+        ui.input[0] = screen.edit(ui.input[0], key)
+
+word _on-worker-line(ui: _Ui, raw: String, child: Proc, drawn: List<Int>, width: Int, now-ms: Int) -> Unit
+    let doc = json.parse(raw) catch
+        return
+    let kind = json.text(doc, "type") catch ""
+    if kind == "text"
+        let flowed = screen.drain(ui.reply[0] + (json.text(doc, "text") catch ""), width)
+        _commit(flowed.done, drawn)
+        ui.reply[0] = flowed.tail
+    elif kind == "command-start"
+        if ui.reply[0] != ""
+            _commit([ui.reply[0]], drawn)
+            ui.reply[0] = ""
+        let started-command = json.text(doc, "command") catch ""
+        ui.command[0] = started-command
+    elif kind == "command-end"
+        let command = json.text(doc, "command") catch ui.command[0]
+        let status = json.text(doc, "status") catch ""
+        let output = json.text(doc, "output") catch ""
+        ui.last-output[0] = output
+        _commit([screen.command-line(command, status, width)], drawn)
+        ui.command[0] = ""
+    elif kind == "usage"
+        ui.meter[0] = screen.Meter(
+            context: json.int(doc, "context") catch 0,
+            tokens: json.int(doc, "tokens") catch 0,
+            cost: json.text(doc, "cost") catch "",
+            elapsed-ms: json.int(doc, "elapsed-ms") catch ui.meter[0].elapsed-ms)
+    elif kind == "question"
+        let choices = _texts(json.list(doc, "choices") catch [])
+        let question-words = json.text(doc, "words") catch ""
+        let question-id = json.text(doc, "id") catch ""
+        ui.draft[0] = ui.input[0]
+        ui.question-at[0] = now-ms
+        ui.ask[0] = Option.Some(screen.Ask(question-words, choices))
+        ui.ask-id[0] = question-id
+        ui.input[0] = ""
+    elif kind == "done"
+        _clear-then-next(ui, child, drawn, width)
+    elif kind == "stopped"
+        _clear-turn(ui, drawn, width)
+        _commit(["stopped"], drawn)
+        _resume-pending(ui, child, drawn, width)
+    elif kind == "turn-error"
+        let message = json.text(doc, "message") catch "the turn failed"
+        _clear-turn(ui, drawn, width)
+        _commit(["error: " + screen.one-line(message, _room(width, 7))], drawn)
+        _resume-pending(ui, child, drawn, width)
+
+word _read-worker(child: Proc) -> _Poll
+    let got = proc.read-line(child, _poll-ms, _line-limit) catch problem
+        if error.code(problem) == "cancelled"
+            return _Poll.Cancelled
+        if error.detail(problem, "reason") == "timeout"
+            return _Poll.Idle
+        return _Poll.Failed(error.message(problem))
+    match got
+        case Option.Some(line)
+            _Poll.Line(line)
+        case Option.None
+            _Poll.Ended
+
+# Wait a moment for a key, and then take all that are there, so that pasted
+# text appears at once.
+word _keys() -> List<String>
+    let keys: List<String> = []
+    var wait = _poll-ms
+    while list.length(keys) < _most-keys
+        match _key(wait)
+            case Option.Some(key)
+                list.append(keys, key)
+                wait = 0
+            case Option.None
+                break
+    keys
+
+word _key(wait-ms: Int) -> Option<String>
+    terminal.read-key(wait-ms) catch problem
+        if error.code(problem) == "cancelled"
+            Option.Some("\x03")
+        else
+            Option.None
+
+word _size() -> (cols: Int, rows: Int)
+    let got = terminal.size() catch problem
+        return (cols: 80, rows: 24)
+    (cols: got.cols, rows: got.rows)
+
+word _close-worker(child: Proc, fast: Bool) -> Unit
+    if fast
+        proc.kill(child)
+        return
+    _send-fields(child, {"type": Json.Text("quit")})
+    proc.close-stdin(child)
+    let _code = proc.wait(child, 1000) catch -1
+    proc.kill(child)
+
+word _screen(child: Proc, pid: String) -> Result<Unit, Error>
+    let ready = terminal.enter-raw() try
+    defer terminal.leave-raw()
+    defer proc.kill(child)
+    let ui = _Ui()
+    let drawn: List<Int> = [0]
+    let started = instant.now()
+    let color = _color-enabled()
+    var last-second = -1
+    var last-work-second = -1
+    var fatal = ""
+    var dirty = true
+    while not ui.quit[0]
+        let now-ms = duration.to-milliseconds(duration.between(started, instant.now()))
+        if ui.running[0]
+            if ui.work-at[0] < 0
+                ui.work-at[0] = now-ms
+            ui.work-ms[0] = now-ms - ui.work-at[0]
+        else
+            ui.work-at[0] = -1
+            ui.work-ms[0] = 0
+        let work-second = ui.work-ms[0] / 1000
+        if work-second != last-work-second
+            last-work-second = work-second
+            dirty = true
+        for key in _keys()
+            let (cols, rows) = _size()
+            _on-key(ui, key, child, pid, drawn, _width(cols), now-ms)
+            dirty = true
+        if ui.quit[0]
+            break
+        match _read-worker(child)
+            case _Poll.Line(line)
+                let (cols, rows) = _size()
+                _on-worker-line(ui, line, child, drawn, _width(cols), now-ms)
+                dirty = true
+            case _Poll.Idle
+                pass
+            case _Poll.Cancelled
+                _on-ctrl-c(ui, pid)
+                dirty = true
+            case _Poll.Ended
+                fatal = "the worker ended"
+                break
+            case _Poll.Failed(message)
+                fatal = message
+                break
+        let second = now-ms / 1000
+        if second != last-second
+            last-second = second
+            if now-ms > ui.meter[0].elapsed-ms
+                ui.meter[0] = screen.Meter(ui.meter[0].context, ui.meter[0].tokens, ui.meter[0].cost, now-ms)
+                dirty = true
+        if dirty and not ui.quit[0]
+            let (cols, rows) = _size()
+            _redraw(ui, drawn, cols, rows, color)
+            dirty = false
+    console.write(screen.erase(drawn[0]))
+    drawn[0] = 0
+    _close-worker(child, ui.running[0])
+    if fatal != ""
+        return err(error.new("chat-worker", fatal))
+    ok()
+
+word _request(options: _Options) -> String
+    if list.length(options.words) > 0
+        return text.join(options.words, " ")
+    let out = buffer.new()
+    var first = true
+    for line in console.lines()
+        if not first
+            buffer.append(out, "\n")
+        buffer.append(out, line)
+        first = false
+    buffer.to-text-lossy(out)
+
+word _refuse-question(child: Proc, doc: Json) -> Unit
+    let choices = _texts(json.list(doc, "choices") catch [])
+    let kinds = _texts(json.list(doc, "kinds") catch [])
+    let picked = executor.choose("reject_once", executor.Question("", choices, kinds))
+    _send-fields(child, {
+        "type": Json.Text("answer"),
+        "id": Json.Text(json.text(doc, "id") catch ""),
+        "choice": Json.Text(picked)
+    })
+
+word _plain-doc(doc: Json, child: Proc, printed: List<Bool>, newline: List<Bool>) -> _Plain
+    let kind = json.text(doc, "type") catch ""
+    if kind == "text"
+        let piece = screen.clean(json.text(doc, "text") catch "")
+        if piece != ""
+            console.write(piece)
+            printed[0] = true
+            newline[0] = text.ends-with(piece, "\n")
+        return _Plain.More
+    if kind == "question"
+        _refuse-question(child, doc)
+        return _Plain.More
+    if kind == "done"
+        if printed[0] and not newline[0]
+            console.write("\n")
+        return _Plain.Finished
+    if kind == "stopped"
+        if printed[0] and not newline[0]
+            console.write("\n")
+        return _Plain.Failed(error.new("cancelled", "the turn was stopped"))
+    if kind == "turn-error" or kind == "error"
+        return _Plain.Failed(error.new(json.text(doc, "code") catch "chat", json.text(doc, "message") catch "the turn failed"))
+    _Plain.More
+
+word _plain-events(child: Proc) -> Result<Unit, Error>
+    let printed: List<Bool> = [false]
+    let newline: List<Bool> = [true]
+    while true
+        let got = proc.read-line(child, 0, _line-limit) catch problem
+            return err(error.new("chat-worker", error.message(problem)))
+        match got
+            case Option.None
+                return err(error.new("chat-worker", "the worker ended before the reply"))
+            case Option.Some(raw)
+                let doc = json.parse(raw) catch
+                    continue
+                match _plain-doc(doc, child, printed, newline)
+                    case _Plain.More
+                        pass
+                    case _Plain.Finished
+                        return ok()
+                    case _Plain.Failed(problem)
+                        return err(problem)
+    return err(error.new("chat-worker", "unreachable"))
+
+word _run(args: List<String>) -> Result<Unit, Error>
+    let options = _parse(args) try
+    let folder = _cwd() try
+    let start = _start(options, folder) try
+    let child = _spawn(folder, options, start) try
+    defer proc.kill(child)
+    let ready = _ready(child) try
+    let session = json.text(ready, "session") catch ""
+    _save-conversation(options, folder, start, session) try
+    if terminal.stdin-is-tty() and terminal.stdout-is-tty()
+        let pid = json.text(ready, "pid") catch ""
+        _screen(child, pid) try
+        return ok()
+    let request = _request(options)
+    if text.trim(request) == ""
+        return err(error.new("usage", "expected a request on the command line or standard input"))
+    _send-fields(child, {"type": Json.Text("say"), "words": Json.Text(request)})
+    _plain-events(child) try
+    _close-worker(child, false)
+    ok()
+
+## The command: a conversation in a terminal, or one plain request when output
+## is not a terminal.
+word main()
+    let args = _args()
+    if list.length(args) > 0 and args[0] == "__worker"
+        chat-worker.worker(chat-worker.make(_, _)) catch problem
+            console.fail(error.code(problem) + ": " + error.message(problem))
+        return
+    _run(args) catch problem
+        console.fail(error.code(problem) + ": " + error.message(problem))

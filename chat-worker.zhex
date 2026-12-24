@@ -1,0 +1,185 @@
+# The worker side of the terminal chat: it holds the executor and speaks one
+# JSON object per line with the screen.
+
+use endpoint
+use executor
+use harness
+use known
+use std/process
+
+word _send-doc(fields: Map<String, Json>) -> Result<Unit, Error>
+    console.write(json.encode(Json.Object(fields)) try + "\n")
+    ok()
+
+word _error-doc(problem: Error) -> Map<String, Json>
+    {
+        "type": Json.Text("error"),
+        "code": Json.Text(error.code(problem)),
+        "message": Json.Text(error.message(problem))
+    }
+
+word _emit(streamed: List<Bool>, event: executor.Event) -> Unit
+    match event
+        case executor.Event.Text(words)
+            streamed[0] = true
+            _send-doc({"type": Json.Text("text"), "text": Json.Text(words)}) catch problem
+                pass
+        case executor.Event.CommandStarted(command)
+            _send-doc({"type": Json.Text("command-start"), "command": Json.Text(command)}) catch problem
+                pass
+        case executor.Event.CommandEnded(command, status, output)
+            _send-doc({
+                "type": Json.Text("command-end"),
+                "command": Json.Text(command),
+                "status": Json.Text(status),
+                "output": Json.Text(output)
+            }) catch problem
+                pass
+        case executor.Event.Usage(context, tokens, cost, elapsed-ms)
+            _send-doc({
+                "type": Json.Text("usage"),
+                "context": Json.Number(int.to-string(context)),
+                "tokens": Json.Number(int.to-string(tokens)),
+                "cost": Json.Text(cost),
+                "elapsed-ms": Json.Number(int.to-string(elapsed-ms))
+            }) catch problem
+                pass
+
+word _ask(qcount: List<Int>, cancelled: List<Bool>, question: executor.Question) -> String
+    qcount[0] = qcount[0] + 1
+    let id = "q" + qcount[0]
+    let choices: List<Json> = [Json.Text(option) for option in question.choices]
+    let kinds: List<Json> = [Json.Text(kind) for kind in question.kinds]
+    _send-doc({
+        "type": Json.Text("question"),
+        "id": Json.Text(id),
+        "words": Json.Text(question.words),
+        "choices": Json.List(choices),
+        "kinds": Json.List(kinds)
+    }) catch problem
+        pass
+    let line = read-line("") catch problem
+        if error.code(problem) == "cancelled"
+            cancelled[0] = true
+        return ""
+    let doc = json.parse(line) catch
+        return ""
+    if (json.text(doc, "type") catch "") != "answer"
+        return ""
+    if (json.text(doc, "id") catch "") != id
+        return ""
+    json.text(doc, "choice") catch ""
+
+word _pid() -> String
+    let ran = process.run(["sh", "-c", "echo $PPID"], process.ProcessOptions()) catch problem
+        return ""
+    text.trim(ran.stdout)
+
+word _require-git(folder: String) -> Result<Unit, Error>
+    let ran = process.run(["git", "rev-parse", "--is-inside-work-tree"], process.ProcessOptions(workdir: folder)) catch problem
+        return err(error.new("chat-invalid", "the present folder must be in a git repository"))
+    if ran.exit-code != 0 or text.trim(ran.stdout) != "true"
+        return err(error.new("chat-invalid", "the present folder must be in a git repository"))
+    ok()
+
+## Build the executor described by an init object. `events` receives what it
+## reports while it works.
+word make(config: Json, events: (executor.Event) -> Unit) -> Result<executor.Executor, Error>
+    let agent = json.text(config, "agent") catch "opencode"
+    let model = json.text(config, "model") catch ""
+    let thinking = json.text(config, "thinking") catch ""
+    let folder = json.text(config, "folder") catch "."
+    if agent != "zhex"
+        let picked = known.Choice(model: model, thinking: thinking, events: events)
+        return ok(known.agent(agent, picked) try)
+    if model == ""
+        return err(error.new("chat-invalid", "agent zhex needs --model"))
+    if thinking != "" and not list.contains(["low", "medium", "high"], thinking)
+        return err(error.new("chat-invalid", "thinking for agent zhex must be low, medium or high"))
+    _require-git(folder) try
+    let home = json.text(config, "home") catch ""
+    if home == ""
+        return err(error.new("chat-invalid", "set HOME to remember conversations"))
+    file.make-folder-private(home, true) try
+    let setup = endpoint.Setup(
+        name: "zhex",
+        address: "https://openrouter.ai/api/v1",
+        model: model,
+        key-name: "OPENROUTER_API_KEY",
+        folder: "",
+        timeout-ms: 1_800_000,
+        thinking: thinking)
+    let settings = harness.Settings(
+        sessions: file.join(home, "sessions"),
+        confine: true,
+        events: events)
+    return ok(harness.new(setup, settings))
+
+## Run the worker side of the chat over standard input and output. `build`
+## receives the init object and the event word and returns the executor.
+word worker(build: (Json, (executor.Event) -> Unit) -> Result<executor.Executor, Error>) -> Result<Unit, Error>
+    let line = read-line("") catch problem
+        return err(error.new("chat-worker", error.message(problem)))
+    let config = json.parse(line) try
+    let folder = json.text(config, "folder") catch "."
+    let session = json.text(config, "session") catch ""
+    let streamed: List<Bool> = [false]
+    let emit = _emit(streamed, _)
+    let who = build(config, emit) catch problem
+        _send-doc(_error-doc(problem)) catch
+            pass
+        return ok()
+    let talk = executor.open(who, session, folder) catch problem
+        _send-doc(_error-doc(problem)) catch
+            pass
+        return ok()
+    defer executor.close(talk)
+    _send-doc({
+        "type": Json.Text("ready"),
+        "session": Json.Text(talk.session),
+        "pid": Json.Text(_pid())
+    }) try
+    let qcount: List<Int> = [0]
+    let cancelled: List<Bool> = [false]
+    let ask = _ask(qcount, cancelled, _)
+    while true
+        let next = read-line("") catch problem
+            break
+        let doc = json.parse(next) catch
+            continue
+        let kind = json.text(doc, "type") catch ""
+        if kind == "quit"
+            break
+        if kind != "say"
+            continue
+        let words = json.text(doc, "words") catch ""
+        streamed[0] = false
+        cancelled[0] = false
+        let reply = executor.say(talk, words, ask) catch problem
+            if error.code(problem) == "cancelled" or cancelled[0]
+                cancelled[0] = false
+                _send-doc({"type": Json.Text("stopped"), "message": Json.Text("stopped")}) catch
+                    pass
+            else
+                _send-doc({
+                    "type": Json.Text("turn-error"),
+                    "code": Json.Text(error.code(problem)),
+                    "message": Json.Text(error.message(problem))
+                }) catch
+                    pass
+            continue
+        if cancelled[0]
+            cancelled[0] = false
+            _send-doc({"type": Json.Text("stopped"), "message": Json.Text("stopped")}) catch
+                pass
+            continue
+        if not streamed[0] and reply.words != ""
+            emit(executor.Event.Text(reply.words))
+        _send-doc({
+            "type": Json.Text("done"),
+            "ended": Json.Text(reply.ended),
+            "tokens": Json.Number(int.to-string(reply.tokens)),
+            "cost": Json.Text(reply.cost)
+        }) catch
+            pass
+    ok()
