@@ -95,6 +95,10 @@ type Executor = record
     edits-files: Bool
     open: (String, String) -> Result<Talk, Error>
 
+## Some agents end their turn when a permission is refused. They are told and
+## go on another way; at this many refusals the work ends.
+const refusal-limit = 3
+
 ## Start a conversation, or continue the one session names.
 word open(executor: Executor, session: String, folder: String) -> Talk
     let start = executor.open
@@ -105,6 +109,23 @@ word open(executor: Executor, session: String, folder: String) -> Talk
 word say(talk: Talk, words: String, answer: (Question) -> String) -> Reply
     let send = talk.say
     send(words, answer) try
+
+## Say something, and when a permission is refused, say what was refused and
+## `told`, which is what the agent may do, so that it goes on in the same
+## conversation. The last refusal ends it, with who was refused and for what.
+word say-with-refusals(talk: Talk, words: String, answer: (Question) -> String, who: String, told: String) -> String
+    var next = words
+    for turn in range(1, refusal-limit + 1)
+        let reply = say(talk, next, answer) catch problem
+            if error.code(problem) != "permission-refused"
+                return err(problem)
+            let what = text.slice(text.split(error.message(problem), "\n")[0], 0, 600)
+            if turn == refusal-limit
+                return err(error.new("permission-refused", "the " + who + " was refused " + refusal-limit + " times, the last time for: " + what))
+            next = "Your last turn was stopped: " + what + "\n\nThat permission is not given. " + told + " Do not try to get the same thing by another route."
+            continue
+        return reply.words
+    ""
 
 ## End the conversation. It can be continued later by its session.
 word close(talk: Talk) -> Unit

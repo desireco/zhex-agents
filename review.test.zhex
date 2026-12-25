@@ -1,0 +1,35 @@
+use basics
+use review
+use scripted
+use test-support
+
+word _tree(root: String) -> String
+    let folder = root + "/work"
+    test-support.sh(["git", "init", folder]) try
+    test-support.sh(["git", "-C", folder, "-c", "user.name=test", "-c", "user.email=test@example.com", "commit", "--allow-empty", "-m", "base"]) try
+    file.write("change\n", folder + "/change") try
+    folder
+
+word test-review-continues-after-one-refusal()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let folder = _tree(root) try
+    let heard: List<String> = []
+    let result = review.run(scripted.new(["fail: permission-refused: cd", "verdict: approve"], heard), root + "/review", folder, "HEAD") catch problem
+        check.fail(error.message(problem))
+        return
+    check.equal(result.verdict, "approve")
+    check.equal(list.length(heard), 2)
+    check.true(text.contains(heard[-1], "permission-refused: cd") and text.contains(heard[-1], "end with your findings and the verdict"), heard[-1])
+
+word test-review-stops-after-three-refusals()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let folder = _tree(root) try
+    let heard: List<String> = []
+    review.run(scripted.new(["fail: permission-refused", "fail: permission-refused", "fail: permission-refused"], heard), root + "/review", folder, "HEAD") catch problem
+        check.equal(error.code(problem), "permission-refused")
+        check.true(text.contains(error.message(problem), "the reviewer was refused 3 times"), error.message(problem))
+        check.equal(list.length(heard), 3)
+        return
+    check.fail("three refusals did not stop the review")

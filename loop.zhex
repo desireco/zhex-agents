@@ -119,7 +119,7 @@ word _steps(path: String, job: task.Task, folder: String, talk: executor.Talk, t
         let done = _step(path, job, folder, talk, track, reply-to, words + "\n\n" + _report, job.attempts + step, on-write) try
         if done.refused
             refusals = refusals + 1
-            if refusals < _refusals and step < job.step-limit
+            if refusals < executor.refusal-limit and step < job.step-limit
                 words = _refused(done.said.reason)
                 continue
         if done.said.status == "blocked"
@@ -142,7 +142,6 @@ word _steps(path: String, job: task.Task, folder: String, talk: executor.Talk, t
 
 # Some agents end their turn at a refusal. The agent may find another way, so
 # it is told and goes on; the third refusal in a run is the owner's to look at.
-const _refusals = 3
 
 word _refused(reason: String) -> String
     "Your last turn was stopped: " + text.slice(reason, 0, 600) + "\n\nThat permission is not given. Go on without it, in a way that stays inside your work folder. Do not try to get the same thing by another route. If the task cannot be done without it, stop and report `blocked:` with what you need and why."

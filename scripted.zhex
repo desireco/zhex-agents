@@ -59,6 +59,8 @@ word _say(replies: List<String>, heard: List<String>, events: (executor.Event) -
     let next = replies[0]
     list.remove-at(replies, 0)
     if text.starts-with(next, "fail: ")
+        if text.starts-with(text.slice(next, 6), "permission-refused")
+            return err(error.new("permission-refused", text.slice(next, 6)))
         return err(error.new("turn-failed", text.slice(next, 6)))
     let colon = text.index-of(next, ": ")
     if text.starts-with(next, "cost ") and colon > 0

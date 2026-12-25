@@ -49,6 +49,7 @@ ticket projects
 
 `ticket add <name> <file>` checks the file, which needs whole paths for `repository` and `worktrees`, and copies it to `~/.zhex-agents/projects/<name>.md`. Its home is `~/.zhex-agents/projects/<name>/`. A name is letters, digits, `-` and `_`. Then hand it tickets, by number or as a Markdown file:
 
+
 ```bash
 ticket tell zhex 12
 ticket tell notes/idea.md
@@ -191,6 +192,8 @@ The commit holds what the builder left and nothing else. Before the checks run, 
 - **A branch or worktree of that name that it did not make is left alone**, and the item is `blocked`.
 - **Each round costs a turn or more of the builder and, unless the reviewer is you, the reviewer.** Builder and reviewer have to be named, so that no account is used by default.
 - Before a review the worktree is copied into the ticket's folder, large ignored folders included, and deleted after it. An owner review does not copy the worktree. A review stopped in the middle keeps its copy until the review is taken up again or answered, and then removes it.
+
+An agent that is refused a permission, as builder, reviewer or trier, is told what was refused and goes on in the same conversation. The third refusal ends its work.
 
 ## Review it yourself
 

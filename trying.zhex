@@ -343,24 +343,12 @@ word _diff(folder: String, range: String) -> String
         return ran.stdout + "\n[diff truncated. Read the rest in the copy.]"
     ran.stdout
 
-const _refusals = 3
-
-# A refused permission ends the turn of some agents. The trier is told and
-# goes on in the same conversation; the third refusal ends the try.
+## Tell the trier that permission was refused, and continue in the same talk.
 word _said(talk: executor.Talk, words: String, refuse: (executor.Question) -> String, track: List<usage.Track>) -> String
-    var next = words
-    for turn in range(1, _refusals + 1)
-        let said = executor.say(talk, next, refuse) catch problem
-            if error.code(problem) != "permission-refused"
-                return err(problem)
-            if turn == _refusals
-                return err(error.new("permission-refused", "the trier was refused " + _refusals + " times, the last time for: " + _clip(error.message(problem))))
-            next = "That was refused: you may write only in your copy, your home folder and your temporary folder, and /tmp is none of them. Do not try to get the same thing by another route. Go on with what you can do, and end with your findings in the form you were given."
-            continue
-        if track[0].turn.over != ""
-            return err(error.new("limit-reached", track[0].turn.over))
-        return said.words
-    ""
+    let said = executor.say-with-refusals(talk, words, refuse, "trier", "You may write only in your copy, your home folder and your temporary folder, and /tmp is none of them. Go on with what you can do, and end with your findings in the form you were given.") try
+    if track[0].turn.over != ""
+        return err(error.new("limit-reached", track[0].turn.over))
+    said
 
 word _clip(words: String) -> String
     let line = text.split(words, "\n")[0]
