@@ -234,6 +234,8 @@ ticket change 12 --file findings.md
 ticket run
 ```
 
+`ticket run` may take `--builder <order>` and `--most <dollars>` before or after the project name. They apply to this run and are refused on other commands. The handed builder may be a source order, one source or one known agent; it cannot be a whole command. Project `builder-model`, `builder-thinking` and `builder-max-plan` do not apply to the handed builder. The smaller of `--most` and `builder-max-cost` applies to each ticket across all rounds. `builder-permissions`, `builder-timeout` and `builder-step-limit` still apply.
+
 The commands take the number or the Markdown file name you gave `tell`, and the number in a file's name as well: `show 12` finds a ticket told as `notes/12.md`. When two tickets share a name or a number, the command is refused and lists them with their full words. An unknown one is refused and lists the tickets that wait.
 
 `show` prints the branch, the worktree, the checks, the files the commit adds, the round, the findings of the round before, and `git diff <base>..<branch>` for the whole change. From the second round on it also prints the command for what changed since the last review.

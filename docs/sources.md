@@ -11,7 +11,7 @@ local  zhex  no limit
 
 A source that has reached a limit says so: `closed until 2026-12-26 00:00 UTC`.
 
-**This only shows.** No agent is started differently yet, and nothing changes over by itself.
+**`ticket sources` only shows.** A builder order tells `ticket run` which source to use first; an empty source moves the work to the next one.
 
 ## The file
 
@@ -72,6 +72,8 @@ Give an order of sources in the project file of `ticket`:
 ```markdown
 builder: luna, nexus
 ```
+
+`ticket run app --builder "luna, nexus"` hands that order to every ticket in this run, before the project's own builder. `--most 5.00` sets each ticket's maximum cost for all its rounds; the smaller project `builder-max-cost` still holds.
 
 The first that has room builds. When it has reached a limit of its file, or its service says that nothing is left, the work goes on with the next one, and nobody has to be there:
 

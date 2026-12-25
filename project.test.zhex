@@ -21,6 +21,28 @@ word test-order-of-sources()
     check.equal(p.builder.name, "codex, opencode")
     check.equal(p.builder.sources, "codex, opencode")
 
+## Handed settings replace the builder order and only tighten its cost.
+word test-handed-on()
+    let p = project.parse(text.replace(_sample, "builder: codex", "builder: codex\nbuilder-max-cost: 8.00")) try
+    let q = project.handed(p, "opencode, codex", "5.00") try
+    check.equal(q.builder.sources, "opencode, codex")
+    check.equal(q.builder.max-cost, "5.00")
+    let same = project.handed(p, "", "") try
+    check.equal(same.builder.name, p.builder.name)
+    check.equal(same.builder.max-cost, "8.00")
+    let lower = project.handed(p, "", "10.00") try
+    check.equal(lower.builder.max-cost, "8.00")
+    let agent = project.handed(p, "opencode", "") try
+    check.equal(agent.builder.name, "opencode")
+    let with-model = project.parse(text.replace(_sample, "builder: codex", "builder: codex\nbuilder-model: local/model")) try
+    let changed = project.handed(with-model, "opencode, codex", "") try
+    check.equal(changed.builder.sources, "opencode, codex")
+    check.equal(changed.builder.model, "")
+    project.handed(p, "env true", "") catch problem
+        check.true(text.contains(error.message(problem), "--builder takes names of sources or agents"), error.message(problem))
+        return
+    check.fail("a whole command was accepted")
+
 word test-order-refuses-role-settings()
     for field in ["builder-model", "builder-thinking", "builder-max-plan"]
         project.parse(text.replace(_sample, "builder: codex", "builder: codex, opencode\n" + field + ": value")) catch problem

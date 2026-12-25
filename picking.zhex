@@ -40,6 +40,15 @@ word source(folder: String, name: String) -> sources.Source
     known.command(name) try
     sources.Source(name, name)
 
+## Refuse what is no order: every name has to be a source or a known agent, so
+## a whole command is none.
+word check-order(folder: String, order: String) -> Unit
+    for name in names(order)
+        if not basics.valid-name(name)
+            return err(error.new("source", "\"" + name + "\" is no name"))
+        source(folder, name) try
+    ok()
+
 word _marker(folder: String, name: String) -> String
     file.join(folder, ".empty/" + name)
 

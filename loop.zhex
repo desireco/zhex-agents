@@ -359,7 +359,8 @@ word _step(path: String, job: task.Task, folder: String, talk: executor.Talk, tr
     _write(path, changes, on-write) try
     usage.log(job, track)
     let t = track[0]
-    if t.limits.max-cost > 0 and not t.session.have-cost
+    # A subscription tells no price: the file of the source limits it.
+    if t.limits.max-cost > 0 and not t.session.have-cost and job.source == ""
         return err(error.new("limit-unknown", "the agent reported no cost by the end of its first turn"))
     if t.limits.max-plan > 0 and not t.session.have-plan
         return err(error.new("limit-unknown", "the agent reported no plan by the end of its first turn"))

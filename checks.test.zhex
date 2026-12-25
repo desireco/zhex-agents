@@ -106,3 +106,13 @@ word test-a-check-does-not-know-the-lock()
     for confine in [true, false]
         let verdict = checks.run(["sh free.sh"], root, 10_000, checks.Rules(confine: confine)) try
         check.true(verdict.passed, verdict.output)
+
+## Checks do not inherit ticket handoffs.
+word test-a-check-does-not-know-ticket-limits()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    file.write("TICKET_BUILDER=luna, nexus\nTICKET_MOST=5.00\n", root + "/handoff.env") try
+    env.load(root + "/handoff.env") try
+    file.write("test -z \"$TICKET_BUILDER\" && test -z \"$TICKET_MOST\"\n", root + "/free.sh") try
+    let verdict = checks.run(["sh free.sh"], root, 10_000) try
+    check.true(verdict.passed, verdict.output)

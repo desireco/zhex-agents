@@ -33,6 +33,7 @@ type Project = record
     land: String
     land-close: String
     before-landing: List<String>
+    handed-builder: String = ""
     trier: Option<Role> = Option.None
     trier-auto: String = "no"
     try-list: List<String> = []
@@ -143,6 +144,21 @@ word _role(parts: frontmatter.Parts, key: String) -> Role
         known.command(name) catch problem
             return err(_bad(key + ": " + error.message(problem)))
     Role(name, model, thinking, permissions, max-cost, max-plan, sources)
+
+## The project for one run, with what was handed on to it: an order of sources
+## in place of its own builder, and the most a ticket may cost, which can only
+## make its own limit smaller.
+word handed(p: Project, builder: String, most: String) -> Project
+    var role = p.builder
+    if builder != ""
+        picking.check-order(picking.folder(), builder) catch problem
+            return err(_bad("--builder takes names of sources or agents: " + error.message(problem)))
+        role = Role(name: builder, model: "", thinking: "", permissions: role.permissions, max-cost: role.max-cost, sources: builder)
+    if most != ""
+        let given = _limit-cost(most, "--most") try
+        if role.max-cost == "" or money.cost(given) < money.cost(role.max-cost)
+            role = role.with(max-cost: given)
+    p.with(builder: role, handed-builder: builder)
 
 # The trier, when the project names one. Its fields without trier are refused,
 # so a setting is never left out silently.

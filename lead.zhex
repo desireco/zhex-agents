@@ -10,6 +10,8 @@ use frontmatter
 use guide
 use journal
 use known
+use money
+use picking
 use std/process
 use watch
 
@@ -18,6 +20,8 @@ type Goal = record
     project: String
     max-open: Int
     words: String
+    builder: String = ""
+    most: Int = 0
 
 ## One step of the plan. `state` is "todo", or what `ticket` says about it.
 type Step = record
@@ -29,6 +33,7 @@ type Step = record
     state: String = "todo"
     reason: String = ""
     round: Int = 1
+    cost: Int = 0
 
 ## What a goal keeps between its steps: the plan the owner approved, and what
 ## the leader has judged already, and the questions it has for the owner.
@@ -51,7 +56,15 @@ word _goal(path: String) -> Goal
     let open = text.to-int(_text(parts.fields, "max-open", "2")) catch 0
     if project == "" or open < 1 or text.trim(parts.body) == ""
         return err(error.new("goal", path + " needs `project:` between two --- lines on top, and the goal below; `max-open:` is how many steps may be open at once"))
-    Goal(project, open, parts.body)
+    let builder = text.trim(_text(parts.fields, "builder", ""))
+    if builder != ""
+        picking.check-order(picking.folder(), builder) catch problem
+            return err(error.new("goal", path + ": builder takes names of sources or agents: " + error.message(problem)))
+    let told = text.trim(_text(parts.fields, "most", ""))
+    let most = money.cost(text.replace(told, " dollars", ""))
+    if told != "" and most <= 0
+        return err(error.new("goal", path + ": most must be an amount such as 10.00 dollars"))
+    Goal(project, open, parts.body, builder, most)
 
 word _text(fields: Map<String, String>, name: String, fallback: String) -> String
     match fields[name]
@@ -115,7 +128,7 @@ word _steps(folder: String) -> List<Step>
         var step = Step(number: number, title: decide.title(words), needs: _needs(words), path: path, print: _print(words))
         for row in rows
             if json.text(row, "words") try == path
-                step = step.with(number: number, path: path, state: json.text(row, "state") try, reason: json.text(row, "reason") try, round: json.int(row, "round") try)
+                step = step.with(number: number, path: path, state: json.text(row, "state") try, reason: json.text(row, "reason") try, round: json.int(row, "round") try, cost: money.cost(json.text(row, "cost") catch ""))
         list.append(out, step)
     out
 
@@ -238,6 +251,18 @@ word _end(context: agent.Context, state: agent.State, folder: String, goal: Goal
         return agent.Step(state, "reached: " + found.why)
     _propose(state, folder, count, decide.field(found, "steps"), mind) try
 
+# How the question about the money begins, by which its answer is known.
+const _used-up = "Used up are the "
+
+# The run of the project's tickets, with what the goal hands on to it.
+word _run-words(goal: Goal, spent: Int) -> List<String>
+    let words = ["run", goal.project]
+    if goal.builder != ""
+        list.append-all(words, ["--builder", goal.builder])
+    if goal.most > 0
+        list.append-all(words, ["--most", money.dollars(goal.most - spent)])
+    words
+
 # Look where everything stands and do the next thing. A stop at any point is
 # harmless: the next look sees what was done.
 word _work(context: agent.Context, state: agent.State, path: String, folder: String, goal: Goal, mind: Mind) -> agent.Step
@@ -259,9 +284,14 @@ word _work(context: agent.Context, state: agent.State, path: String, folder: Str
             open = open + 1
             waits = true
     if waits
+        var spent = 0
+        for step in steps
+            spent = spent + step.cost
+        if goal.most > 0 and spent >= goal.most
+            return agent.ask(state, _used-up + money.cents(goal.most) + " dollars for this goal: " + money.cents(spent) + ". Raise `most` in the goal and say go on, or say stop.", [], _save(mind) try)
         # It comes back when every ticket needs somebody. When it fails because
         # another run is going, that one does the work, and this one waits.
-        _ticket(["run", goal.project]) catch problem
+        _ticket(_run-words(goal, spent)) catch problem
             let now = _steps(folder) try
             if list.length([step for step in now if list.contains(["preparing", "building", "checking", "trying", "in review"], step.state)]) == 0
                 return err(problem)
@@ -293,6 +323,11 @@ word _step(context: agent.Context, state: agent.State, item: agent.Item) -> Resu
         return ok(_plan(context, state, folder, goal, mind) try)
     if context.answer != "" and text.starts-with(context.question, "May this be worked on?")
         return ok(_answered(context, state, folder, goal, mind) try)
+    if context.answer != "" and text.starts-with(context.question, _used-up)
+        if text.lower(text.trim(context.answer)) == "stop"
+            return ok(agent.Step(state, "stopped: the money is used up"))
+        # It is asked again when there is still nothing left.
+        return ok(agent.next(state, "work", _save(mind) try))
     if context.answer != ""
         # Last in the question: a leader that read it before the change took it
         # for something the builder had been told already.
@@ -328,10 +363,10 @@ word main()
         guide: guide.Guide(
             purpose: "Takes a goal to finished work: plans it in steps, hands each to `ticket`, judges what comes back, sends it back or calls it ready, and remembers what was learned.",
             when-not: "Not for one ticket; use ticket.",
-            wait: "`lead run` ends when the owner is needed; `lead run --stay` goes on by itself when the owner has answered, approved or landed.",
+            wait: "`lead run` ends when the owner is needed; `lead run --stay` goes on by itself when the owner has answered, approved or landed. When the money of `most:` is used up it asks.",
             owner: "The owner writes the goal, says yes to the plan, answers questions, and approves and lands every step.",
             never: "It never approves, lands, pushes, writes to GitHub or changes a project file.",
-            reads: ["a goal file: `project:` between two --- lines, then the goal (`lead tell goal.md`)"],
+            reads: ["a goal file: `project:` between two --- lines, then the goal (`lead tell goal.md`); beside it `builder:`, an order of sources for every step, and `most:`, the dollars for all steps together"],
             settings: known.settings("LEAD", "plans and judges", "5.00"),
             files: [guide.Place("~/.zhex-agents/lead/goals/<item>/", "step-<n>.md, the ticket of each step; notes.md, what was learned", "the owner may change a step until it begins; it is asked about again")],
             example: "---\nproject: app\n---\n\nThe app greets people by name, also after a restart.")))

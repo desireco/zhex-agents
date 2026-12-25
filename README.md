@@ -93,7 +93,7 @@ If a builder stops blocked with unfinished work, `ticket change` commits what it
 
 A builder that works longer than 30 minutes at a stretch goes on in the same conversation, up to three times. `builder-timeout: 45` in the project file changes the minutes. It may take five turns in one go; then the ticket stops, and the next `ticket run` goes on in the same conversation. `builder-step-limit: 20` gives it more. Cost and plan limits hold over all of it.
 
-With several subscriptions, give an order: `builder: luna, nexus`. When the first is used up, the work goes on with the next one. See [sources](docs/sources.md#use-them-in-turn).
+With several subscriptions, give an order: `builder: luna, nexus`. When the first is used up, the work goes on with the next one. See [sources](docs/sources.md#use-them-in-turn). For one run: `ticket run app --builder "luna, nexus" --most 5.00`.
 
 ## Before you look
 

@@ -167,7 +167,7 @@ word _argv(run: _Run, parts: List<String>) -> List<String>
 # The lock that puts checks in turn is held while they run. A check that runs
 # tasks of its own, as this project's tests do, would wait for it for ever.
 word _options(folder: String, timeout-ms: Int, run: _Run) -> process.ProcessOptions
-    map.put(run.environment, "TICKET_CHECKS_LOCK", "")
+    map.put(map.put(map.put(run.environment, "TICKET_CHECKS_LOCK", ""), "TICKET_BUILDER", ""), "TICKET_MOST", "")
     match run.box
         case Option.Some(_)
             process.ProcessOptions(workdir: folder, timeout-ms: timeout-ms, merge-stderr: true, max-bytes: 64_000_000, inherit-env: false, env: run.environment)

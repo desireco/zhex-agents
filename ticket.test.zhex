@@ -2088,6 +2088,69 @@ word test-order-of-sources()
     check.equal(again.exit-code, 0, again.stderr)
     check.false(text.contains(again.stderr, "resumed"), again.stderr)
 
+## A run can hand a source order to the ticket without changing its project.
+word test-run-with-builder()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-order(root, "builder: opencode") try
+    _ncall(root, ["add", "app", root + "/project.md"]) try
+    let before = file.read(root + "/project.md") try
+    _ncall(root, ["tell", "app", "515"]) try
+    let ran = _ntry(root, ["run", "--", "--builder", "luna, nexus", "app"]) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    check.true(text.contains(ran.stderr, "goes on with nexus"), ran.stderr)
+    check.equal(file.read(root + "/project.md") try, before)
+    let other = _sh(["mktemp", "-d"]) try
+    defer _clean(other)
+    _setup-order(other, "builder: opencode") try
+    _ncall(other, ["add", "app", other + "/project.md"]) try
+    _ncall(other, ["tell", "app", "516"]) try
+    let after = _ntry(other, ["run", "app", "--", "--builder", "luna, nexus"]) try
+    check.equal(after.exit-code, 0, after.stderr)
+    check.true(text.contains(after.stderr, "goes on with nexus"), after.stderr)
+
+## The most a ticket may cost stops it; a source that tells no price, as a
+## subscription does, is not stopped by that.
+word test-run-with-most()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "cost 0.60;say=continue\nbuild") try
+    _call(root, ["tell", "516"]) try
+    let ran = _try(root, ["run", "--", "--most", "0.50"]) try
+    check.true(ran.exit-code != 0 and text.contains(ran.stderr, "cost limit $0.50"), ran.stderr)
+    check.true(text.contains(_call(root, ["status"]) try, "stopped at a limit"))
+    let other = root + "/other"
+    _setup-order(other, "builder: codex") try
+    _call(other, ["tell", "516"]) try
+    let silent = _try(other, ["run", "--", "--builder", "nexus", "--most", "5.00"]) try
+    check.equal(silent.exit-code, 0, silent.stderr)
+    check.equal((_items(other) try)[0].status, "waiting")
+
+## Concurrent workers both receive the handed builder and cost limit.
+word test-builders-hand-on()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "") try
+    let config = file.read(root + "/project.md") try
+    file.write(text.replace(config, "reviewer: me", "reviewer: me\nbuilders: 2"), root + "/project.md") try
+    _call(root, ["tell", "517"]) try
+    _call(root, ["tell", "518"]) try
+    file.write("#!/bin/sh\nprintf '%s:%s\\n' \"$TICKET_BUILDER\" \"$TICKET_MOST\" >> \"$TICKET_HANDOFF_LOG\"\nexit 1\n", root + "/worker") try
+    file.set-mode(root + "/worker", 0o700) try
+    let vars = map.put(map.put(_env(root), "TICKET_PROGRAM", root + "/worker"), "TICKET_HANDOFF_LOG", root + "/handoff")
+    let ran = _try-env(root, ["run", "--", "--builder", "opencode", "--most", "4.00"], vars) try
+    check.true(ran.exit-code != 0, ran.stderr)
+    check.true(file.exists(root + "/handoff"), ran.stderr)
+    check.equal(text.split(text.trim(file.read(root + "/handoff") try), "\n"), ["opencode:4.00", "opencode:4.00"])
+
+## Per-run flags are refused on commands other than run.
+word test-flags-only-for-run()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "") try
+    let ran = _ntry(root, ["status", "--", "--builder", "codex"]) try
+    check.true(ran.exit-code != 0 and text.contains(ran.stderr, "--builder and --most belong to run; usage: ticket run"), ran.stderr)
+
 ## With no source left the ticket stays, and says why; a trier without room
 ## does not hold it.
 word test-order-without-room()

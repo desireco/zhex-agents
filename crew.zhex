@@ -37,14 +37,14 @@ word _ended(home: String, id: Int) -> String
 # still runs cannot be asked. Nothing here is put together as text for it.
 const _script = "end=$1; shift; \"$@\"; echo $? > \"$end.next\" && mv \"$end.next\" \"$end\""
 
-word _start(home: String, crew: Crew, item: agent.Item) -> Unit
+word _start(p: project.Project, home: String, crew: Crew, item: agent.Item) -> Unit
     let folder = saved.folder(home, item.id)
     file.make-folder-private(folder, true) try
     file.delete(_ended(home, item.id)) catch
         pass
     let program = basics.words(basics.setting("TICKET_PROGRAM", "ticket"))
     let argv = list.append-all(["sh", "-c", _script, "worker", _ended(home, item.id)], list.append-all(program, ["work", home, int.to-string(item.id)]))
-    let child = proc.spawn(argv, ".", true, {"TICKET_CHECKS_LOCK": home + "/checks.lock"}, "file:" + folder + "/run.log") try
+    let child = proc.spawn(argv, ".", true, {"TICKET_CHECKS_LOCK": home + "/checks.lock", "TICKET_BUILDER": p.handed-builder, "TICKET_MOST": p.builder.max-cost}, "file:" + folder + "/run.log") try
     crew.running[item.id] = Worker(item.words, child)
     print(item.words + ": begins")
 
@@ -93,7 +93,7 @@ word _hand-out(p: project.Project, home: String, state: agent.State, crew: Crew,
         if map.length(crew.running) >= p.builders
             return
         if _idle(crew, item) and not _settled(home, item) try
-            _start(home, crew, item) catch problem
+            _start(p, home, crew, item) catch problem
                 crew.failed[item.id] = error.message(problem)
     if list.length(crew.ask) > 0 and map.length(crew.running) < p.builders
         # What is taken comes back as mail; without any, ask when one has ended.

@@ -55,6 +55,21 @@ When you have landed it, the next step begins. After the last one it asks itself
 - **It never approves, lands, pushes or writes to GitHub**, and nothing an agent writes can make it: the model picks one of a few decisions, and the program refuses the rest.
 - **At most two steps are open at once**, waiting for you included. `max-open: 1` in the goal's head changes that.
 
+## Which subscriptions, and how much
+
+Two more lines in the goal's head are handed on to every step:
+
+```markdown
+---
+project: app
+builder: luna, nexus
+most: 10.00 dollars
+---
+```
+
+- **`builder`** is an [order of sources](sources.md#use-them-in-turn), used instead of the project's own builder. When the first is used up, the steps go on with the next one.
+- **`most`** is what all steps together may cost. When it is used up, no further run is started and you are asked: raise `most` in the goal and answer `go on`, or answer `stop`. Steps that are built side by side each get what is left, so together they can go past it by what is under way. A subscription that tells no price counts as nothing here; the limits in its own file hold. The leader's own decisions are not in it either: `LEAD_MAX_COST` holds for them.
+
 ## The leader
 
 Passing checks are not enough: the leader reads the whole change for what they do not show, and what the trier found when the project has one (`trier-auto: yes`). So take a strong model for it, and cheap ones for the builders.

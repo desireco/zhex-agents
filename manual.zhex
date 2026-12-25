@@ -13,7 +13,7 @@ word commands() -> List<guide.Command>
         guide.Command("show", "show <ticket> [--diff]", "ticket show 12 --diff", "Prints branch, worktree, checks, files, round, findings and git commands; --diff the whole change too."),
         guide.Command("try", "try <ticket>", "ticket try 12", "Gives a built ticket to the trier named in the project file; show lists its findings and change --findings sends them to the builder."),
         guide.Command("tell", "tell [project] <ticket or file>", "ticket tell app 12", "Adds a ticket by number or Markdown file; a run in progress takes it up."),
-        guide.Command("run", "run [project]", "ticket run", "Works every project with work and ends when nothing is left to do; the builders field sets how many tickets build at once."),
+        guide.Command("run", "run [project] [--builder <order>] [--most <dollars>]", "ticket run app --builder \"luna, nexus\" --most 5.00", "Works every project with work and ends when nothing is left to do; the two flags hold for this run."),
         guide.Command("approve", "approve <ticket>", "ticket approve 12", "Says the commit on the branch is good; checks it first when you made it yourself; the owner only."),
         guide.Command("land", "land <ticket>", "ticket land 12", "Takes an approved ticket to the base branch; the owner only."),
         guide.Command("change", "change <ticket> <words> | --file <path> | --new-instructions [<words>]", "ticket change 12 \"missing case\"", "Sends words or a file back to the builder, or takes new project instructions."),
@@ -40,6 +40,8 @@ word environment() -> List<guide.Field>
 word options() -> List<guide.Field>
     [
         guide.Field("--home <folder>", "~/.zhex-agents/ticket", "Home folder for state, jobs and tickets; turns named projects off; under zhex run write -home.", "owner", "/work/ticket-home", "option"),
+        guide.Field("--builder <order>", "project builder", "With run: an order of sources, or one agent, for this run.", "owner", "ticket run app --builder \"luna, nexus\"", "option"),
+        guide.Field("--most <dollars>", "project builder-max-cost", "With run: the most a ticket may cost; a smaller builder-max-cost holds.", "owner", "ticket run app --most 5.00", "option"),
         guide.Field("--all", "off", "With status, include finished tickets older than two days.", "owner", "ticket status --all", "option"),
         guide.Field("--yes", "off", "With clean, remove what it listed.", "owner", "ticket clean --yes", "option"),
         guide.Field("--file <path>", "none", "With change, read words to send back from a file.", "owner", "ticket change 12 --file findings.md", "option"),

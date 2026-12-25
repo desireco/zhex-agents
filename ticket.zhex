@@ -25,6 +25,8 @@ type _Args = record
     home: String
     rest: List<String>
     given: Bool = false
+    builder: String = ""
+    most: String = ""
 
 word _default-home() -> String
     match basics.home()
@@ -33,10 +35,14 @@ word _default-home() -> String
         case Option.None
             ""
 
+const _run-usage = "usage: ticket run [project] [--builder <order>] [--most <dollars>]"
+
 word _parse-args() -> _Args
     let rest: List<String> = []
     var home = ""
     var given = false
+    var builder = ""
+    var most = ""
     var i = 0
     while i < console.args-count()
         let part = console.arg(i) catch ""
@@ -46,6 +52,15 @@ word _parse-args() -> _Args
             if home == ""
                 return err(error.new("usage", "expected --home <folder>"))
             given = true
+        elif part == "--builder" or part == "--most"
+            i = i + 1
+            let value = text.trim(console.arg(i) catch "")
+            if value == ""
+                return err(error.new("usage", _run-usage))
+            if part == "--builder"
+                builder = value
+            else
+                most = value
         else
             list.append(rest, part)
         i = i + 1
@@ -53,7 +68,7 @@ word _parse-args() -> _Args
         home = _default-home()
     if home != ""
         home = basics.absolute(home) try
-    _Args(home, rest, given)
+    _Args(home, rest, given, builder, most)
 
 # An answer that was saved during a run, or a stop halfway through one, leaves
 # a ticket waiting that can go on.
@@ -221,6 +236,8 @@ word _command(args: _Args, one: Bool) -> Unit
         rest = ["status"]
     let action = rest[0]
     let more = rest[1:]
+    if (args.builder != "" or args.most != "") and action != "run"
+        return err(error.new("usage", "--builder and --most belong to run; " + _run-usage))
     if one and (action == "add" or action == "projects")
         return err(error.new("usage", "PROJECT or --home names one project, so there are no named ones here; leave them out to use ticket " + action))
     if action == "projects"
@@ -238,7 +255,7 @@ word _command(args: _Args, one: Bool) -> Unit
     elif action == "tell"
         _tell-command(root, args.home, name, more) try
     elif action == "run"
-        _run-command(root, args.home, name, more) try
+        _run-command(root, args, name, more) try
     elif list.contains(text.split(_on-tickets, " "), action)
         _on-ticket(root, args.home, name, action, more) try
     else
@@ -290,23 +307,24 @@ word _tell-command(root: String, home: String, name: String, args: List<String>)
         here = choose.pick-ticket-at(root, "tell", words[0], basics.absolute(".") try) try
     _tell(choose.home-at(root, here), said) try
 
-word _run-command(root: String, home: String, name: String, args: List<String>) -> Unit
+word _run-command(root: String, args: _Args, name: String, more: List<String>) -> Unit
     let names = if name == ""
-        args
+        more
     else
         [name]
     if list.length(names) > 1
-        return err(error.new("usage", "usage: ticket run [project]"))
+        return err(error.new("usage", _run-usage))
     if root == ""
-        _run(project.read() try, home) try
+        _run(project.handed(project.read() try, args.builder, args.most) try, args.home) try
     elif list.length(names) == 1
-        _run(choose.project-at(root, names[0]) try, choose.home-at(root, names[0])) try
+        let p = choose.project-at(root, names[0]) try
+        _run(project.handed(p, args.builder, args.most) try, choose.home-at(root, names[0])) try
     else
         for each in choose.names-at(root)
             let there = choose.home-at(root, each)
             let p = choose.project-at(root, each) try
             if p.board != "" or _has-work(there)
-                _run(p, there) try
+                _run(project.handed(p, args.builder, args.most) try, there) try
 
 # What is done to one ticket, or by clean and board to a whole project.
 word _on-ticket(root: String, home: String, name: String, action: String, args: List<String>) -> Unit
@@ -343,7 +361,7 @@ word _act(p: project.Project, home: String, action: String, args: List<String>) 
 
 word _work() -> Unit
     let home = console.arg(1) try
-    let p = _project-for-home(home) try
+    let p = project.handed(_project-for-home(home) try, basics.setting("TICKET_BUILDER"), basics.setting("TICKET_MOST")) try
     let who = building.reviewer(p, executor.ignore(_)) try
     building.worker(p, agent.Context(who, "", home), text.to-int(console.arg(2) try) try) try
 

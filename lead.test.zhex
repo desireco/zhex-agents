@@ -47,6 +47,11 @@ word _lead(root: String, args: List<String>) -> String
     check.equal(ran.exit-code, 0, ran.stderr)
     ran.stdout
 
+word _lead-env(root: String, args: List<String>, vars: Map<String, String>) -> String
+    let ran = process.run(list.append-all([test-support.zhex(), "run", test-support.repo() try + "/lead.zhex"], args), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 60_000)) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    ran.stdout
+
 word _step(root: String, number: Int) -> String
     root + "/home/.zhex-agents/lead/goals/1/step-" + number + ".md"
 
@@ -185,6 +190,60 @@ word test-bad-goal()
     let ran = _program(root, "lead", ["tell", "goal.md"]) try
     check.true(ran.exit-code != 0 and text.contains(ran.stderr, "needs `project:`"), ran.stderr)
     check.true((_program(root, "lead", ["tell", "none.md"]) try).exit-code != 0)
+
+## A goal's money limit must be a positive dollar amount.
+word test-bad-money()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    _setup(root, "", []) try
+    file.write("---\nproject: app\nmost: lots\n---\n\nA goal.\n", root + "/goal.md") try
+    let ran = _program(root, "lead", ["tell", "goal.md"]) try
+    check.true(text.contains(ran.stdout + ran.stderr, "most must be an amount such as 10.00 dollars"), ran.stdout + ran.stderr)
+
+## The goal's builder order and budget reach ticket run.
+word test-hands-on()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    _setup(root, "build", [_plan("# A\nneeds: none\n\nx\n") try, _ready("none") try]) try
+    file.write("---\nproject: app\nbuilder: opencode\nmost: 10.00 dollars\n---\n\nA goal.\n", root + "/goal.md") try
+    let real = test-support.zhex() + " run " + test-support.repo() try + "/ticket.zhex --"
+    file.write("#!/bin/sh\nif [ \"$1\" = run ]; then printf '%s\\n' \"$@\" >> " + root + "/ticket.args; exit 0; fi\nexec " + real + " \"$@\"\n", root + "/ticket") try
+    file.set-mode(root + "/ticket", 0o700) try
+    let vars = map.put(_vars(root) try, "LEAD_TICKET", root + "/ticket")
+    _lead-env(root, ["tell", "goal.md"], vars) try
+    _lead-env(root, ["run"], vars) try
+    _lead-env(root, ["answer", "1", "yes"], vars) try
+    _lead-env(root, ["run"], vars) try
+    let args = file.read(root + "/ticket.args") try
+    check.true(text.contains(args, "run\napp\n--builder\nopencode\n--most\n10.000000000"), args)
+
+## A used up goal budget asks the owner, and stop ends the goal.
+word test-most-used-up()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    _setup(root, "", [_plan("# A\nneeds: none\n\nx\n") try, _ready("none") try]) try
+    file.write("---\nproject: app\nmost: 10.00 dollars\n---\n\nA goal.\n", root + "/goal.md") try
+    _lead(root, ["tell", "goal.md"]) try
+    _lead(root, ["run"]) try
+    _lead(root, ["answer", "1", "yes"]) try
+    let path = root + "/home/.zhex-agents/lead/goals/1/step-1.md"
+    let status = "{\"projects\":[{\"name\":\"app\",\"repository\":\"" + root + "/repo\",\"base\":\"origin/main\"}],\"tickets\":[{\"words\":\"" + path + "\",\"state\":\"stopped\",\"reason\":\"\",\"round\":1,\"cost\":\"10.219\"}]}"
+    file.write(status, root + "/status.json") try
+    let script = "#!/bin/sh\nif [ \"$1\" = status ]; then cat " + root + "/status.json; exit 0; fi\necho \"$@\" >> " + root + "/ran\nsed -i 's/10.219/15.219/' " + root + "/status.json\n"
+    file.write(script, root + "/ticket") try
+    file.set-mode(root + "/ticket", 0o700) try
+    let vars = map.put(_vars(root) try, "LEAD_TICKET", root + "/ticket")
+    let asked = _lead-env(root, ["run"], vars) try
+    check.true(text.contains(asked, "Used up are the 10.00 dollars for this goal: 10.21. Raise `most` in the goal and say go on, or say stop."), asked)
+    check.false(file.exists(root + "/ran"), "a run was started without money")
+    file.write("---\nproject: app\nmost: 15.00 dollars\n---\n\nA goal.\n", root + "/goal.md") try
+    _lead-env(root, ["answer", "1", "go on"], vars) try
+    let resumed = _lead-env(root, ["run"], vars) try
+    check.equal(file.read(root + "/ran") try, "run app --most 4.781000000\n")
+    check.true(text.contains(resumed, "Used up are the 15.00 dollars for this goal: 15.21"), resumed)
+    _lead-env(root, ["answer", "1", "stop"], vars) try
+    let stopped = _lead-env(root, ["run"], vars) try
+    check.true(text.contains(stopped, "stopped: the money is used up"), stopped)
 
 const _side = "# One\nneeds: none\n\nx\n\n# Two\nneeds: none\n\ny\n"
 

@@ -81,6 +81,13 @@ word dollars(cost: Int) -> String
     let frac = abs % 1_000_000_000
     sign + whole + "." + text.pad-left(int.to-string(frac), 9, "0")
 
+## Dollars with two places. What is left is cut off, never rounded up.
+## > cents(10219000000)
+## 10.21
+word cents(cost: Int) -> String
+    let all = dollars(cost)
+    text.slice(all, 0, text.index-of(all, ".") + 3)
+
 ## Whole billionths of a dollar as a dollar amount, such as "$0.500000000".
 word shown(cost: Int) -> String
     "$" + dollars(cost)
