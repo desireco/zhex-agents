@@ -124,6 +124,8 @@ word main()
     if list.length(args) >= 2 and args[0] == "api" and args[1] == "graphql"
         let query = _value(args, "query=")
         if text.contains(query, "updateProjectV2ItemFieldValue")
+            if not text.contains(query, "value: {singleSelectOptionId: $option}") or not text.contains(query, "$option: String!")
+                console.fail("Argument 'value' is required")
             _move(state, args) try
             return
         _read(state, args) try

@@ -34,23 +34,28 @@ type _Read = record
 ## status value is no use here: it stays who gave the card its first column.
 const _query = "query($owner: String!, $number: Int!, $cursor: String, $filter: String) { repositoryOwner(login: $owner) { ... on ProjectV2Owner { projectV2(number: $number) { id field(name: \"Status\") { ... on ProjectV2SingleSelectField { id options { id name } } } items(first: 100, after: $cursor, query: $filter) { pageInfo { hasNextPage endCursor } nodes { id isArchived fieldValueByName(name: \"Status\") { ... on ProjectV2ItemFieldSingleSelectValue { name } } content { __typename ... on DraftIssue { title } ... on PullRequest { title } ... on Issue { number title body state authorAssociation author { login } repository { nameWithOwner } labels(first: 100) { nodes { name } } timelineItems(last: 20, itemTypes: [PROJECT_V2_ITEM_STATUS_CHANGED_EVENT]) { nodes { ... on ProjectV2ItemStatusChangedEvent { status project { id } actor { login } } } } } } } } } } } }"
 
-const _move-query = "mutation($project: ID!, $item: ID!, $field: ID!, $option: ID!) { updateProjectV2ItemFieldValue(input: {projectId: $project, itemId: $item, fieldId: $field, singleSelectOptionId: $option}) { projectV2Item { id } } }"
+const _move-query = "mutation($project: ID!, $item: ID!, $field: ID!, $option: String!) { updateProjectV2ItemFieldValue(input: {projectId: $project, itemId: $item, fieldId: $field, value: {singleSelectOptionId: $option}}) { projectV2Item { id } } }"
 
 word _gh() -> String
     basics.setting("ZHEX_GH", "gh")
 
-# A token without the project scope is the usual reason for a refusal.
-const _token = "; run `gh auth refresh -s project`"
+# What GitHub refused with, and what to do when the token may not see boards.
+word _refused(said: String) -> Error
+    let hint = if text.contains(text.lower(said), "scope")
+        "; run `gh auth refresh -s project`"
+    else
+        ""
+    error.new("board", said + hint)
 
 # What GitHub answers to one GraphQL request.
 word _asked(p: project.Project, args: List<String>) -> Json
     let ran = process.run(list.append-all([_gh(), "api", "graphql"], args), process.ProcessOptions(workdir: p.repository)) try
     if ran.exit-code != 0 or ran.truncated
-        return err(error.new("board", text.trim(ran.stderr) + _token))
+        return err(_refused(text.trim(ran.stderr)))
     let doc = json.parse(ran.stdout) try
     let failure = _graphql-error(doc)
     if failure != ""
-        return err(error.new("board", failure + _token))
+        return err(_refused(failure))
     doc
 
 word _cannot(what: String, problem: Error) -> Error

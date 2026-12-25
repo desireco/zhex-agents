@@ -420,6 +420,10 @@ word test-gh-failures()
     let member-said = member.stdout + member.stderr
     check.true(text.contains(member-said, "gh auth refresh -s project"), member-said)
     check.true(text.contains(member-said, "scopes"), member-said)
+    file.write("{\"errors\":[{\"message\":\"Something else\"}]}", root + "/board-1.json") try
+    let else-said = (_run(root, ["board"]) try).stderr
+    check.true(text.contains(else-said, "Something else"), else-said)
+    check.false(text.contains(else-said, "gh auth"), "another refusal is not about the token")
     _exec(root + "/fake", "#!/bin/sh\necho 'not json'\nexit 0\n")
     let broken = _run(root, ["board"]) try
     check.not-equal(broken.exit-code, 0)
