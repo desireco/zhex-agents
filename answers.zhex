@@ -121,13 +121,19 @@ word _landing(home: String, item: agent.Item) -> String
             pass
     ""
 
-# The owner may answer a ticket that waits, is blocked, or whose landing
-# stopped. One that was approved just before a stop can be approved again.
-word _answerable(home: String, item: agent.Item, at: saved.Progress) -> Unit
+# What status calls stopped at a limit.
+word _stopped-at-a-limit(at: saved.Progress) -> Bool
+    at.reason != "" and not list.contains(["waiting", "blocked", "done"], at.phase)
+
+# The owner may answer a ticket that waits, is blocked, is stopped at a limit
+# (approve only), or whose landing stopped. One approved before a stop can repeat.
+word _answerable(home: String, item: agent.Item, at: saved.Progress, stop-ok: Bool) -> Unit
     let over = "round " + at.round + " of " + item.words + " has passed"
     if item.status == "done"
         if _landing(home, item) try == ""
             return err(error.new("ticket", over))
+    elif stop-ok and _stopped-at-a-limit(at)
+        pass
     elif not list.contains(["waiting", "blocked", "done"], at.phase) or item.status == "next"
         return err(error.new("ticket", item.words + " is at " + at.phase + ", not waiting or blocked"))
 
@@ -153,14 +159,14 @@ word _busy(problem: Error) -> Bool
     error.code(problem) == "file-lock" and error.detail(problem, "reason") == "busy"
 
 # Approve or send back. `answer` has the locks held while it works.
-word _owner(p: project.Project, home: String, key: String, verdict: String, words: String, answer: (String, agent.State, agent.Item, saved.Progress) -> Result<Unit, Error>) -> Unit
+word _owner(p: project.Project, home: String, key: String, verdict: String, words: String, stop-ok: Bool, answer: (String, agent.State, agent.Item, saved.Progress) -> Result<Unit, Error>) -> Unit
     let state = saved.state(home) try
     let item = saved.one(state.items, key) try
     let ticket = saved.folder(home, item.id)
     if not saved.begun(ticket)
         return err(error.new("ticket", item.words + " has not started yet"))
     let at = saved.progress(ticket) try
-    _answerable(home, item, at) try
+    _answerable(home, item, at, stop-ok) try
     if at.phase == "waiting" and building.answered(ticket, at)
         return err(error.new("ticket", "round " + at.round + " of " + item.words + " was already answered"))
     let lock = file.lock(home + "/state.lock", false, false) catch problem
@@ -177,7 +183,7 @@ word _owner(p: project.Project, home: String, key: String, verdict: String, word
     let fresh = saved.state(home) try
     let found = saved.one(fresh.items, key) try
     let now = saved.progress(ticket) try
-    _answerable(home, found, now) try
+    _answerable(home, found, now, stop-ok) try
     answer(ticket, fresh, found, now) try
 
 # The checks the owner's own commit has to pass. Files they leave behind are
@@ -204,9 +210,10 @@ word _approve(p: project.Project, home: String, ticket: String, state: agent.Sta
     let base = building.on-its-base(p, ticket, planned) try
     let tree = saved.tree(ticket) try
     let head = checkout.git-output(tree.folder, ["rev-parse", "HEAD"]) try
-    if at.phase == "blocked" and head == base
+    let stopped = _stopped-at-a-limit(at)
+    if (at.phase == "blocked" or stopped) and head == base
         return err(error.new("ticket", "cannot approve " + item.words + ": no commit on " + tree.branch))
-    if head != at.start or at.phase == "blocked"
+    if head != at.start or at.phase == "blocked" or stopped
         _owner-checks(p, home, ticket, item, at, tree) try
         _clean-tree(tree, item) try
         if checkout.git-output(tree.folder, ["rev-parse", "HEAD"]) try != head
@@ -231,7 +238,7 @@ word _approve(p: project.Project, home: String, ticket: String, state: agent.Sta
 word approve(p: project.Project, home: String, args: List<String>) -> Unit
     if list.length(args) != 1
         return err(error.new("usage", "expected approve <ticket>"))
-    _owner(p, home, args[0], "approve", "Approved by owner.\nverdict: approve", _approve(p, home, _, _, _, _)) try
+    _owner(p, home, args[0], "approve", "Approved by owner.\nverdict: approve", true, _approve(p, home, _, _, _, _)) try
 
 ## Try a built ticket: the trier named in the project file uses the change in a
 ## copy of the worktree and keeps what it saw. The ticket stays waiting, the
@@ -325,7 +332,7 @@ word change(p: project.Project, home: String, args: List<String>) -> Unit
     if words == ""
         return err(error.new("ticket", "expected words to send back"))
     let findings = words + "\nverdict: changes needed"
-    _owner(p, home, args[0], "changes needed", findings, _send-back(p, home, findings, kind == "--new-instructions", _, _, _, _)) try
+    _owner(p, home, args[0], "changes needed", findings, false, _send-back(p, home, findings, kind == "--new-instructions", _, _, _, _)) try
 
 # What the trier found: all of it, or the numbers the owner named.
 word _findings(home: String, args: List<String>) -> String

@@ -587,6 +587,84 @@ word test-owner-step-limit()
     check.equal(job.attempts, 4)
     check.equal(file.read(root + "/trees/ticket-497/part") try, "part\npart\npart\n")
 
+## An owner may approve a hand-finished ticket stopped by its turn limit.
+word test-approve-limit-hand-finished()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "part\npart\npart\nbuild") try
+    let path = root + "/project.md"
+    file.write(text.replace(file.read(path) try, "reviewer: me", "reviewer: me\nbuilder-step-limit: 2"), path) try
+    _call(root, ["tell", "497"]) try
+    let first = _try(root, ["run"]) try
+    check.not-equal(first.exit-code, 0)
+    check.true(text.contains(first.stderr, "the builder used the 2 turns of one go"), first.stderr)
+    check.true(text.contains(_call(root, ["status"]) try, "stopped at a limit"))
+    let changed = _try(root, ["change", "497", "go on"]) try
+    check.equal(changed.exit-code, 1)
+    check.true(text.contains(changed.stderr, "497 is at build, not waiting or blocked"), changed.stderr)
+    let tree = root + "/trees/ticket-497"
+    file.write("mended\n", tree + "/source") try
+    _sh(["git", "add", "-A"], tree) try
+    _sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "-m", "hand fix"], tree) try
+    let output = _call(root, ["approve", "497"]) try
+    check.true(text.contains(output, "approved 497 at "), output)
+    check.equal((_items(root) try)[0].status, "done")
+    check.equal(_sh(["git", "rev-list", "--count", "main..ticket-497"], tree) try, "1")
+
+## A limit stopped ticket with no owner commit cannot be approved.
+word test-approve-limit-no-commit()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "part\npart\npart\nbuild") try
+    file.write(text.replace(file.read(root + "/project.md") try, "reviewer: me", "reviewer: me\nbuilder-step-limit: 2"), root + "/project.md") try
+    _call(root, ["tell", "497"]) try
+    _try(root, ["run"]) try
+    let ran = _try(root, ["approve", "497"]) try
+    check.equal(ran.exit-code, 1)
+    check.true(text.contains(ran.stderr, "no commit on ticket-497"), ran.stderr)
+    check.equal((_items(root) try)[0].status, "next")
+
+## A limit stopped ticket keeps refusing a hand commit with tracked edits.
+word test-approve-limit-dirty()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "part\npart\npart\nbuild") try
+    file.write(text.replace(file.read(root + "/project.md") try, "reviewer: me", "reviewer: me\nbuilder-step-limit: 2"), root + "/project.md") try
+    _call(root, ["tell", "497"]) try
+    _try(root, ["run"]) try
+    let tree = root + "/trees/ticket-497"
+    file.write("mended\n", tree + "/source") try
+    _sh(["git", "add", "source"], tree) try
+    _sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "-m", "hand fix"], tree) try
+    file.write("uncommitted\n", tree + "/source") try
+    let ran = _try(root, ["approve", "497"]) try
+    check.equal(ran.exit-code, 1)
+    check.true(text.contains(ran.stderr, "tracked file has a change"), ran.stderr)
+    check.equal((_items(root) try)[0].status, "next")
+
+## A failed owner check leaves the limit stop in place and is tried again.
+word test-approve-limit-check-fails()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "part\npart\npart\nbuild") try
+    file.write(text.replace(file.read(root + "/project.md") try, "reviewer: me", "reviewer: me\nbuilder-step-limit: 2"), root + "/project.md") try
+    _call(root, ["tell", "497"]) try
+    _try(root, ["run"]) try
+    let tree = root + "/trees/ticket-497"
+    file.write("mended\n", tree + "/source") try
+    _sh(["git", "add", "source"], tree) try
+    _sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "-m", "hand fix"], tree) try
+    file.write("#!/bin/sh\necho fail-output\nexit 1\n", tree + "/fail.sh") try
+    let progress = root + "/home/tickets/1/progress.json"
+    file.write(text.replace(file.read(progress) try, "test -f cache", "sh fail.sh"), progress) try
+    let ran = _try(root, ["approve", "497"]) try
+    check.equal(ran.exit-code, 1)
+    check.true(text.contains(ran.stderr, "checks failed"), ran.stderr)
+    check.true(text.contains(ran.stderr, "fail-output"), ran.stderr)
+    check.equal((_items(root) try)[0].status, "next")
+    let again = _try(root, ["approve", "497"]) try
+    check.true(text.contains(again.stderr, "checks failed"), again.stderr)
+
 ## A run killed when the job had stopped and the ticket did not know it yet
 ## goes on the same way.
 word test-owner-step-limit-killed()

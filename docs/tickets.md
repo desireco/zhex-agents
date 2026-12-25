@@ -108,7 +108,7 @@ The text of the project file is given to the builder for every ticket. The check
 | board-done | owner | Done | Board column for a landed ticket whose issue is closed. | Done |
 | board-open | owner | 2 | Most open tickets this project may have before it takes no more. | 2 |
 
-A ticket that stops at a limit is not blocked: it stays where it is, `ticket` shows `stopped at a limit` with the reason and the time the window starts again, and `ticket run` goes on when there is room again. A builder that used its `builder-step-limit` turns, five without it, stops the same way, and the next `ticket run` goes on with the work as it is in the worktree. When it was a check that kept failing, the ticket is blocked, as going on would not help. The review's own turns are written to the usage file, and their dollars count in what `ticket` shows.
+A ticket that stops at a limit is not blocked: it stays where it is, `ticket` shows `stopped at a limit` with the reason and the time the window starts again, and `ticket run` goes on when there is room again. A builder that used its `builder-step-limit` turns, five without it, stops the same way, and the next `ticket run` goes on with the work as it is in the worktree. You can also finish such a ticket by hand: commit in its worktree and `ticket approve` takes the commit, checks first, as it does for a blocked one. When it was a check that kept failing, the ticket is blocked, as going on would not help. The review's own turns are written to the usage file, and their dollars count in what `ticket` shows.
 
 ## The board
 
@@ -227,9 +227,9 @@ The commands take the number or the Markdown file name you gave `tell`, and the 
 
 `show` and `status` answer at once while a run is going: they only read files that are replaced whole. `approve` and `change` write the answer to the round's `result.json` first, which works during a run too. When no run holds the folder, they take the answer in at once. When one does, they say the answer is saved and that the next `run` takes it up. Only `change` for a `blocked` ticket has to wait for the run: it says so and changes nothing.
 
-You can answer a ticket that waits, one that is blocked, and one whose landing stopped.
+You can answer a ticket that waits, one that is blocked, one that a limit stopped with `ticket approve`, and one whose landing stopped.
 
-`approve` says that the commit the branch is at now is good, prints it, and finishes the item as `done`. When that is not the commit that was built and checked, because you mended something yourself and committed it, the checks of the project run on it first. It is refused when a check fails, when a tracked file has a change that is not committed, or when a blocked ticket has no commit.
+`approve` says that the commit the branch is at now is good, prints it, and finishes the item as `done`. When that is not the commit that was built and checked, because you mended something yourself and committed it, the checks of the project run on it first. It is refused when a check fails, when a tracked file has a change that is not committed, or when a blocked ticket, or one a limit stopped, has no commit on its branch.
 
 `change` sends the words, or the text of `--file <path>`, to the builder in its own conversation, and the next `run` builds the next round from the commit the branch is at now. A ticket that failed before its first build goes on at the step that failed. It does so past the last round too: `rounds` limits how often agents review each other, not you. A blocked ticket commits what the builder left in the worktree when it stopped before taking the words, so you do not have to commit it; a tracked change the builder did not leave is still refused. Files the checks made stay out of that commit and in the worktree. For any other ticket, a tracked file with a change that is not committed refuses it.
 
