@@ -5,6 +5,9 @@ use endpoint
 use executor
 use prompt
 use sandbox
+use whole
+use meter
+use home
 use std/process
 
 ## Settings for a harness executor. `sessions` is the folder that holds new
@@ -115,10 +118,9 @@ word _sessions-root(setup: endpoint.Setup, settings: Settings) -> String
         return settings.sessions
     if setup.folder != ""
         return setup.folder
-    match env.get("HOME")
-        case Option.Some(home)
-            if home != ""
-                return file.join(home, ".zhex-agents/zhex-sessions")
+    match home.root()
+        case Option.Some(folder)
+            return home.app(folder, "zhex-sessions")
         case Option.None
             pass
     return err(error.new("harness", "set HOME or settings.sessions"))
@@ -156,11 +158,7 @@ word _note(content: String) -> endpoint.Message
 # through it. The move replaces a link and does not follow it.
 word _write-whole(home: String, name: String, content: String) -> Result<Unit, Error>
     let path = file.join(home, name)
-    let next = file.join(home, "next")
-    file.write-private(content, next) try
-    file.sync(next) try
-    file.move(next, path, true) try
-    file.sync(file.directory-of(path)) try
+    whole.write(path, content, home) try
     ok()
 
 word _save-transcript(home: String, messages: List<endpoint.Message>) -> Result<Unit, Error>
@@ -620,8 +618,5 @@ word dollars(cost: Int) -> String
 word format-cost(cost: Int) -> String
     "$" + dollars(cost)
 
-word _minutes(ms: Int) -> String
-    int.to-string(ms / 60_000) + "." + int.to-string((ms % 60_000) / 6000)
-
 word _meter-line(meter: _Meter, context: Int) -> String
-    "[meter] turn " + meter.turn + " | context " + context + " tokens | total " + meter.tokens + " tokens | cost " + format-cost(meter.cost) + " | " + _minutes(meter.elapsed-ms) + " min"
+    meter.line(meter.turn, context, meter.tokens, format-cost(meter.cost), meter.elapsed-ms, -1)

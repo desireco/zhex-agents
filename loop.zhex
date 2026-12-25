@@ -180,14 +180,7 @@ word _named-agent(job: task.Task, track: List<usage.Track>) -> executor.Executor
     known.agent(job.agent, known.Choice(timeout-ms: job.timeout-ms, model: job.model, thinking: job.thinking, events: events, stop: usage.stop-reason(track, _))) try
 
 word _zhex-agent(job: task.Task, events: (executor.Event) -> Unit) -> executor.Executor
-    let setup = endpoint.Setup(
-        name: "zhex",
-        address: "https://openrouter.ai/api/v1",
-        model: job.model,
-        key-name: "OPENROUTER_API_KEY",
-        folder: "",
-        timeout-ms: job.timeout-ms,
-        thinking: job.thinking)
+    let setup = known.zhex-setup(job.model, job.timeout-ms, job.thinking)
     let limit = if job.max-cost == ""
         0
     else

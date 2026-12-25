@@ -6,6 +6,8 @@ use executor
 use harness
 use known
 use task
+use home
+use args
 
 ## The limits a task sets, in whole billionths of a dollar and whole percent.
 ## 0 is no limit.
@@ -165,7 +167,7 @@ word changes(track: List<Track>) -> Map<String, String>
 word _agent-label(agent: String) -> String
     if agent == "zhex" or list.contains(known.names(), agent)
         return agent
-    let words = [part for part in text.split(agent, " ") if part != ""]
+    let words = args.words(agent)
     if list.length(words) == 0
         return "command"
     if list.length(words) >= 3 and file.base(words[0]) == "zhex" and words[1] == "run"
@@ -182,10 +184,9 @@ word _dir() -> Result<String, Error>
                 return ok(text.trim(value))
         case Option.None
             pass
-    match env.get("HOME")
-        case Option.Some(home)
-            if home != ""
-                return ok(file.join(home, ".zhex-agents"))
+    match home.root()
+        case Option.Some(folder)
+            return ok(home.base(folder))
         case Option.None
             pass
     err(error.new("usage-home", "set HOME or ZHEX_USAGE_DIR for usage records"))
@@ -268,9 +269,9 @@ type _Line = record
 # `age` is how long ago the turn ended.
 word _read-line(line: String, now: Instant) -> _Line
     let doc = json.parse(line) catch problem
-        return _Line("", "", 0, 0, false, "", "")
+        return _Line(agent: "", model: "", age: 0, cost: 0, have-cost: false, plan: "", resets: "")
     let when = instant.parse(json.text(doc, "time") catch "") catch problem
-        return _Line("", "", 0, 0, false, "", "")
+        return _Line(agent: "", model: "", age: 0, cost: 0, have-cost: false, plan: "", resets: "")
     let raw-cost = json.text(doc, "cost") catch ""
     let have-cost = raw-cost != "" and raw-cost != "not reported"
     let plan = json.text(doc, "plan") catch ""
@@ -288,7 +289,7 @@ word _read-line(line: String, now: Instant) -> _Line
         _dollars(raw-cost)
     else
         0
-    _Line(agent, model, duration.to-milliseconds(duration.between(when, now)), cost, have-cost, shown-plan, json.text(doc, "resets") catch "")
+    _Line(agent: agent, model: model, age: duration.to-milliseconds(duration.between(when, now)), cost: cost, have-cost: have-cost, plan: shown-plan, resets: json.text(doc, "resets") catch "")
 
 word _turns(count: Int) -> String
     if count == 1

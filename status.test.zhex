@@ -2,14 +2,7 @@ use agent
 use status
 use std/process
 
-word _sh(argv: List<String>) -> String
-    let ran = process.run(argv) try
-    check.equal(ran.exit-code, 0, ran.stderr)
-    text.trim(ran.stdout)
-
-word _clean(root: String) -> Unit
-    file.delete-tree(root) catch problem
-        console.err(error.message(problem))
+use test-support
 
 word _state(home: String, items: List<agent.Item>) -> Unit
     file.make-folder(home, true) try
@@ -41,8 +34,8 @@ word _only(home: String, all: Bool = true) -> status.Row
 
 ## Waiting to start is an item not yet begun, and an inbox ticket too.
 word test-waiting-to-start()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.sh(["mktemp", "-d"]) try
+    defer test-support.clean(root)
     let home = root + "/home"
     file.make-folder(root + "/notes", true) try
     file.write("# Wait here\nbody", root + "/notes/470.md") try
@@ -60,8 +53,8 @@ word test-waiting-to-start()
 
 ## The runner's phases, read while a run holds the folder.
 word test-running-states()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.sh(["mktemp", "-d"]) try
+    defer test-support.clean(root)
     # Preparing.
     let prep = root + "/prep"
     _state(prep, [agent.Item(1, "471")]) try
@@ -100,8 +93,8 @@ word test-running-states()
 
 ## Waiting for you, blocked, done and stopped.
 word test-other-states()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.sh(["mktemp", "-d"]) try
+    defer test-support.clean(root)
     let wait = root + "/wait"
     _state(wait, [agent.Item(1, "480", "waiting", "report")]) try
     let since = instant.to-string(instant.now())
@@ -125,7 +118,7 @@ word test-other-states()
     check.equal(finished.state, "done")
     check.equal(finished.cost, "$0.93")
     # Finished work older than two days is hidden unless --all.
-    _sh(["touch", "-d", "3 days ago", "--", done-progress]) try
+    test-support.sh(["touch", "-d", "3 days ago", "--", done-progress]) try
     check.equal(list.length(status.rows-at(done, "p", false)), 0)
     check.equal(list.length(status.rows-at(done, "p", true)), 1)
     # A ticket in the middle of its work with no run is stopped.
@@ -196,8 +189,8 @@ word test-json-document()
 
 ## Newer tickets come first.
 word test-newest-first()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.sh(["mktemp", "-d"]) try
+    defer test-support.clean(root)
     let home = root + "/home"
     _state(home, [agent.Item(1, "490"), agent.Item(2, "491")]) try
     let rows = status.rows-at(home, "p", true)

@@ -1,6 +1,7 @@
 use agent
 use inbox
 use project
+use home
 use task
 
 word _bad(message: String) -> Error
@@ -8,10 +9,9 @@ word _bad(message: String) -> Error
 
 ## The folder that holds named project files and their homes.
 word root() -> Result<String, Error>
-    match env.get("HOME")
-        case Option.Some(home)
-            if home != ""
-                return ok(file.join(home, ".zhex-agents/projects"))
+    match home.root()
+        case Option.Some(folder)
+            return ok(home.app(folder, "projects"))
         case Option.None
             pass
     err(_bad("set HOME to use named projects"))

@@ -1,0 +1,4 @@
+use meter
+
+word test-meter-line()
+    check.equal(meter.line(2, 8, 12, "0.1", 60_000, -1), "[meter] turn 2 | context 8 tokens | total 12 tokens | cost 0.1 | 1.0 min")

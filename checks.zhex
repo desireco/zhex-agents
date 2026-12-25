@@ -2,6 +2,8 @@
 # agent calls done really is.
 
 use sandbox
+use home
+use args
 use std/process
 
 ## What running the conditions gave. `passed` is true when all of them passed.
@@ -98,10 +100,9 @@ word _environment(rules: Rules) -> Map<String, String>
     sandbox.environment("", [], _go-cache(rules.writable))
 
 word _home() -> String
-    match env.get("HOME")
-        case Option.Some(home)
-            if home != ""
-                return home
+    match home.root()
+        case Option.Some(folder)
+            return folder
         case Option.None
             pass
     ""
@@ -120,20 +121,19 @@ word _run(commands: List<String>, folder: String, timeout-ms: Int, run: _Run) ->
     let summary: List<String> = []
     for command in commands
         console.err("check: " + command)
-        let parts = [part for part in text.split(command, " ") if part != ""]
-        let argv = _argv(run, parts)
+        let argv = _argv(run, args.words(command))
         let options = _options(folder, timeout-ms, run)
         let result = process.run(argv, options) catch problem
             if error.code(problem) == "cancelled"
                 return err(problem)
             let fault = _mark("`" + command + "` could not run: " + error.message(problem), run)
             list.append(summary, fault)
-            return Verdict(false, fault, "", "", text.join(summary, "\n"))
+            return Verdict(passed: false, fault: fault, failed: "", output: "", summary: text.join(summary, "\n"))
         let missing = _exec-missing(result, run)
         if missing != ""
             let fault = _mark("`" + command + "` could not run: " + missing, run)
             list.append(summary, fault)
-            return Verdict(false, fault, "", "", text.join(summary, "\n"))
+            return Verdict(passed: false, fault: fault, failed: "", output: "", summary: text.join(summary, "\n"))
         if result.timed-out or result.exit-code != 0
             let how = if result.timed-out
                 "`" + command + "` ran longer than " + timeout-ms + " ms"
@@ -143,9 +143,9 @@ word _run(commands: List<String>, folder: String, timeout-ms: Int, run: _Run) ->
             let output = text.trim(result.stdout)
             let end = text.slice(output, text.length(output) - _output-limit)
             list.append(summary, marked + "\n" + end)
-            return Verdict(false, "", marked, end, text.join(summary, "\n"))
+            return Verdict(passed: false, fault: "", failed: marked, output: end, summary: text.join(summary, "\n"))
         list.append(summary, _mark("`" + command + "` passed", run))
-    Verdict(true, "", "", "", text.join(summary, "\n"))
+    Verdict(passed: true, fault: "", failed: "", output: "", summary: text.join(summary, "\n"))
 
 word _argv(run: _Run, parts: List<String>) -> List<String>
     match run.box

@@ -2,22 +2,15 @@ use choose
 use inbox
 use std/process
 
-word _sh(argv: List<String>) -> String
-    let ran = process.run(argv) try
-    check.equal(ran.exit-code, 0, ran.stderr)
-    text.trim(ran.stdout)
-
-word _clean(root: String) -> Unit
-    file.delete-tree(root) catch problem
-        console.err(error.message(problem))
+use test-support
 
 word _project(repo: String, trees: String) -> String
     "---\nrepository: " + repo + "\nbase: main\nworktrees: " + trees + "\nbuilder: codex\nreviewer: opencode\n---\nKeep this.\n\n## Done when\n- true\n"
 
 ## Add checks the name and the file, and lists named projects.
 word test-add-and-names()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.sh(["mktemp", "-d"]) try
+    defer test-support.clean(root)
     let projects = root + "/projects"
     file.write(_project("/work/repo", "/work/trees"), root + "/project.md") try
     choose.add-at(projects, "alpha_1-2", root + "/project.md") try
@@ -51,8 +44,8 @@ word _two(root: String) -> Unit
 
 ## The only project with the ticket, then the folder, then the only project.
 word test-pick-rules()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.sh(["mktemp", "-d"]) try
+    defer test-support.clean(root)
     _two(root) try
     let projects = root + "/projects"
     inbox.tell(projects + "/alpha", "11") try
@@ -75,8 +68,8 @@ word test-pick-rules()
 
 ## When the choice is still open, name the choices and the command to type.
 word test-pick-open()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.sh(["mktemp", "-d"]) try
+    defer test-support.clean(root)
     _two(root) try
     let projects = root + "/projects"
     let missing = choose.pick-ticket-at(projects, "show", "88", root) catch problem
@@ -99,8 +92,8 @@ word test-pick-open()
 
 ## A folder in one project's worktree picks it for a command without a ticket.
 word test-pick-one-folder()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.sh(["mktemp", "-d"]) try
+    defer test-support.clean(root)
     _two(root) try
     let projects = root + "/projects"
     file.make-folder(root + "/a/trees/ticket-3", true) try

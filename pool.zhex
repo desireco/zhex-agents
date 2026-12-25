@@ -2,6 +2,8 @@
 # keep same-worktree tasks apart, and collect their status at the end.
 
 use task
+use poll
+use args
 use std/process
 
 ## One task file chosen for a run, with its worktree top folder.
@@ -15,13 +17,6 @@ type Item = record
 type _Running = record
     item: Item
     child: Proc
-
-type _Poll = choice
-    Line(value: String)
-    Idle
-    Ended
-    Cancelled
-    Failed(message: String)
 
 type _Shown = record
     status: String
@@ -38,7 +33,7 @@ word runner(command: List<String>) -> List<String>
         return command
     match env.get("RUNNER")
         case Option.Some(value)
-            let parts = [part for part in text.split(value, " ") if part != ""]
+            let parts = args.words(value)
             if list.length(parts) == 0
                 _default-runner()
             else
@@ -138,18 +133,8 @@ word _problem(problem: Error) -> String
     else
         error.code(problem) + " (" + reason + "): " + error.message(problem)
 
-word _poll(running: _Running) -> _Poll
-    let got = proc.read-line(running.child, _poll-ms) catch problem
-        if error.code(problem) == "cancelled"
-            return _Poll.Cancelled
-        if error.detail(problem, "reason") == "timeout"
-            return _Poll.Idle
-        return _Poll.Failed(_problem(problem))
-    match got
-        case Option.Some(line)
-            _Poll.Line(line)
-        case Option.None
-            _Poll.Ended
+word _poll(running: _Running) -> poll.Read
+    poll.read(running.child, _poll-ms)
 
 word _same-tree(a: String, b: String, machine: String) -> Bool
     if a == b
@@ -247,20 +232,20 @@ word schedule(items: List<Item>, runner: List<String>, jobs: Int, show: Bool = f
         while i < list.length(running)
             let r = running[i]
             match _poll(r)
-                case _Poll.Cancelled
+                case poll.Read.Cancelled
                     stop = true
                     break
-                case _Poll.Failed(message)
+                case poll.Read.Failed(message)
                     proc.kill(r.child)
                     _append(r.item.path + ".log", message + "\n")
                     _show-end(r.item, show)
                     list.remove-at(running, i)
-                case _Poll.Line(value)
+                case poll.Read.Line(value)
                     _append(r.item.path + ".log", value + "\n")
                     i = i + 1
-                case _Poll.Idle
+                case poll.Read.Idle
                     i = i + 1
-                case _Poll.Ended
+                case poll.Read.Ended
                     if _end(r, show)
                         stop = true
                         break

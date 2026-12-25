@@ -1,0 +1,28 @@
+use std/process
+
+## What a child read did: line, wait, end, cancellation or another error.
+type Read = choice
+    Line(value: String)
+    Idle
+    Ended
+    Cancelled
+    Failed(message: String)
+
+## Read one child line with the shared timeout and cancellation handling.
+word read(child: Proc, timeout-ms: Int, line-limit: Int = 1_000_000) -> Read
+    let got = proc.read-line(child, timeout-ms, line-limit) catch problem
+        if error.code(problem) == "cancelled"
+            return Read.Cancelled
+        if error.detail(problem, "reason") == "timeout"
+            return Read.Idle
+        let detail = error.detail(problem, "reason")
+        let message = if detail == ""
+            error.message(problem)
+        else
+            error.code(problem) + " (" + detail + "): " + error.message(problem)
+        return Read.Failed(message)
+    match got
+        case Option.Some(line)
+            Read.Line(line)
+        case Option.None
+            Read.Ended

@@ -7,41 +7,20 @@ use executor
 use std/acp
 use std/process
 
-word zhex() -> String
-    match env.get("ZHEX")
-        case Option.Some(path)
-            path
-        case Option.None
-            "zhex"
-
-word sh(argv: List<String>, folder: String) -> String
-    let result = process.run(argv, process.ProcessOptions(workdir: folder)) try
-    if result.exit-code != 0
-        return err(error.new("setup", argv[0] + " failed: " + result.stderr))
-    text.trim(result.stdout)
-
-word repo() -> String
-    sh(["pwd"], ".") try
-
-word scratch() -> String
-    sh(["mktemp", "-d"], ".") try
-
-word clean(root: String) -> Unit
-    file.delete-tree(root) catch problem
-        console.err(error.message(problem))
+use test-support
 
 word start(root: String, program: String) -> acp.Client
     file.write(program, root + "/program.zhex") try
-    sh(["sh", repo() try + "/testdata/stage-editor.sh", root], ".") try
-    let client = acp.spawn([zhex(), "run", root + "/program.zhex", "serve", "-home", root + "/home"], root, "inherit", 10_000) try
+    test-support.sh(["sh", test-support.repo() try + "/testdata/stage-editor.sh", root], ".") try
+    let client = acp.spawn([test-support.zhex(), "run", root + "/program.zhex", "serve", "-home", root + "/home"], root, "inherit", 10_000) try
     acp.initialize(client, acp.client-capabilities()) catch problem
         acp.close(client)
         return err(problem)
     client
 
 word clerk(root: String) -> acp.Client
-    sh(["sh", repo() try + "/testdata/stage-editor.sh", root], ".") try
-    let client = acp.spawn(["env", "CLERK_SCRIPT=done", zhex(), "run", root + "/example.zhex", "serve", "-home", root + "/home"], root, "inherit", 10_000) try
+    test-support.sh(["sh", test-support.repo() try + "/testdata/stage-editor.sh", root], ".") try
+    let client = acp.spawn(["env", "CLERK_SCRIPT=done", test-support.zhex(), "run", root + "/example.zhex", "serve", "-home", root + "/home"], root, "inherit", 10_000) try
     acp.initialize(client, acp.client-capabilities()) catch problem
         acp.close(client)
         return err(problem)
@@ -53,7 +32,7 @@ word program-live() -> String
         "use live",
         "",
         "word main()",
-        "    let command = [\"" + zhex() + "\", \"run\", \"" + repo() try + "/testdata/scripted-agent.zhex\"]",
+        "    let command = [\"" + test-support.zhex() + "\", \"run\", \"" + test-support.repo() try + "/testdata/scripted-agent.zhex\"]",
         "    agent.start(agent.Agent(name: \"clerk\", executor: live.new(\"agent\", command, 10_000)))"
     ], "\n")
 
@@ -218,8 +197,8 @@ word saved(root: String, id: String) -> Json
 ## The served agent passes on the executor's model and thinking level, in its
 ## order, and keeps its other options hidden.
 word test-the-model-and-level-are-shown()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let client = start(root, program-live() try) try
     defer acp.close(client)
     let id = acp.new-session(client, root) try
@@ -242,8 +221,8 @@ word test-the-model-and-level-are-shown()
 ## Another model changes the thinking levels on offer, and the answer has the
 ## complete list.
 word test-a-model-change-changes-the-levels()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let client = start(root, program-live() try) try
     defer acp.close(client)
     let id = acp.new-session(client, root) try
@@ -267,8 +246,8 @@ word test-a-model-change-changes-the-levels()
 ## A choice is kept with the session, and there again when another process
 ## loads it.
 word test-a-choice-is-kept-over-a-load-by-another-process()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let program = program-models()
     let first = start(root, program) try
     let id = acp.new-session(first, root) try
@@ -294,8 +273,8 @@ word test-a-choice-is-kept-over-a-load-by-another-process()
 ## An unknown value is refused by the client and by the served agent, and
 ## nothing reaches the executor.
 word test-an-unknown-value-is-refused()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let client = start(root, program-models()) try
     defer acp.close(client)
     let id = acp.new-session(client, root) try
@@ -311,8 +290,8 @@ word test-an-unknown-value-is-refused()
 ## A kept model that is no longer offered gives way to the executor's own, and
 ## the agent says so once in the conversation.
 word test-a-kept-model-that-is-gone-is-said-once()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let first = start(root, program-models()) try
     let id = acp.new-session(first, root) try
     acp.set-config-option(first, id, "model", "m-two") try
@@ -340,8 +319,8 @@ word test-a-kept-model-that-is-gone-is-said-once()
 ## An executor that names no models gives one, Default, chosen already, and
 ## choosing it changes nothing.
 word test-no-models-named-gives-one-default()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let client = clerk(root) try
     defer acp.close(client)
     let id = acp.new-session(client, root) try
@@ -360,8 +339,8 @@ word test-no-models-named-gives-one-default()
 ## When the harness does not start, the session opens with Default alone and
 ## the first turn gives the error.
 word test-a-harness-that-does-not-start-opens-with-default()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let client = start(root, program-broken()) try
     defer acp.close(client)
     let id = acp.new-session(client, root) try
@@ -381,8 +360,8 @@ word test-a-harness-that-does-not-start-opens-with-default()
 ## Two sessions keep their own model and thinking level, and a new thread
 ## starts at the executor's own.
 word test-two-sessions-keep-different-models()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let client = start(root, program-models()) try
     defer acp.close(client)
     let one = acp.new-session(client, root) try
@@ -409,8 +388,8 @@ word test-two-sessions-keep-different-models()
 ## Learning the options starts the harness, the first turn uses it, and a
 ## later process opens the same conversation.
 word test-the-harness-is-opened-once-and-reused()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let program = program-counting()
     let first = start(root, program) try
     let id = acp.new-session(first, root) try
@@ -426,8 +405,8 @@ word test-the-harness-is-opened-once-and-reused()
 
 ## An agent with a fixed model can switch the choice off.
 word test-the-model-choice-can-be-switched-off()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let client = start(root, program-fixed()) try
     defer acp.close(client)
     let id = acp.new-session(client, root) try

@@ -1,0 +1,19 @@
+## Write a whole file privately, then move it into place.
+word write(path: String, contents: String, staging-folder: String = "") -> Unit
+    let next = prepare(path, contents, staging-folder) try
+    place(next, path) try
+
+## Write and sync a private new file in the chosen folder.
+word prepare(path: String, contents: String, staging-folder: String = "") -> String
+    let name = if staging-folder == ""
+        path + ".next"
+    else
+        file.join(staging-folder, file.base(path) + ".next")
+    file.write-private(contents, name) try
+    file.sync(name) try
+    name
+
+## Move a prepared file into place and sync its folder.
+word place(next: String, path: String) -> Unit
+    file.move(next, path, true) try
+    file.sync(file.directory-of(path)) try

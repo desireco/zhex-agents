@@ -1,4 +1,5 @@
 use checkout
+use copy-file
 use executor
 use project
 use std/process
@@ -62,18 +63,17 @@ type _Before = record
     index: String
 
 word _head(folder: String) -> String
-    checkout.git(folder, ["rev-parse", "HEAD"]) try
+    checkout.git-output(folder, ["rev-parse", "HEAD"]) try
 
 word _ref(folder: String) -> String
-    checkout.git(folder, ["rev-parse", "--symbolic-full-name", "HEAD"]) try
+    checkout.git-output(folder, ["rev-parse", "--symbolic-full-name", "HEAD"]) try
 
 word _admin(folder: String) -> String
-    checkout.git(folder, ["rev-parse", "--absolute-git-dir"]) try
+    checkout.git-output(folder, ["rev-parse", "--absolute-git-dir"]) try
 
 word _copy(source: String, target: String) -> Unit
-    let ran = process.run(["cp", "--", source, target]) try
-    if ran.exit-code != 0
-        return err(error.new("review", ran.stderr))
+    copy-file.copy(source, target, "review") try
+    ok()
 
 # Use a private index so new files are shown without staging them for the owner.
 word _change(before: _Before, home: String, base: String) -> String
@@ -83,7 +83,7 @@ word _change(before: _Before, home: String, base: String) -> String
     let index = home + "/diff-index"
     _copy(before.index, index) try
     if not text.contains(base, "..")
-        checkout.git(before.folder, ["add", "-A"], "", index) try
+        checkout.git-output(before.folder, ["add", "-A"], "", index) try
         list.append(args, "--cached")
     list.append-all(args, [base, "--"])
     let diff = checkout.run(before.folder, args, "", index, 100_000) try
@@ -118,7 +118,7 @@ word _snapshot(home: String, folder: String) -> _Before
             return err(error.new("review", "the worktree changed. Check " + home))
         return before
     let admin = _admin(folder) try
-    let before = _Before(folder, admin, _head(folder) try, _ref(folder) try, admin + "/index")
+    let before = _Before(folder: folder, admin: admin, head: _head(folder) try, ref: _ref(folder) try, index: admin + "/index")
     _copy(before.index, home + "/index") try
     _sync(home, folder, "save") try
     task.replace-file(path, json.encode(before) try) try
@@ -126,7 +126,7 @@ word _snapshot(home: String, folder: String) -> _Before
 
 # Git may refresh stat data when the reviewer reads status.
 word _staged(folder: String, index: String) -> String
-    checkout.git(folder, ["ls-files", "--stage", "-v", "-z"], "", index) try
+    checkout.git-output(folder, ["ls-files", "--stage", "-v", "-z"], "", index) try
 
 word _changed(home: String, before: _Before) -> Bool
     let folder = before.folder
@@ -142,11 +142,11 @@ word _restore(home: String, before: _Before) -> Unit
     if before.admin != _admin(folder) try
         return err(error.new("review", "repository changed during review. Check " + home))
     if before.ref == "HEAD"
-        checkout.git(folder, ["update-ref", "--no-deref", "HEAD", before.head]) try
+        checkout.git-output(folder, ["update-ref", "--no-deref", "HEAD", before.head]) try
     else
-        checkout.git(folder, ["update-ref", before.ref, before.head]) try
+        checkout.git-output(folder, ["update-ref", before.ref, before.head]) try
         if _ref(folder) try != before.ref
-            checkout.git(folder, ["symbolic-ref", "HEAD", before.ref]) try
+            checkout.git-output(folder, ["symbolic-ref", "HEAD", before.ref]) try
     _copy(home + "/index", before.index + ".review") try
     file.move(before.index + ".review", before.index, true) try
     _sync(home, folder, "restore") try

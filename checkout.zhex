@@ -1,6 +1,9 @@
 use project
+use git
 use std/process
 use task
+use copy-file
+use args
 
 ## Paths and the original base commit, fixed before creating the branch.
 type Tree = record
@@ -12,14 +15,10 @@ type Tree = record
 
 ## Run Git without interactive hooks or optional writes to the index.
 word run(folder: String, args: List<String>, input: String = "", index: String = "", limit: Int = 4_000_000) -> process.ProcessResult
-    let vars = {"GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
-    if index != ""
-        map.put(vars, "GIT_INDEX_FILE", index)
-    let argv = list.append-all(["git", "-c", "core.hooksPath=/dev/null"], args)
-    process.run(argv, process.ProcessOptions(workdir: folder, stdin: input, env: vars, max-bytes: limit)) try
+    git.command(folder, args, input, index, limit) try
 
 ## The output of a Git command that must succeed.
-word git(folder: String, args: List<String>, input: String = "", index: String = "") -> String
+word git-output(folder: String, args: List<String>, input: String = "", index: String = "") -> String
     let result = run(folder, args, input, index) try
     if result.exit-code != 0 or result.truncated
         return err(error.new("git", "git " + args[0] + " failed in " + folder + ": " + text.trim(result.stderr)))
@@ -28,8 +27,8 @@ word git(folder: String, args: List<String>, input: String = "", index: String =
 ## Resolve the base once, even when the branch moves during a review.
 word plan(p: project.Project, number: String) -> Tree
     let branch = "ticket-" + number
-    let base = git(p.repository, ["rev-parse", "--verify", "--end-of-options", p.base + "^{commit}"]) try
-    Tree(p.repository, branch, file.join(p.worktrees, branch), base, random.uuid() try)
+    let base = git-output(p.repository, ["rev-parse", "--verify", "--end-of-options", p.base + "^{commit}"]) try
+    Tree(repository: p.repository, branch: branch, folder: file.join(p.worktrees, branch), base: base, owner: random.uuid() try)
 
 ## What changed in the worktree, as porcelain entries separated by NUL: two
 ## status letters, a space, and the path.
@@ -125,17 +124,17 @@ word _branch(tree: Tree, create: Bool) -> Unit
     let tag = "ticket " + tree.owner
     let found = run(tree.repository, ["show-ref", "--verify", "--quiet", ref]) try
     if found.exit-code == 1 and create
-        git(tree.repository, ["update-ref", "--create-reflog", "-m", tag, ref, tree.base, ""]) try
+        git-output(tree.repository, ["update-ref", "--create-reflog", "-m", tag, ref, tree.base, ""]) try
         return
-    let log = git(tree.repository, ["reflog", "show", "--format=%gs", ref]) try
+    let log = git-output(tree.repository, ["reflog", "show", "--format=%gs", ref]) try
     if text.split(log, "\n")[-1] != tag
         return err(_foreign(tree.branch))
 
 word _admin(tree: Tree) -> String
     if task.worktree(tree.folder) try != tree.folder
         return err(_foreign(tree.folder))
-    let admin = git(tree.folder, ["rev-parse", "--absolute-git-dir"]) try
-    let common = git(tree.repository, ["rev-parse", "--path-format=absolute", "--git-common-dir"]) try
+    let admin = git-output(tree.folder, ["rev-parse", "--absolute-git-dir"]) try
+    let common = git-output(tree.repository, ["rev-parse", "--path-format=absolute", "--git-common-dir"]) try
     if file.directory-of(admin) != file.join(common, "worktrees") or text.trim(file.read(admin + "/gitdir") try) != tree.folder + "/.git"
         return err(_foreign(tree.folder))
     admin
@@ -146,7 +145,7 @@ word verify(tree: Tree, reviewing: Bool = false) -> Unit
     let admin = _admin(tree) try
     if (file.read(admin + "/ticket-owner") catch "") != tree.owner
         return err(_foreign(tree.folder))
-    if not reviewing and git(tree.folder, ["symbolic-ref", "HEAD"]) try != _ref(tree)
+    if not reviewing and git-output(tree.folder, ["symbolic-ref", "HEAD"]) try != _ref(tree)
         return err(_foreign(tree.branch))
 
 ## A locked worktree carries the id across a stop before the owner file is saved.
@@ -155,12 +154,12 @@ word create(tree: Tree) -> Unit
     let exists = list.contains(file.list(file.directory-of(tree.folder)) try, tree.branch)
     if not exists
         _branch(tree, true) try
-        git(tree.repository, ["worktree", "add", "--lock", "--reason", tree.owner, tree.folder, tree.branch]) try
+        git-output(tree.repository, ["worktree", "add", "--lock", "--reason", tree.owner, tree.folder, tree.branch]) try
     let admin = _admin(tree) catch problem
         return err(_foreign(tree.folder))
     if text.trim(file.read(admin + "/locked") catch "") == tree.owner
         file.write-private(tree.owner, admin + "/ticket-owner") try
-        git(tree.repository, ["worktree", "unlock", tree.folder]) try
+        git-output(tree.repository, ["worktree", "unlock", tree.folder]) try
     verify(tree) try
 
 ## Record successful preparation in the child, even if the caller was killed.
@@ -169,16 +168,15 @@ word prepare(tree: Tree, command: String, home: String) -> Unit
         return
     let once = "flag=$1; shift; test -f \"$flag\" || { \"$@\" && : > \"$flag\"; }"
     let argv = ["flock", home + "/prepare.lock", "sh", "-c", once, "prepare", home + "/prepared"]
-    list.append-all(argv, [part for part in text.split(command, " ") if part != ""])
+    list.append-all(argv, args.words(command))
     let ran = process.run(argv, process.ProcessOptions(workdir: tree.folder, timeout-ms: 1_800_000, merge-stderr: true)) try
     if ran.exit-code != 0
         return err(error.new("prepare", command + " failed: " + text.trim(ran.stdout)))
 
 # Copy a file, so a commit can stage into its own index.
 word _copy(source: String, target: String) -> Unit
-    let ran = process.run(["cp", "--", source, target]) try
-    if ran.exit-code != 0
-        return err(error.new("git", "cannot copy " + source + ": " + text.trim(ran.stderr)))
+    copy-file.copy(source, target, "git") try
+    ok()
 
 ## What a commit kept, and what the checks did that it left out.
 type Committed = record
@@ -223,17 +221,17 @@ word commit(tree: Tree, subject: String, dirty: String, made: String, scratch: S
             list.append(stage, path)
     if list.length(stage) > 0
         let nul = text.from-code-points([0])
-        git(tree.folder, ["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], text.join(stage, nul), index) try
+        git-output(tree.folder, ["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], text.join(stage, nul), index) try
     let diff = run(tree.folder, ["diff", "--cached", "--quiet", "--no-ext-diff"], "", index) try
     if diff.exit-code == 1
-        git(tree.folder, ["commit", "--no-gpg-sign", "--cleanup=verbatim", "-F", "-"], subject + "\n", index) try
+        git-output(tree.folder, ["commit", "--no-gpg-sign", "--cleanup=verbatim", "-F", "-"], subject + "\n", index) try
     elif diff.exit-code != 0
         return err(error.new("git", diff.stderr))
     # The worktree's own index follows HEAD; what was left out stays in the
     # worktree as it is.
-    git(tree.folder, ["reset", "-q"]) try
-    Committed(git(tree.folder, ["rev-parse", "HEAD"]) try, stray, changed)
+    git-output(tree.folder, ["reset", "-q"]) try
+    Committed(git-output(tree.folder, ["rev-parse", "HEAD"]) try, stray, changed)
 
 ## The files that changed between two commits, one name each.
 word files(folder: String, range: String) -> List<String>
-    _paths(git(folder, ["diff", "--name-only", "-z", "--no-ext-diff", range]) try)
+    _paths(git-output(folder, ["diff", "--name-only", "-z", "--no-ext-diff", range]) try)

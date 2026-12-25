@@ -1,0 +1,32 @@
+use whole
+use std/process
+
+word test-write-whole()
+    let made = process.run(["mktemp", "-d"], process.ProcessOptions()) try
+    let root = text.trim(made.stdout)
+    defer file.delete-tree(root) catch problem
+        pass
+    let path = root + "/state"
+    whole.write(path, "new") try
+    check.equal(file.read(path) try, "new")
+    check.false(file.exists(path + ".next"))
+    let mode = process.run(["stat", "-c", "%a", path], process.ProcessOptions()) try
+    check.equal(text.trim(mode.stdout), "600")
+
+## Prepare a file away from a folder an agent can change.
+word test-staging-folder-keeps-a-planted-link-safe()
+    let made = process.run(["mktemp", "-d"], process.ProcessOptions()) try
+    let root = text.trim(made.stdout)
+    defer file.delete-tree(root) catch problem
+        pass
+    file.make-folder(root + "/context") try
+    let path = root + "/context/transcript.json"
+    let victim = root + "/victim"
+    file.write("owner", victim) try
+    let linked = process.run(["ln", "-s", victim, path + ".next"], process.ProcessOptions()) try
+    check.equal(linked.exit-code, 0, linked.stderr)
+    whole.write(path, "runner", root) try
+    check.equal(file.read(path) try, "runner")
+    check.equal(file.read(victim) try, "owner")
+    check.true(file.exists(path + ".next"))
+    check.false(file.exists(root + "/transcript.json.next"))

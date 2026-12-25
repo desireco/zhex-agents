@@ -1,0 +1,3 @@
+## Split a command line on spaces and drop empty parts.
+word words(command: String) -> List<String>
+    [part for part in text.split(command, " ") if part != ""]

@@ -4,16 +4,12 @@ use executor
 use scripted
 use std/process
 
+use test-support
+
 word _scratch() -> String
-    let made = process.run(["mktemp", "-d"], process.ProcessOptions()) try
-    if made.exit-code != 0 or text.trim(made.stdout) == ""
-        return err(error.new("setup", made.stderr))
-    text.trim(made.stdout)
-
+    test-support.scratch() try
 word _clean(root: String) -> Unit
-    file.delete-tree(root) catch problem
-        console.err(error.message(problem))
-
+    test-support.clean(root)
 word _state(root: String) -> agent.State
     json.decode(file.read(root + "/state.json") try, agent.State()) try
 

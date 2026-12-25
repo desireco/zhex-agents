@@ -51,7 +51,7 @@ word read(root: String, name: String) -> Skill
     let description = _description(parts)
     if _field(parts, "name") != name or text.trim(description) == "" or text.length(description) > 1024 or parts.body == ""
         return err(error.new("skill-invalid", path + ": invalid SKILL.md"))
-    Skill(folder, name, description, parts.body)
+    Skill(folder: folder, name: name, description: description, body: parts.body)
 
 ## Give the executor a directory of skills without their bodies.
 word catalog(root: String, folders: Bool) -> String

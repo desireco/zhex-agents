@@ -1,11 +1,5 @@
-# Tests run turns, and every turn writes a line to the usage file. This keeps
-# those lines out of the owner's own file. It deletes nothing: the folder is
-# inside the one the test made and removes.
+use test-support
 
-## Keep the usage lines of this test in root, unless ZHEX_USAGE_DIR names a
-## folder already, as test.sh does.
+## Keep test usage records away from the owner's file.
 word keep-in(root: String) -> Unit
-    let settings = root + "/usage.env"
-    file.write("ZHEX_USAGE_DIR=" + root + "/usage\n", settings) try
-    env.load(settings) try
-    file.delete(settings) try
+    test-support.keep-in(root) try

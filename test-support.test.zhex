@@ -1,0 +1,17 @@
+use test-support
+
+word test-field-and-zhex()
+    check.true(test-support.zhex() != "")
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    file.write("status: next\n", root + "/task.md") try
+    check.equal(test-support.field(root + "/task.md", "status") try, "next")
+
+## Copy every program module and leave test files out.
+word test-copy-modules()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    test-support.copy-modules(root) try
+    check.true(file.exists(root + "/task.zhex"))
+    check.true(file.exists(root + "/test-support.zhex"))
+    check.false(file.exists(root + "/task.test.zhex"))

@@ -4,6 +4,7 @@ use known
 use remote
 use std/process
 use task
+use dotenv
 
 word _doctor-command(request: Bool) -> String
     let extra = if request
@@ -124,17 +125,12 @@ word _available(program: String, folder: String) -> Bool
 
 word _dotenv-has(name: String) -> Bool
     let raw = file.read(".env") catch ""
-    for line in text.split(raw, "\n")
-        let trimmed = text.trim(text.replace(line, "\r", ""))
-        if trimmed == "" or text.starts-with(trimmed, "#")
-            continue
-        let at = text.index-of(trimmed, "=")
-        if at <= 0
-            continue
-        let key = text.trim(text.slice(trimmed, 0, at))
-        if key == name and text.trim(text.slice(trimmed, at + 1)) != ""
-            return true
-    false
+    let values = dotenv.parse(raw)
+    match values[name]
+        case Option.Some(value)
+            value != ""
+        case Option.None
+            false
 
 word _has-key() -> Bool
     match env.get("OPENROUTER_API_KEY")

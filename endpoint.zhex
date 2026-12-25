@@ -3,6 +3,8 @@
 # carries tool calls without running them, and never edits files.
 
 use executor
+use dotenv
+use whole
 use std/http
 use std/sse
 
@@ -173,11 +175,7 @@ word _close(reason: String) -> Unit
     pass
 
 word _save(folder: String, path: String, messages: List<Message>) -> Result<Unit, Error>
-    let next = path + ".next"
-    file.write-private(json.encode(messages) try, next) try
-    file.sync(next) try
-    file.move(next, path, true) try
-    file.sync(folder) try
+    whole.write(path, json.encode(messages) try) try
     ok()
 
 # The key comes from the process environment, or else from .env, read here
@@ -202,27 +200,12 @@ word _key(setup: Setup) -> String
 
 word _dotenv(name: String) -> Option<String>
     let raw = file.read(".env") catch ""
-    for line in text.split(raw, "\n")
-        let trimmed = text.trim(text.replace(line, "\r", ""))
-        if trimmed == "" or text.starts-with(trimmed, "#")
-            continue
-        let at = text.index-of(trimmed, "=")
-        if at <= 0
-            continue
-        let key = text.trim(text.slice(trimmed, 0, at))
-        if key != name
-            continue
-        let value = text.trim(text.slice(trimmed, at + 1))
-        return Option.Some(_unquote(value))
-    Option.None
-
-word _unquote(value: String) -> String
-    if text.length(value) >= 2
-        let first = text.slice(value, 0, 1)
-        let last = text.slice(value, text.length(value) - 1)
-        if (first == "\"" and last == "\"") or (first == "'" and last == "'")
-            return text.slice(value, 1, text.length(value) - 1)
-    value
+    let values = dotenv.parse(raw)
+    match values[name]
+        case Option.Some(value)
+            Option.Some(value)
+        case Option.None
+            Option.None
 
 word _safe(value: String, key: String) -> String
     if key == ""
@@ -560,11 +543,11 @@ word _merge-tools(tools: List<_Tool>, parts: List<Json>) -> Unit
                     name
                 else
                     old.name + name
-                tools[i] = _Tool(index, kept-id, kept-name, old.arguments + arguments)
+                tools[i] = _Tool(index: index, id: kept-id, name: kept-name, arguments: old.arguments + arguments)
                 found = true
                 break
         if not found
-            list.append(tools, _Tool(index, id, name, arguments))
+            list.append(tools, _Tool(index: index, id: id, name: name, arguments: arguments))
 
 word _sorted-tools(tools: List<_Tool>) -> List<_Tool>
     let out: List<_Tool> = []

@@ -2,6 +2,8 @@
 # see, and the environment it gets without secrets.
 
 use std/process
+use secret
+use home
 
 ## Where and how one command is confined. `work` is the writable worktree,
 ## `temp` is bound at /tmp, and `placeholder` is an empty file that hides single
@@ -115,10 +117,9 @@ word _append-suffixes(paths: List<String>, home-dir: String) -> Unit
         list.append(paths, file.join(home-dir, suffix))
 
 word _append-home-hidden(paths: List<String>) -> Unit
-    match env.get("HOME")
+    match home.root()
         case Option.Some(home-dir)
-            if home-dir != ""
-                _append-suffixes(paths, home-dir)
+            _append-suffixes(paths, home-dir)
         case Option.None
             pass
 
@@ -140,13 +141,6 @@ word _hidden-args(argv: List<String>, box: Box) -> Unit
                 list.append(argv, box.placeholder)
                 list.append(argv, path)
 
-word _secret-name(name: String) -> Bool
-    let low = text.lower(name)
-    for part in ["key", "token", "secret", "password", "credential"]
-        if text.index-of(low, part) >= 0
-            return true
-    false
-
 word _socket-variable(name: String) -> Bool
     list.contains(["DBUS_SESSION_BUS_ADDRESS", "SSH_AUTH_SOCK", "DISPLAY", "WAYLAND_DISPLAY", "XDG_RUNTIME_DIR"], name)
 
@@ -155,7 +149,7 @@ word _removed-variable(name: String, key-name: String, keep-env: List<String>) -
         return true
     if _socket-variable(name)
         return true
-    _secret-name(name) and not list.contains(keep-env, name)
+    secret.name(name) and not list.contains(keep-env, name)
 
 ## The command's environment: the current one without key-name, socket
 ## variables, and secret-named variables except keep-env. XDG_CACHE_HOME points

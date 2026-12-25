@@ -2,19 +2,12 @@ use agent
 use inbox
 use std/process
 
-word _sh(argv: List<String>) -> String
-    let ran = process.run(argv) try
-    check.equal(ran.exit-code, 0, ran.stderr)
-    text.trim(ran.stdout)
-
-word _clean(root: String) -> Unit
-    file.delete-tree(root) catch problem
-        console.err(error.message(problem))
+use test-support
 
 ## Without a run the ticket goes into state at once.
 word test-tell-in-state()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.sh(["mktemp", "-d"]) try
+    defer test-support.clean(root)
     let home = root + "/home"
     inbox.tell(home, "463") try
     inbox.tell(home, "464") try
@@ -26,8 +19,8 @@ word test-tell-in-state()
 
 ## While a run holds the folder the ticket waits in inbox/<id>.json.
 word test-tell-in-inbox()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.sh(["mktemp", "-d"]) try
+    defer test-support.clean(root)
     let home = root + "/home"
     inbox.tell(home, "463") try
     let held = file.lock(home + "/state.lock", false, false) try
@@ -53,8 +46,8 @@ word test-tell-in-inbox()
 ## A state stop after the state is saved and before the inbox is cleared keeps
 ## one ticket, and a stop before the save takes the file up again.
 word test-taken-once()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.sh(["mktemp", "-d"]) try
+    defer test-support.clean(root)
     let home = root + "/home"
     file.make-folder(home + "/inbox", true) try
     file.write(json.encode(agent.Item(1, "463")) try, home + "/inbox/1.json") try

@@ -13,6 +13,7 @@ use endpoint
 use executor
 use harness
 use live
+use args
 
 word _known() -> Map<String, String>
     {
@@ -84,16 +85,20 @@ word agent(name: String, options: Choice = Choice()) -> executor.Executor
 word _zhex(options: Choice) -> executor.Executor
     if options.model == ""
         return err(error.new("task-invalid", "agent zhex needs a model"))
-    let setup = endpoint.Setup(
-        name: "zhex",
-        address: "https://openrouter.ai/api/v1",
-        model: options.model,
-        key-name: "OPENROUTER_API_KEY",
-        folder: "",
-        timeout-ms: options.timeout-ms,
-        thinking: options.thinking)
+    let setup = zhex-setup(options.model, options.timeout-ms, options.thinking)
     let settings = harness.Settings(turns: 1000, run-tokens: 0, max-cost: harness.cost("1.00"), events: options.events)
     harness.new(setup, settings)
 
+## The endpoint settings used by the zhex agent.
+word zhex-setup(model: String, timeout-ms: Int, thinking: String) -> endpoint.Setup
+    endpoint.Setup(
+        name: "zhex",
+        address: "https://openrouter.ai/api/v1",
+        model: model,
+        key-name: "OPENROUTER_API_KEY",
+        folder: "",
+        timeout-ms: timeout-ms,
+        thinking: thinking)
+
 word _words(command: String) -> List<String>
-    [part for part in text.split(command, " ") if part != ""]
+    args.words(command)

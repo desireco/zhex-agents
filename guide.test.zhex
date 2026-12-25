@@ -10,28 +10,13 @@ use task
 use ticket
 use std/process
 
-word _zhex() -> String
-    match env.get("ZHEX")
-        case Option.Some(path)
-            path
-        case Option.None
-            "zhex"
-
-word _scratch() -> String
-    let made = process.run(["mktemp", "-d"], process.ProcessOptions()) try
-    if made.exit-code != 0 or text.trim(made.stdout) == ""
-        return err(error.new("setup", made.stderr))
-    text.trim(made.stdout)
-
-word _clean(root: String) -> Unit
-    file.delete-tree(root) catch problem
-        console.err(error.message(problem))
+use test-support
 
 word _run(argv: List<String>, folder: String = ".", vars: Map<String, String> = {}) -> process.ProcessResult
     process.run(argv, process.ProcessOptions(workdir: folder, env: vars, timeout-ms: 20000)) try
 
 word _cli(file: String, args: List<String>, vars: Map<String, String>) -> process.ProcessResult
-    _run(list.append-all([_zhex(), "run", file], args), ".", vars) try
+    _run(list.append-all([test-support.zhex(), "run", file], args), ".", vars) try
 
 word _count(folder: String) -> Int
     let names: List<String> = file.list(folder) catch []
@@ -83,8 +68,8 @@ word _has-commands(page: String, name: String, commands: List<guide.Command>) ->
 
 ## The first page has the nine parts in order and names the longer pages.
 word test-order()
-    let root = _scratch() try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     file.make-folder(root + "/home", true) try
     let out = _cli("ticket.zhex", ["llm"], {"HOME": root + "/home"}) try
     check.equal(out.exit-code, 0, out.stderr)
@@ -109,8 +94,8 @@ word test-order()
 
 ## Every page of every program stays under its character limit.
 word test-length()
-    let root = _scratch() try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     file.make-folder(root + "/home", true) try
     let vars = {"HOME": root + "/home", "ZHEX_USAGE_DIR": root + "/usage"}
     for file in ["ticket.zhex", "runner.zhex", "chat.zhex", "example.zhex", "reviewer.zhex"]
@@ -125,8 +110,8 @@ word test-length()
 
 ## --llm works without a project or state and changes nothing.
 word test-no-state()
-    let root = _scratch() try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let home = root + "/home"
     file.make-folder(home, true) try
     let vars = {"HOME": home, "ZHEX_USAGE_DIR": root + "/usage"}
@@ -153,8 +138,8 @@ word test-no-state()
 
 ## A caller that names its home folder gets the page too, with the state of that folder.
 word test-given-home()
-    let root = _scratch() try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let home = root + "/mine"
     file.make-folder(home, true) try
     let state = agent.State(items: [agent.Item(1, "one", "next", "")])
@@ -177,8 +162,8 @@ word test-given-home()
 
 ## A damaged state is named and never printed, and ticket text or a reply never appears.
 word test-damaged-state()
-    let root = _scratch() try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let home = root + "/home"
     let projects = home + "/.zhex-agents/projects"
     file.make-folder(projects + "/demo", true) try
@@ -215,8 +200,8 @@ word test-damaged-state()
 
 ## status --json has a version, one ticket's fields, instant times and decimal dollars.
 word test-status-json()
-    let root = _scratch() try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let home = root + "/home"
     file.make-folder(home + "/tickets/1", true) try
     file.make-folder(home + "/jobs", true) try
@@ -276,8 +261,8 @@ word test-status-json()
 
 ## Every setting, command and method in a table is on its page, and no other command is.
 word test-tables-on-pages()
-    let root = _scratch() try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let home = root + "/home"
     file.make-folder(home, true) try
     let vars = {"HOME": home, "ZHEX_USAGE_DIR": root + "/usage"}
@@ -347,18 +332,18 @@ word test-tables-on-pages()
 
 ## An agent without a guide still answers with what the framework knows.
 word test-no-guide()
-    let root = _scratch() try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     file.make-folder(root + "/home", true) try
     let staged = _run(["sh", "testdata/stage-editor.sh", root]) try
     check.equal(staged.exit-code, 0, staged.stderr)
     file.write("use agent\nuse scripted\n\nword main()\n    agent.start(agent.Agent(name: \"plain\", executor: scripted.new([\"ok\"], [])))\n", root + "/program.zhex") try
     let vars = {"HOME": root + "/home"}
-    let first = _run([_zhex(), "run", root + "/program.zhex", "llm"], ".", vars) try
+    let first = _run([test-support.zhex(), "run", root + "/program.zhex", "llm"], ".", vars) try
     check.equal(first.exit-code, 0, first.stderr)
     for part in ["plain -- guide", "1. What it is for", "plain init", "plain tell", "plain run", "plain status --json", "plain serve", "No state yet for plain"]
         check.true(text.contains(first.stdout, part), part)
-    let serve-page = _run([_zhex(), "run", root + "/program.zhex", "llm", "serve"], ".", vars) try
+    let serve-page = _run([test-support.zhex(), "run", root + "/program.zhex", "llm", "serve"], ".", vars) try
     check.equal(serve-page.exit-code, 0, serve-page.stderr)
     for m in serve.methods()
         check.true(text.contains(serve-page.stdout, m.name), m.name)

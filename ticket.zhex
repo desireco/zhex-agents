@@ -289,7 +289,7 @@ word _build(context: agent.Context, item: agent.Item, work: _Work, at: _Progress
     job.run(context, item, work.build) try
 
 word _head(work: _Work) -> String
-    checkout.git(work.tree.folder, ["rev-parse", "HEAD"]) try
+    checkout.git-output(work.tree.folder, ["rev-parse", "HEAD"]) try
 
 # The task file that keeps what the reviewer of this ticket has used, over all
 # its rounds, beside the builder's job file.
@@ -647,13 +647,13 @@ word _share(size: Int, unit: Int) -> String
 ## A branch is merged when its commit is in the project's base, or its whole
 ## change is there already, as after a squash. When in doubt it is not.
 word _merged(tree: checkout.Tree, base: String) -> Bool
-    let head = checkout.git(tree.repository, ["rev-parse", "--verify", "refs/heads/" + tree.branch]) try
+    let head = checkout.git-output(tree.repository, ["rev-parse", "--verify", "refs/heads/" + tree.branch]) try
     let inside = checkout.run(tree.repository, ["merge-base", "--is-ancestor", head, base]) try
     if inside.exit-code == 0
         return true
     if inside.exit-code != 1
         return err(error.new("git", "cannot tell whether " + tree.branch + " is merged: " + text.trim(inside.stderr)))
-    let cherry = checkout.git(tree.repository, ["cherry", base, head]) try
+    let cherry = checkout.git-output(tree.repository, ["cherry", base, head]) try
     var applied = true
     for line in text.split(cherry, "\n")
         if text.starts-with(line, "+")
@@ -696,7 +696,7 @@ word _clean-command(p: project.Project, home: String, args: List<String>) -> Uni
     let claims: List<_Claim> = []
     let seen: List<String> = []
     let others: List<String> = []
-    let base = checkout.git(p.repository, ["rev-parse", "--verify", "--end-of-options", p.base + "^{commit}"]) try
+    let base = checkout.git-output(p.repository, ["rev-parse", "--verify", "--end-of-options", p.base + "^{commit}"]) try
     for item in state.items
         if item.status != "done"
             continue
@@ -790,8 +790,8 @@ word _clean-command(p: project.Project, home: String, args: List<String>) -> Uni
 
 word _check-head(tree: checkout.Tree, at: _Progress) -> Unit
     checkout.verify(tree, true) try
-    let head = checkout.git(tree.folder, ["rev-parse", "HEAD"]) try
-    let ref = checkout.git(tree.repository, ["rev-parse", "refs/heads/" + tree.branch]) try
+    let head = checkout.git-output(tree.folder, ["rev-parse", "HEAD"]) try
+    let ref = checkout.git-output(tree.repository, ["rev-parse", "refs/heads/" + tree.branch]) try
     if head != at.start or ref != at.start
         return err(error.new("ticket", "branch " + tree.branch + " changed since the build; expected " + at.start + ", found " + ref))
 
@@ -912,8 +912,8 @@ word _approve-stopped(p: project.Project, home: String, ticket: String, key: Str
         return err(error.new("ticket", "round " + now.round + " of " + found.words + " has passed"))
     let tree = _saved-tree(ticket) try
     checkout.verify(tree) try
-    let head = checkout.git(tree.folder, ["rev-parse", "HEAD"]) try
-    let ref = checkout.git(tree.repository, ["rev-parse", "refs/heads/" + tree.branch]) try
+    let head = checkout.git-output(tree.folder, ["rev-parse", "HEAD"]) try
+    let ref = checkout.git-output(tree.repository, ["rev-parse", "refs/heads/" + tree.branch]) try
     if head != ref
         return err(error.new("ticket", "branch " + tree.branch + " and worktree are not at the same commit"))
     let tracked = _tracked-changes(tree.folder) try

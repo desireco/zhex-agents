@@ -1,0 +1,6 @@
+## Read a field name from a frontmatter line, or empty for other lines.
+word name(line: String) -> String
+    let colon = text.index-of(line, ":")
+    if colon < 1 or text.starts-with(line, " ") or text.starts-with(line, "#") or text.starts-with(line, "-")
+        return ""
+    text.trim(text.slice(line, 0, colon))

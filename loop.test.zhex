@@ -6,48 +6,21 @@ use executor
 use loop
 use std/process
 use task
-use usage-for-tests
+use test-support
 
-word zhex() -> String
-    match env.get("ZHEX")
-        case Option.Some(path)
-            path
-        case Option.None
-            "zhex"
-
-word sh(argv: List<String>, folder: String) -> String
-    let result = process.run(argv, process.ProcessOptions(workdir: folder)) try
-    if result.exit-code != 0
-        return err(error.new("setup", argv[0] + " failed: " + result.stderr))
-    text.trim(result.stdout)
-
-# A new folder holding a repository in main/ and a linked worktree in work/.
-word scratch() -> String
-    let root = sh(["mktemp", "-d"], ".") try
+word scratch-loop() -> String
+    let root = test-support.scratch() try
     file.make-folder(root + "/main") try
-    sh(["git", "init", "-q"], root + "/main") try
-    sh(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "start"], root + "/main") try
-    sh(["git", "worktree", "add", "-q", "../work"], root + "/main") try
-    usage-for-tests.keep-in(root) try
+    test-support.sh(["git", "init", "-q"], root + "/main") try
+    test-support.sh(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "start"], root + "/main") try
+    test-support.sh(["git", "worktree", "add", "-q", "../work"], root + "/main") try
     root
-
-word clean(root: String) -> Unit
-    file.delete-tree(root) catch problem
-        console.err(error.message(problem))
-
-# Write a task whose agent follows script, and return the path of its file.
 word given(root: String, script: String, more: String = "", status: String = "next", ends: String = "\n## Done when\n\n- true\n") -> String
     let path = root + "/task.md"
-    let agent = zhex() + " run " + sh(["pwd"], ".") try + "/testdata/scripted-agent.zhex"
+    let agent = test-support.zhex() + " run " + test-support.sh(["pwd"], ".") try + "/testdata/scripted-agent.zhex"
     let head = "---\ntitle: Try\nstatus: " + status + "\nagent: " + agent + "\nworkdir: " + root + "/work\n" + more
     file.write(head + "---\n\nscript: " + script + "\n" + ends, path) try
     path
-
-word field(path: String, name: String) -> String
-    for line in text.split(file.read(path) try, "\n")
-        if text.starts-with(line, name + ":")
-            return text.trim(text.slice(line, text.length(name) + 1))
-    "(missing)"
 
 word _with-agent(path: String, agent: String) -> String
     let lines = [_agent-line(line, agent) for line in text.split(file.read(path) try, "\n")]
@@ -77,82 +50,82 @@ word expect-untouched(path: String, code: String) -> Result<Unit, Error>
 # The run must stop with code during its first turn and stay ready to go on.
 word expect-stopped(path: String, code: String) -> Result<Unit, Error>
     check.equal(code-of(path), code)
-    check.equal(field(path, "status") try, "building")
-    check.equal(field(path, "session") try, "scripted-1")
-    check.equal(field(path, "attempts") try, "(missing)")
+    check.equal(test-support.field(path, "status") try, "building")
+    check.equal(test-support.field(path, "session") try, "scripted-1")
+    check.equal(test-support.field(path, "attempts") try, "(missing)")
     ok()
 
 word test-two-turns-then-review()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "working on it, done") try
     check.equal((loop.run(path) try).status, "review")
-    check.equal(field(path, "status") try, "review")
-    check.equal(field(path, "session") try, "scripted-1")
-    check.equal(field(path, "attempts") try, "2")
-    check.equal(field(path, "reply") try, "\"done\"")
+    check.equal(test-support.field(path, "status") try, "review")
+    check.equal(test-support.field(path, "session") try, "scripted-1")
+    check.equal(test-support.field(path, "attempts") try, "2")
+    check.equal(test-support.field(path, "reply") try, "\"done\"")
     let heard = file.read(root + "/work/heard") try
     check.equal(heard, "script: working on it, done\nContinue the task. Its instruction has not changed.\n")
 
 word test-blocked-keeps-the-reason()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "blocked, done") try
     let outcome = loop.run(path) try
     check.equal(outcome.status, "blocked")
     check.equal(outcome.reason, "which key: old or \"new\"?")
-    check.equal(field(path, "reason") try, "\"which key: old or \\\"new\\\"?\"")
+    check.equal(test-support.field(path, "reason") try, "\"which key: old or \\\"new\\\"?\"")
     let answered = text.replace(file.read(path) try, "status: blocked", "status: next")
     file.write(answered, path) try
     check.equal((loop.run(path) try).status, "review")
-    check.equal(field(path, "reason") try, "")
-    check.equal(field(path, "attempts") try, "2")
+    check.equal(test-support.field(path, "reason") try, "")
+    check.equal(test-support.field(path, "attempts") try, "2")
 
 word test-one-conversation-per-run()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "a, b, done") try
-    let ran = process.run([zhex(), "run", "runner.zhex", path], process.ProcessOptions()) try
+    let ran = process.run([test-support.zhex(), "run", "runner.zhex", path], process.ProcessOptions()) try
     check.equal(ran.exit-code, 0)
-    check.equal(field(path, "status") try, "review")
-    check.equal(field(path, "attempts") try, "3")
+    check.equal(test-support.field(path, "status") try, "review")
+    check.equal(test-support.field(path, "attempts") try, "3")
     check.false(file.exists(root + "/work/loads"), "the run did not start the agent again for each turn")
 
 word test-step-limit()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "a, b, done", "step-limit: 2\n") try
     let outcome = loop.run(path) try
     check.equal(outcome.reason, "step limit")
-    check.equal(field(path, "status") try, "blocked")
-    check.equal(field(path, "attempts") try, "2")
+    check.equal(test-support.field(path, "status") try, "blocked")
+    check.equal(test-support.field(path, "attempts") try, "2")
 
 word test-done-on-the-last-step-is-review()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     check.equal((loop.run(given(root, "a, done", "step-limit: 2\n") try) try).status, "review")
 
 word test-corrected-done-goes-on()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "corrected, done") try
     loop.run(path) try
-    check.equal(field(path, "attempts") try, "2")
+    check.equal(test-support.field(path, "attempts") try, "2")
 
 word test-report-after-a-tool-call()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     check.equal((loop.run(given(root, "tool, blocked") try) try).status, "review")
 
 word test-other-statuses-are-untouched()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     for status in ["draft", "ready", "review", "done", "blocked"]
         expect-untouched(given(root, "done", "", status) try, "not-next") try
 
 word test-bad-setup-is-not-claimed()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     expect-untouched(given(root, "done", "permissions: always\n") try, "task-invalid") try
     expect-untouched(given(root, "done", "", "next") try |> _with-agent("codexx") try, "task-invalid") try
     let path = given(root, "done") try
@@ -163,8 +136,8 @@ word test-bad-setup-is-not-claimed()
     expect-untouched(path, "not-a-worktree") try
 
 word test-bad-model-or-level-is-not-claimed()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     expect-untouched(given(root, "done", "model: no-such-model\n") try, "model-unknown") try
     expect-untouched(given(root, "done", "model: local/tiny\nthinking: high\n") try, "thinking-unknown") try
     expect-untouched(given(root, "done", "model: no-such-model\n", "building") try, "model-unknown") try
@@ -172,194 +145,194 @@ word test-bad-model-or-level-is-not-claimed()
     expect-untouched(zhex-path, "task-invalid") try
 
 word test-model-and-thinking-reach-a-served-agent()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "done", "model: glm-latest\nthinking: high\n") try
-    let ran = process.run([zhex(), "run", "runner.zhex", path], process.ProcessOptions()) try
+    let ran = process.run([test-support.zhex(), "run", "runner.zhex", path], process.ProcessOptions()) try
     check.equal(ran.exit-code, 0, ran.stderr)
-    check.equal(field(path, "status") try, "review")
+    check.equal(test-support.field(path, "status") try, "review")
     check.true(text.index-of(ran.stderr, "nexus-fireworks/accounts/fireworks/routers/glm-latest") >= 0, ran.stderr)
     check.true(text.index-of(ran.stderr, "high") >= 0, ran.stderr)
 
 word test-second-run-is-refused()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "done") try
     let lock = file.lock(path + ".lock") try
     defer file.unlock(lock)
     expect-untouched(path, "file-lock") try
 
 word test-owner-edit-is-kept()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "owner-edits") try
     loop.run(path) try
-    check.equal(field(path, "title") try, "Edited")
-    check.equal(field(path, "status") try, "review")
+    check.equal(test-support.field(path, "title") try, "Edited")
+    check.equal(test-support.field(path, "status") try, "review")
 
 word test-owner-takes-it-back()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "owner-stops") try
     check.equal(code-of(path), "taken-back")
-    check.equal(field(path, "status") try, "ready")
-    check.equal(field(path, "attempts") try, "(missing)")
+    check.equal(test-support.field(path, "status") try, "ready")
+    check.equal(test-support.field(path, "attempts") try, "(missing)")
 
 word test-failed-turns-stop-the-run()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     expect-stopped(given(root, "crash, refuse") try, "acp-agent-exit") try
     expect-stopped(given(root, "crash, refuse") try, "turn-failed") try
 
 word test-agent-that-needs-a-sign-in()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "locked, done") try
     expect-stopped(path, "not-signed-in") try
     check.equal((loop.run(path) try).status, "review")
 
 word test-timeouts-stop-the-run()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     expect-stopped(given(root, "silent, chatter", "timeout-ms: 1000\n") try, "turn-timeout") try
     expect-stopped(given(root, "silent, chatter", "timeout-ms: 1000\n") try, "turn-timeout") try
 
 word test-missing-agent()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "done") try
     file.write(text.replace(file.read(path) try, "agent: ", "agent: no-such-agent-"), path) try
     check.equal(code-of(path), "process-spawn")
-    check.equal(field(path, "status") try, "building")
+    check.equal(test-support.field(path, "status") try, "building")
 
 word test-killed-run-is-continued()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "a, silent, done") try
-    let killed = process.run([zhex(), "run", "runner.zhex", path], process.ProcessOptions(timeout-ms: 3000)) try
+    let killed = process.run([test-support.zhex(), "run", "runner.zhex", path], process.ProcessOptions(timeout-ms: 3000)) try
     check.true(killed.timed-out)
-    check.equal(field(path, "status") try, "building")
-    check.equal(field(path, "attempts") try, "1")
+    check.equal(test-support.field(path, "status") try, "building")
+    check.equal(test-support.field(path, "attempts") try, "1")
     check.equal((loop.run(path) try).status, "review")
-    check.equal(field(path, "session") try, "scripted-1")
-    check.equal(field(path, "attempts") try, "2")
+    check.equal(test-support.field(path, "session") try, "scripted-1")
+    check.equal(test-support.field(path, "attempts") try, "2")
 
 ## Killed while the checks run: they run again, and the agent is not asked again.
 word test-killed-during-checks()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     file.write("test -f " + root + "/once && exit 0\ntouch " + root + "/once\nsleep 30\n", root + "/check") try
     let path = given(root, "done, blocked", "", "next", "\n## Done when\n\n- sh " + root + "/check\n") try
-    let killed = process.run([zhex(), "run", "runner.zhex", path], process.ProcessOptions(timeout-ms: 2500)) try
+    let killed = process.run([test-support.zhex(), "run", "runner.zhex", path], process.ProcessOptions(timeout-ms: 2500)) try
     check.true(killed.timed-out)
-    check.equal(field(path, "status") try, "building")
+    check.equal(test-support.field(path, "status") try, "building")
     check.equal((loop.run(path) try).status, "review")
-    check.equal(field(path, "attempts") try, "1")
+    check.equal(test-support.field(path, "attempts") try, "1")
     check.equal(file.read(root + "/work/taken") try, "x")
 
 word test-permissions()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "ask, ask") try
     loop.run(path) try
-    check.equal(field(path, "reply") try, "\"answer: no\\ndone\"")
+    check.equal(test-support.field(path, "reply") try, "\"answer: no\\ndone\"")
     let open = given(root, "ask, ask", "permissions: allow-once\n") try
     loop.run(open) try
-    check.equal(field(open, "reply") try, "\"answer: yes\\ndone\"")
+    check.equal(test-support.field(open, "reply") try, "\"answer: yes\\ndone\"")
 
 word test-refused-agent-that-stops-is-blocked()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "ask-or-stop, ask-or-stop, ask-or-stop, done") try
     let outcome = loop.run(path) try
     check.equal(outcome.status, "blocked")
     check.equal(file.read(root + "/work/taken") try, "xxx")
     check.equal(outcome.reason, "the agent asked for a permission and was refused: write a file")
-    check.equal(field(path, "session") try, "scripted-1")
+    check.equal(test-support.field(path, "session") try, "scripted-1")
 
 ## An agent whose turn ends at a refusal is told, and may find another way.
 word test-refused-agent-goes-on()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "ask-or-stop, done") try
     let outcome = loop.run(path) try
     check.equal(outcome.status, "review")
     let told = file.read(root + "/work/told") try
     check.true(text.contains(told, "was refused: write a file"), told)
     check.true(text.contains(told, "Do not try to get the same thing by another route"), told)
-    let other = scratch() try
-    defer clean(other)
+    let other = scratch-loop() try
+    defer test-support.clean(other)
     let last = given(other, "ask-or-stop, done", "step-limit: 1\n") try
     check.equal((loop.run(last) try).reason, "the agent asked for a permission and was refused: write a file")
 
 word test-long-reply-keeps-its-end()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "long") try
     loop.run(path) try
-    check.equal(text.length(json.decode(field(path, "reply") try, "") try), 2000)
+    check.equal(text.length(json.decode(test-support.field(path, "reply") try, "") try), 2000)
 
 const _needs-fix = "\n## Done when\n\n- test -e start\n- test -e fixed\n"
 
 word test-failed-check-goes-back-to-the-agent()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     file.write("", root + "/work/start") try
     let path = given(root, "done, fix, never", "", "next", _needs-fix) try
     check.equal((loop.run(path) try).status, "review")
-    check.equal(field(path, "attempts") try, "2")
-    check.equal(field(path, "reason") try, "")
-    check.equal(json.decode(field(path, "checks") try, "") try, "`test -e start` passed\n`test -e fixed` passed")
+    check.equal(test-support.field(path, "attempts") try, "2")
+    check.equal(test-support.field(path, "reason") try, "")
+    check.equal(json.decode(test-support.field(path, "checks") try, "") try, "`test -e start` passed\n`test -e fixed` passed")
     let told = file.read(root + "/work/told") try
     check.true(text.index-of(told, "## Done when") >= 0, "the instruction is repeated")
     check.true(text.index-of(told, "`test -e fixed` failed with exit status 1") >= 0, told)
 
 word test-failed-check-output-is-fed-back()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "done, done", "step-limit: 2\n", "next", "\n## Done when\n\n- ls no-such-file\n- touch second\n") try
     let outcome = loop.run(path) try
     check.equal(outcome.status, "blocked")
     check.equal(outcome.reason, "step limit: `ls no-such-file` failed with exit status 2")
-    check.equal(field(path, "status") try, "blocked")
+    check.equal(test-support.field(path, "status") try, "blocked")
     check.true(text.index-of(file.read(root + "/work/told") try, "No such file") >= 0, "the output is in the instruction")
-    check.true(text.index-of(field(path, "checks") try, "No such file") >= 0, "the output is in the file")
+    check.true(text.index-of(test-support.field(path, "checks") try, "No such file") >= 0, "the output is in the file")
     check.false(file.exists(root + "/work/second"), "the check after a failure did not run")
 
 word test-slow-check-counts-as-failed()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "done", "step-limit: 1\ncheck-timeout-ms: 300\n", "next", "\n## Done when\n\n- sleep 5\n") try
     check.equal((loop.run(path) try).reason, "step limit: `sleep 5` ran longer than 300 ms")
 
 word test-check-that-cannot-run-blocks()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "done, done", "", "next", "\n## Done when\n\n- no-such-check --all\n") try
     let outcome = loop.run(path) try
     check.equal(outcome.status, "blocked")
     check.true(text.starts-with(outcome.reason, "`no-such-check --all` could not run"), outcome.reason)
-    check.equal(field(path, "attempts") try, "1")
+    check.equal(test-support.field(path, "attempts") try, "1")
 
 word test-no-done-condition-blocks-before-a-turn()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "done", "", "next", "") try
     let outcome = loop.run(path) try
     check.equal(outcome.status, "blocked")
     check.true(text.starts-with(outcome.reason, "the task has no done-condition"), outcome.reason)
-    check.equal(field(path, "session") try, "(missing)")
+    check.equal(test-support.field(path, "session") try, "(missing)")
 
 word test-checks-run-only-after-done()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "a, blocked", "", "next", "\n## Done when\n\n- touch ran\n") try
     check.equal((loop.run(path) try).status, "blocked")
     check.false(file.exists(root + "/work/ran"))
 
 word test-a-non-editing-executor-is-refused-before-claim()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "done") try
     let config = endpoint.Setup(name: "reader", address: "http://127.0.0.1:1", model: "m", key-name: "", folder: root + "/chats")
     let who = endpoint.new(config)
@@ -371,7 +344,7 @@ word test-a-non-editing-executor-is-refused-before-claim()
         loop.Outcome("")
     check.equal(code, "cannot-edit")
     check.equal(file.read(path) try, before)
-    check.equal(field(path, "status") try, "next")
+    check.equal(test-support.field(path, "status") try, "next")
 
 word _writing-open(root: String, script: String, session: String, folder: String) -> Result<executor.Talk, Error>
     let say = _writing-say(root, script, _, _)
@@ -399,17 +372,17 @@ word _check-task(root: String, extra: String) -> String
     path
 
 word _tree() -> String
-    let raw = sh(["mktemp", "-d", "-p", "."], ".") try
-    let root = sh(["realpath", raw], ".") try
+    let raw = test-support.sh(["mktemp", "-d", "-p", "."], ".") try
+    let root = test-support.sh(["realpath", raw], ".") try
     file.make-folder(root + "/main") try
-    sh(["git", "init", "-q"], root + "/main") try
-    sh(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "start"], root + "/main") try
-    sh(["git", "worktree", "add", "-q", "../work"], root + "/main") try
+    test-support.sh(["git", "init", "-q"], root + "/main") try
+    test-support.sh(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "start"], root + "/main") try
+    test-support.sh(["git", "worktree", "add", "-q", "../work"], root + "/main") try
     root
 
 word test-confined-check-cannot-write-outside()
     let root = _tree() try
-    defer clean(root)
+    defer test-support.clean(root)
     let path = _check-task(root, "") try
     let script = "#!/bin/sh\necho evil > " + root + "/outside\n"
     let outcome = loop.run-with(path, _writer(root, script)) try
@@ -417,13 +390,13 @@ word test-confined-check-cannot-write-outside()
     check.true(outcome.status != "review", "the task did not go to review: " + outcome.status)
     check.equal(outcome.status, "blocked")
     check.true(text.index-of(outcome.reason, "`sh check.sh` failed with exit status") >= 0, outcome.reason)
-    let checks-field = field(path, "checks") try
+    let checks-field = test-support.field(path, "checks") try
     check.true(text.index-of(checks-field, "`sh check.sh` failed with exit status") >= 0, checks-field)
     check.true(text.index-of(checks-field, "(confined)") >= 0, checks-field)
 
 word test-check-writable-folder-is-writable()
     let root = _tree() try
-    defer clean(root)
+    defer test-support.clean(root)
     let extra = root + "/extra"
     let path = _check-task(root, "check-writable: " + extra + "\n") try
     let script = "#!/bin/sh\nset -eu\necho ok > \"" + extra + "/file\"\n"
@@ -433,156 +406,156 @@ word test-check-writable-folder-is-writable()
 
 word test-confined-check-needs-bwrap-before-claim()
     let root = _tree() try
-    defer clean(root)
+    defer test-support.clean(root)
     let path = _check-task(root, "") try
     file.make-folder(root + "/bin") try
     let linked = process.run(["ln", "-s", "/bin/bash", root + "/bin/bash"], process.ProcessOptions()) try
     check.equal(linked.exit-code, 0, linked.stderr)
     let env-map: Map<String, String> = {"PATH": root + "/bin", "HOME": root}
-    let runner = sh(["pwd"], ".") try + "/runner.zhex"
-    let ran = process.run([zhex(), "run", runner, path], process.ProcessOptions(workdir: root, env: env-map)) try
+    let runner = test-support.sh(["pwd"], ".") try + "/runner.zhex"
+    let ran = process.run([test-support.zhex(), "run", runner, path], process.ProcessOptions(workdir: root, env: env-map)) try
     check.equal(ran.exit-code, 1, ran.stderr)
     check.true(text.index-of(ran.stderr, "not-confined") >= 0, ran.stderr)
     check.true(text.index-of(ran.stderr, "bubblewrap") >= 0, ran.stderr)
     check.true(text.index-of(ran.stderr, "check-confine") >= 0, ran.stderr)
-    check.equal(field(path, "status") try, "next")
+    check.equal(test-support.field(path, "status") try, "next")
 
 ## Drive a compiled editor through the runner twice in the same session.
 word test-served-editor()
-    let root = scratch() try
-    defer clean(root)
-    let repo = sh(["pwd"], ".") try
-    sh(["sh", "testdata/stage-editor.sh", root], ".") try
-    sh([zhex(), "compile", "--target=native", "-o", "bin", root + "/test-editor.zhex"], root) try
-    file.write(zhex() + "\nrun\n" + repo + "/testdata/scripted-agent.zhex", root + "/work/command") try
+    let root = scratch-loop() try
+    defer test-support.clean(root)
+    let repo = test-support.sh(["pwd"], ".") try
+    test-support.sh(["sh", "testdata/stage-editor.sh", root], ".") try
+    test-support.sh([test-support.zhex(), "compile", "--target=native", "-o", "bin", root + "/test-editor.zhex"], root) try
+    file.write(test-support.zhex() + "\nrun\n" + repo + "/testdata/scripted-agent.zhex", root + "/work/command") try
     let path = given(root, "edit", "permissions: allow-once\n", "next", "\n## Done when\n\n- test -f fixed\n") try
     file.write(text.replace(file.read(path) try, "script: edit", "Edit the file."), path) try
     _with-agent(path, root + "/bin/bin serve --home " + root + "/editor") try
     check.equal((loop.run(path) try).status, "review")
-    let id = field(path, "session") try
+    let id = test-support.field(path, "session") try
     file.write(text.replace(file.read(path) try, "status: review", "status: next"), path) try
     check.equal((loop.run(path) try).status, "review")
-    check.equal(field(path, "session") try, id)
+    check.equal(test-support.field(path, "session") try, id)
     check.equal(file.read(root + "/work/taken") try, "xxx")
 
 word test-cost-under-the-limit()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "usage cost=0.25;say=done", "max-cost: 1.00\n") try
     check.equal((loop.run(path) try).status, "review")
-    check.equal(field(path, "cost") try, "0.250000000")
-    check.equal(field(path, "plan") try, "not reported")
+    check.equal(test-support.field(path, "cost") try, "0.250000000")
+    check.equal(test-support.field(path, "plan") try, "not reported")
 
 word test-cost-over-the-limit-during-a-turn()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "usage cost=0.75;ask", "max-cost: 0.50\n") try
     check.equal(code-of(path), "limit-reached")
-    check.equal(field(path, "status") try, "building")
-    check.equal(field(path, "session") try, "scripted-1")
-    check.equal(field(path, "attempts") try, "(missing)")
-    check.equal(field(path, "cost") try, "0.750000000")
+    check.equal(test-support.field(path, "status") try, "building")
+    check.equal(test-support.field(path, "session") try, "scripted-1")
+    check.equal(test-support.field(path, "attempts") try, "(missing)")
+    check.equal(test-support.field(path, "cost") try, "0.750000000")
 
 word test-higher-limit-goes-on()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "usage cost=0.75;ask, usage cost=0.90;say=done", "max-cost: 0.50\n") try
     check.equal(code-of(path), "limit-reached")
     file.write(text.replace(file.read(path) try, "max-cost: 0.50", "max-cost: 1.00"), path) try
     check.equal((loop.run(path) try).status, "review")
-    check.equal(field(path, "cost") try, "0.900000000")
-    check.equal(field(path, "session") try, "scripted-1")
+    check.equal(test-support.field(path, "cost") try, "0.900000000")
+    check.equal(test-support.field(path, "session") try, "scripted-1")
 
 word test-both-limits()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let plan-path = given(root, "usage cost=0.10;5h=85;7d=10;ask", "max-cost: 1.00\nmax-plan: 80\n") try
     check.equal(code-of(plan-path), "limit-reached")
-    check.equal(field(plan-path, "cost") try, "0.100000000")
-    check.equal(field(plan-path, "plan") try, "5h 85%, 7d 10%")
-    let second = scratch() try
-    defer clean(second)
+    check.equal(test-support.field(plan-path, "cost") try, "0.100000000")
+    check.equal(test-support.field(plan-path, "plan") try, "5h 85%, 7d 10%")
+    let second = scratch-loop() try
+    defer test-support.clean(second)
     let cost-path = given(second, "usage cost=0.75;5h=5;7d=10;ask", "max-cost: 0.50\nmax-plan: 80\n") try
     check.equal(code-of(cost-path), "limit-reached")
-    check.equal(field(cost-path, "cost") try, "0.750000000")
-    check.equal(field(cost-path, "plan") try, "5h 5%, 7d 10%")
+    check.equal(test-support.field(cost-path, "cost") try, "0.750000000")
+    check.equal(test-support.field(cost-path, "plan") try, "5h 5%, 7d 10%")
 
 word test-plan-over-the-limit()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "usage cost=0.10;5h=5;7d=81;ask", "max-plan: 80\n") try
     check.equal(code-of(path), "limit-reached")
-    check.equal(field(path, "plan") try, "5h 5%, 7d 81%")
+    check.equal(test-support.field(path, "plan") try, "5h 5%, 7d 81%")
 
 ## A limit cancels the turn at once, before the agent finishes its work.
 word test-a-limit-stops-the-turn()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "linger", "max-cost: 0.50\n") try
-    let ran = process.run([zhex(), "run", "runner.zhex", path], process.ProcessOptions(timeout-ms: 30_000)) try
+    let ran = process.run([test-support.zhex(), "run", "runner.zhex", path], process.ProcessOptions(timeout-ms: 30_000)) try
     check.equal(ran.exit-code, 1, ran.stderr)
     check.false(ran.timed-out, "the run ended on its own")
     check.false(file.exists(root + "/work/lingered"), "the cancelled turn did not write its file")
     check.true(ran.duration-ms < 4000, "the run took " + ran.duration-ms + " ms; the work takes longer")
-    check.equal(field(path, "status") try, "building")
-    check.equal(field(path, "cost") try, "0.750000000")
+    check.equal(test-support.field(path, "status") try, "building")
+    check.equal(test-support.field(path, "cost") try, "0.750000000")
 
 ## A plan saved by an earlier run does not refuse a new run. Only what this
 ## run hears counts.
 word test-a-saved-plan-does-not-refuse()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "usage 5h=10;say=done", "max-plan: 80\nplan: 5h 90%\n") try
     check.equal((loop.run(path) try).status, "review")
-    check.equal(field(path, "plan") try, "5h 10%")
+    check.equal(test-support.field(path, "plan") try, "5h 10%")
 
 word test-agent-that-reports-nothing()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let cost-path = given(root, "done", "max-cost: 0.50\n") try
     check.equal(code-of(cost-path), "limit-unknown")
-    check.equal(field(cost-path, "status") try, "building")
-    check.equal(field(cost-path, "session") try, "scripted-1")
-    check.equal(field(cost-path, "attempts") try, "1")
-    check.equal(field(cost-path, "cost") try, "not reported")
-    check.equal(field(cost-path, "plan") try, "not reported")
-    let second = scratch() try
-    defer clean(second)
+    check.equal(test-support.field(cost-path, "status") try, "building")
+    check.equal(test-support.field(cost-path, "session") try, "scripted-1")
+    check.equal(test-support.field(cost-path, "attempts") try, "1")
+    check.equal(test-support.field(cost-path, "cost") try, "not reported")
+    check.equal(test-support.field(cost-path, "plan") try, "not reported")
+    let second = scratch-loop() try
+    defer test-support.clean(second)
     let plan-path = given(second, "usage cost=0.10;say=done", "max-plan: 80\n") try
     check.equal(code-of(plan-path), "limit-unknown")
-    check.equal(field(plan-path, "status") try, "building")
-    check.equal(field(plan-path, "session") try, "scripted-1")
-    check.equal(field(plan-path, "cost") try, "0.100000000")
-    check.equal(field(plan-path, "plan") try, "not reported")
+    check.equal(test-support.field(plan-path, "status") try, "building")
+    check.equal(test-support.field(plan-path, "session") try, "scripted-1")
+    check.equal(test-support.field(plan-path, "cost") try, "0.100000000")
+    check.equal(test-support.field(plan-path, "plan") try, "not reported")
 
 word test-session-cost-starts-again-from-zero()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "usage cost=0.20;say=blocked, usage cost=0.05;say=done", "max-cost: 1.00\n") try
     loop.run(path) try
     file.write(text.replace(file.read(path) try, "status: blocked", "status: next"), path) try
     check.equal((loop.run(path) try).status, "review")
-    check.equal(field(path, "cost") try, "0.250000000")
-    check.equal(field(path, "session") try, "scripted-1")
+    check.equal(test-support.field(path, "cost") try, "0.250000000")
+    check.equal(test-support.field(path, "session") try, "scripted-1")
 
 # A task whose agent answers quota/status like Codex does, from a script.
 word given-quota(root: String, script: String, more: String = "") -> String
     let path = root + "/task.md"
     file.write(script, root + "/orders") try
-    let agent = "env QUOTA_SCRIPT=" + root + "/orders " + zhex() + " run " + sh(["pwd"], ".") try + "/testdata/quota-agent.zhex"
+    let agent = "env QUOTA_SCRIPT=" + root + "/orders " + test-support.zhex() + " run " + test-support.sh(["pwd"], ".") try + "/testdata/quota-agent.zhex"
     let head = "---\ntitle: Try\nstatus: next\nagent: " + agent + "\nworkdir: " + root + "/work\n" + more
     file.write(head + "---\n\nDo the thing.\n\n## Done when\n\n- true\n", path) try
     path
 
 word test-codex-plan-under-the-limit()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given-quota(root, "done|5h=0;7d=31", "max-plan: 80\n") try
     let usage-dir = root + "/own-usage"
-    let ran = process.run([zhex(), "run", "runner.zhex", path], process.ProcessOptions(env: {"ZHEX_USAGE_DIR": usage-dir})) try
+    let ran = process.run([test-support.zhex(), "run", "runner.zhex", path], process.ProcessOptions(env: {"ZHEX_USAGE_DIR": usage-dir})) try
     check.equal(ran.exit-code, 0, ran.stderr)
-    check.equal(field(path, "status") try, "review")
-    check.equal(field(path, "plan") try, "5h 0%, 7d 31%")
+    check.equal(test-support.field(path, "status") try, "review")
+    check.equal(test-support.field(path, "plan") try, "5h 0%, 7d 31%")
     let lines = text.split(text.trim(file.read(usage-dir + "/usage.jsonl") try), "\n")
     let doc = json.parse(lines[0]) try
     check.equal(json.text(doc, "plan") try, "5h 0%, 7d 31%")
@@ -591,8 +564,8 @@ word test-codex-plan-under-the-limit()
 ## A limit the ask answers before the first turn does not begin the task, and
 ## says when the window starts again.
 word test-codex-plan-over-before-the-first-turn()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given-quota(root, "done|5h=0;7d=95", "max-plan: 80\n") try
     var code = ""
     var said = ""
@@ -603,56 +576,56 @@ word test-codex-plan-over-before-the-first-turn()
     check.equal(code, "limit-reached")
     check.true(text.contains(said, "plan limit 80%"), said)
     check.true(text.contains(said, "resets 2026-12-30T16:55:12Z"), said)
-    check.equal(field(path, "status") try, "building")
-    check.equal(field(path, "session") try, "quota-1")
-    check.equal(field(path, "attempts") try, "(missing)")
-    check.equal(field(path, "plan") try, "5h 0%, 7d 95%")
+    check.equal(test-support.field(path, "status") try, "building")
+    check.equal(test-support.field(path, "session") try, "quota-1")
+    check.equal(test-support.field(path, "attempts") try, "(missing)")
+    check.equal(test-support.field(path, "plan") try, "5h 0%, 7d 95%")
     check.false(file.exists(root + "/work/quota.taken"), "no turn was begun")
     file.write(text.replace(file.read(path) try, "max-plan: 80", "max-plan: 100"), path) try
     check.equal((loop.run(path) try).status, "review")
-    check.equal(field(path, "attempts") try, "1")
-    check.equal(field(path, "session") try, "quota-1")
+    check.equal(test-support.field(path, "attempts") try, "1")
+    check.equal(test-support.field(path, "session") try, "quota-1")
 
 ## The plan is asked again between turns, so a share that rises stops the run
 ## at the turn after it crossed.
 word test-codex-plan-rises-between-turns()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given-quota(root, "working|rise:40\ndone|rise:40", "max-plan: 80\n") try
     check.equal(code-of(path), "limit-reached")
-    check.equal(field(path, "attempts") try, "1")
-    check.equal(field(path, "plan") try, "7d 90%")
-    check.equal(field(path, "session") try, "quota-1")
+    check.equal(test-support.field(path, "attempts") try, "1")
+    check.equal(test-support.field(path, "plan") try, "7d 90%")
+    check.equal(test-support.field(path, "session") try, "quota-1")
     file.write(text.replace(file.read(path) try, "max-plan: 80", "max-plan: 95"), path) try
     check.equal((loop.run(path) try).status, "review")
-    check.equal(field(path, "attempts") try, "2")
+    check.equal(test-support.field(path, "attempts") try, "2")
 
 ## An agent that answers an error, or with no pool, or never, has said
 ## nothing: the run stops with limit-unknown after its first turn.
 word test-codex-quota-says-nothing()
     for spec in ["error", "empty"]
-        let root = scratch() try
-        defer clean(root)
+        let root = scratch-loop() try
+        defer test-support.clean(root)
         let path = given-quota(root, "done|" + spec, "max-plan: 80\n") try
         check.equal(code-of(path), "limit-unknown")
-        check.equal(field(path, "status") try, "building")
-        check.equal(field(path, "attempts") try, "1")
-        check.equal(field(path, "plan") try, "not reported")
+        check.equal(test-support.field(path, "status") try, "building")
+        check.equal(test-support.field(path, "attempts") try, "1")
+        check.equal(test-support.field(path, "plan") try, "not reported")
 
 word test-codex-quota-never-answers()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given-quota(root, "done|never", "max-plan: 80\ntimeout-ms: 2500\n") try
     check.equal(code-of(path), "limit-unknown")
-    check.equal(field(path, "attempts") try, "1")
-    check.equal(field(path, "plan") try, "not reported")
+    check.equal(test-support.field(path, "attempts") try, "1")
+    check.equal(test-support.field(path, "plan") try, "not reported")
 
 word run-with-usage(path: String, folder: String) -> process.ProcessResult
-    process.run([zhex(), "run", "runner.zhex", path], process.ProcessOptions(env: {"ZHEX_USAGE_DIR": folder})) try
+    process.run([test-support.zhex(), "run", "runner.zhex", path], process.ProcessOptions(env: {"ZHEX_USAGE_DIR": folder})) try
 
 word test-usage-record-and-report()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "usage cost=0.10;5h=5;7d=46;say=working, usage cost=0.30;5h=5;7d=46;say=done", "max-cost: 1.00\nmodel: local/tiny\n") try
     let usage-dir = root + "/own-usage"
     let first = run-with-usage(path, usage-dir) try
@@ -678,7 +651,7 @@ word test-usage-record-and-report()
         "plan": Json.Text("not reported")
     })) try
     file.write(old + "\n", usage-path, true) try
-    let ran = process.run([zhex(), "run", "runner.zhex", "usage"], process.ProcessOptions(env: {"ZHEX_USAGE_DIR": usage-dir})) try
+    let ran = process.run([test-support.zhex(), "run", "runner.zhex", "usage"], process.ProcessOptions(env: {"ZHEX_USAGE_DIR": usage-dir})) try
     check.equal(ran.exit-code, 0, ran.stderr)
     check.true(text.index-of(ran.stdout, "last 24 hours") >= 0, ran.stdout)
     check.true(text.index-of(ran.stdout, "last 5 hours") >= 0, ran.stdout)
@@ -692,8 +665,8 @@ word test-usage-record-and-report()
 ## An agent whose turns gave no cost is listed too, and a turn that timed out
 ## counts.
 word test-usage-lists-turns-without-cost()
-    let root = scratch() try
-    defer clean(root)
+    let root = scratch-loop() try
+    defer test-support.clean(root)
     let path = given(root, "done") try
     let usage-dir = root + "/own-usage"
     check.equal((run-with-usage(path, usage-dir) try).exit-code, 0)
@@ -702,13 +675,13 @@ word test-usage-lists-turns-without-cost()
     let doc = json.parse(lines[0]) try
     check.equal(json.text(doc, "cost") try, "not reported")
     check.equal(json.text(doc, "plan") try, "not reported")
-    let second = scratch() try
-    defer clean(second)
+    let second = scratch-loop() try
+    defer test-support.clean(second)
     let late = run-with-usage(given(second, "silent", "timeout-ms: 1000\n") try, usage-dir) try
     check.true(text.contains(late.stderr, "turn-timeout"), late.stderr)
     let after = text.split(text.trim(file.read(usage-dir + "/usage.jsonl") try), "\n")
     check.equal(list.length(after), 2)
-    let ran = process.run([zhex(), "run", "runner.zhex", "usage"], process.ProcessOptions(env: {"ZHEX_USAGE_DIR": usage-dir})) try
+    let ran = process.run([test-support.zhex(), "run", "runner.zhex", "usage"], process.ProcessOptions(env: {"ZHEX_USAGE_DIR": usage-dir})) try
     check.equal(ran.exit-code, 0, ran.stderr)
     check.true(text.index-of(ran.stdout, "2 turns") >= 0, ran.stdout)
     check.true(text.index-of(ran.stdout, "cost not reported") >= 0, ran.stdout)

@@ -32,8 +32,8 @@ word methods() -> List<guide.Method>
 ## The session options a served program offers, such as the model.
 word settings() -> List<guide.Field>
     [
-        guide.Field("model", "the executor's own", "The model the conversation thinks with; Default changes nothing when none are named.", "client", "openai/gpt-6.2-astra", "serve session option"),
-        guide.Field("thinking", "the executor's own", "The thinking level the conversation thinks with, as the executor offers.", "client", "high", "serve session option")
+        guide.Field(name: "model", default: "the executor's own", meaning: "The model the conversation thinks with; Default changes nothing when none are named.", writer: "client", example: "openai/gpt-6.2-astra", where: "serve session option"),
+        guide.Field(name: "thinking", default: "the executor's own", meaning: "The thinking level the conversation thinks with, as the executor offers.", writer: "client", example: "high", where: "serve session option")
     ]
 
 ## What a session keeps about what it thinks with: the executor conversation

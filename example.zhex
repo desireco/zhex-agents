@@ -5,7 +5,7 @@ use scripted
 ## The environment variables the clerk reads.
 word environment() -> List<guide.Field>
     [
-        guide.Field("CLERK_SCRIPT", "filed (20 times)", "Replies used in turn, one per line; wait reads a line of input.", "owner", "filed, wait", "environment")
+        guide.Field(name: "CLERK_SCRIPT", default: "filed (20 times)", meaning: "Replies used in turn, one per line; wait reads a line of input.", writer: "owner", example: "filed, wait", where: "environment")
     ]
 
 word _manual() -> guide.Guide

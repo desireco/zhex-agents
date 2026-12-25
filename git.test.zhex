@@ -1,0 +1,20 @@
+use git
+use std/process
+
+word test-git-run-disables-prompts-locks-and-hooks()
+    let result = git.command(".", ["version"]) try
+    check.equal(result.exit-code, 0)
+
+## A pre-commit hook cannot stop the shared Git command.
+word test-git-hook-is-off()
+    let made = process.run(["mktemp", "-d"], process.ProcessOptions()) try
+    let root = text.trim(made.stdout)
+    defer file.delete-tree(root) catch problem
+        pass
+    git.command(root, ["init", "-q"]) try
+    git.command(root, ["config", "user.name", "test"]) try
+    git.command(root, ["config", "user.email", "test@example.invalid"]) try
+    file.write("#!/bin/sh\nexit 1\n", root + "/.git/hooks/pre-commit") try
+    file.set-mode(root + "/.git/hooks/pre-commit", 0o700) try
+    let committed = git.command(root, ["commit", "-q", "--allow-empty", "-m", "start"]) try
+    check.equal(committed.exit-code, 0, committed.stderr)

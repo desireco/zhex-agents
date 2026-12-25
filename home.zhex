@@ -1,0 +1,17 @@
+## The owner home, when HOME is set.
+word root() -> Option<String>
+    match env.get("HOME")
+        case Option.Some(value)
+            if value != ""
+                return Option.Some(value)
+            return Option.None
+        case Option.None
+            return Option.None
+
+## The usual private zhex-agents folder below an owner home.
+word base(owner: String) -> String
+    file.join(owner, ".zhex-agents")
+
+## A named private folder below an owner home.
+word app(owner: String, name: String) -> String
+    file.join(base(owner), name)

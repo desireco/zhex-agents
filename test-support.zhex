@@ -1,0 +1,109 @@
+use std/process
+
+## The child and address of the test chat server.
+type Server = record
+    child: Proc
+    address: String
+    log: String
+
+## The Zhex executable used by tests.
+word zhex() -> String
+    match env.get("ZHEX")
+        case Option.Some(path)
+            path
+        case Option.None
+            "zhex"
+
+## Run a setup command in folder and return its trimmed output.
+word sh(argv: List<String>, folder: String = ".") -> String
+    let result = process.run(argv, process.ProcessOptions(workdir: folder)) try
+    if result.exit-code != 0
+        return err(error.new("setup", argv[0] + " failed: " + result.stderr))
+    let out = text.trim(result.stdout)
+    if list.length(argv) > 0 and argv[0] == "mktemp"
+        let root = sh(["realpath", out]) try
+        keep-in(root) try
+    out
+
+## The root of this worktree.
+word repo() -> String
+    sh(["pwd"]) try
+
+## Make a scratch folder below parent and isolate test usage records there.
+word scratch(parent: String = "", absolute: Bool = false) -> String
+    let raw = if parent == ""
+        sh(["mktemp", "-d"]) try
+    else
+        sh(["mktemp", "-d", "-p", parent]) try
+    let root = if absolute
+        sh(["realpath", raw]) try
+    else
+        raw
+    root
+
+## Remove a scratch folder made by this test.
+word clean(root: String) -> Unit
+    file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+
+## Pause briefly in a test.
+word pause(ms: Int) -> Unit
+    duration.sleep(duration.from-milliseconds(ms)) catch problem
+        console.err(error.message(problem))
+
+## Wait for a file to hold nonempty text.
+word wait-file(path: String, timeout-ms: Int) -> String
+    let started = instant.now()
+    while true
+        let got = file.read(path) catch ""
+        if text.trim(got) != ""
+            return text.trim(got)
+        if duration.to-milliseconds(duration.between(started, instant.now())) > timeout-ms
+            return err(error.new("test-timeout", path + " was not written"))
+        pause(20)
+    ""
+
+## Read a named frontmatter field from a file.
+word field(path: String, name: String) -> String
+    for line in text.split(file.read(path) try, "\n")
+        if text.starts-with(line, name + ":")
+            return text.trim(text.slice(line, text.length(name) + 1))
+    "(missing)"
+
+## Keep test usage lines in root, away from the owner's usage file.
+word keep-in(root: String) -> Unit
+    let settings = root + "/usage.env"
+    file.write("ZHEX_USAGE_DIR=" + root + "/usage\n", settings) try
+    env.load(settings) try
+    file.delete(settings) try
+
+## Copy program modules into root without copying any test module.
+word copy-modules(root: String) -> Unit
+    let source = repo() try
+    for name in file.list(source) try
+        if text.ends-with(name, ".zhex") and not text.ends-with(name, ".test.zhex")
+            file.write(file.read(file.join(source, name)) try, file.join(root, name)) try
+
+## Start the scripted local chat server and wait for its chosen port.
+word start(root: String, name: String, scenario: String = "ok", script: String = "") -> Server
+    let portfile = root + "/port-" + name
+    let log = root + "/requests-" + name + ".log"
+    let mode = if script == ""
+        scenario
+    else
+        "script"
+    let argv: List<String> = [zhex(), "run", repo() try + "/testdata/chat-server.zhex", portfile, mode, log]
+    if script != ""
+        list.append(argv, script)
+    let no-env: Map<String, String> = {}
+    let child = proc.spawn(argv, ".", true, no-env, "inherit") try
+    let port = wait-file(portfile, 3000) catch problem
+        proc.kill(child)
+        return err(problem)
+    Server(child, "http://127.0.0.1:" + port, log)
+
+## Stop the test chat server.
+word stop(child: Proc) -> Unit
+    proc.kill(child)
+    let _code = proc.wait(child, 1000) catch -1
+    pass

@@ -1,5 +1,6 @@
 use agent
 use checkout
+use args
 use guide
 use known
 use review
@@ -18,9 +19,9 @@ word commands() -> List<guide.Command>
 ## The environment variables reviewer reads.
 word environment() -> List<guide.Field>
     [
-        guide.Field("REVIEWER", "codex", "Known agent that thinks during the review.", "owner", "opencode", "environment"),
-        guide.Field("REVIEWER_MODEL", "empty", "Model for the reviewer agent; empty lets it decide.", "owner", "gpt-6.2-astra", "environment"),
-        guide.Field("REVIEWER_THINKING", "empty", "Thinking level for the reviewer agent; empty lets it decide.", "owner", "high", "environment")
+        guide.Field(name: "REVIEWER", default: "codex", meaning: "Known agent that thinks during the review.", writer: "owner", example: "opencode", where: "environment"),
+        guide.Field(name: "REVIEWER_MODEL", default: "empty", meaning: "Model for the reviewer agent; empty lets it decide.", writer: "owner", example: "gpt-6.2-astra", where: "environment"),
+        guide.Field(name: "REVIEWER_THINKING", default: "empty", meaning: "Thinking level for the reviewer agent; empty lets it decide.", writer: "owner", example: "high", where: "environment")
     ]
 
 word _manual() -> guide.Guide
@@ -38,10 +39,10 @@ word _manual() -> guide.Guide
         example: "zhex run reviewer.zhex tell \"/work/app main..fix\"\nzhex run reviewer.zhex run\nzhex run reviewer.zhex status")
 
 word _review(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
-    let parts = [part for part in text.split(item.words, " ") if part != ""]
+    let parts = args.words(item.words)
     if list.length(parts) != 2
         return ok(agent.Step(state, "say: <repository> <range>, such as /work/app main..fix", "blocked"))
-    let folder = checkout.git(parts[0], ["rev-parse", "--show-toplevel"]) catch problem
+    let folder = checkout.git-output(parts[0], ["rev-parse", "--show-toplevel"]) catch problem
         return ok(agent.Step(state, error.message(problem), "blocked"))
     let home = file.join(context.home, "reviews/" + item.id)
     let reply = review.run(context.executor, home, folder, parts[1]) catch problem

@@ -6,33 +6,15 @@ use executor
 use live
 use std/process
 
-word zhex() -> String
-    match env.get("ZHEX")
-        case Option.Some(path)
-            path
-        case Option.None
-            "zhex"
-
-word sh(argv: List<String>, folder: String) -> String
-    let result = process.run(argv, process.ProcessOptions(workdir: folder)) try
-    if result.exit-code != 0
-        return err(error.new("setup", argv[0] + " failed: " + result.stderr))
-    text.trim(result.stdout)
-
-word scratch() -> String
-    sh(["mktemp", "-d"], ".") try
-
-word clean(root: String) -> Unit
-    file.delete-tree(root) catch problem
-        console.err(error.message(problem))
+use test-support
 
 word scripted() -> executor.Executor
-    let argv = [zhex(), "run", sh(["pwd"], ".") try + "/testdata/scripted-agent.zhex"]
+    let argv = [test-support.zhex(), "run", test-support.sh(["pwd"], ".") try + "/testdata/scripted-agent.zhex"]
     live.new("scripted", argv, 10_000)
 
 word test-two-turns-then-reopen()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let who = scripted() try
     let talk = executor.open(who, "", root) try
     let answer = executor.choose("allow_once", _)
@@ -48,8 +30,8 @@ word test-two-turns-then-reopen()
     executor.close(again)
 
 word test-a-question-answered-each-way()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let who = scripted() try
     let talk = executor.open(who, "", root) try
     var asked = ""
@@ -67,8 +49,8 @@ word _record-question(root: String, kind: String, question: executor.Question) -
     executor.choose(kind, question)
 
 word test-a-refusal-that-stops-is-named()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let who = scripted() try
     let talk = executor.open(who, "", root) try
     defer executor.close(talk)
@@ -84,10 +66,10 @@ word test-a-refusal-that-stops-is-named()
 
 ## Resume an interpreted clerk and keep progress out of its reply.
 word test-served-clerk()
-    let root = scratch() try
-    defer clean(root)
-    let path = sh(["pwd"], ".") try + "/example.zhex"
-    let who = live.new("clerk", ["env", "CLERK_SCRIPT=blocked: missing", zhex(), "run", path, "serve", "-home", root])
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let path = test-support.sh(["pwd"], ".") try + "/example.zhex"
+    let who = live.new("clerk", ["env", "CLERK_SCRIPT=blocked: missing", test-support.zhex(), "run", path, "serve", "-home", root])
     let answer = executor.choose("reject_once", _)
     let talk = executor.open(who, "", root) try
     check.equal((executor.say(talk, "first", answer) try).words, "blocked: missing")
@@ -100,12 +82,12 @@ word test-served-clerk()
 
 ## A served agent can use another served agent as its executor.
 word test-two-deep()
-    let root = scratch() try
-    defer clean(root)
-    let repo = sh(["pwd"], ".") try
-    file.write(text.join([zhex(), "run", repo + "/example.zhex", "serve", "-home", root + "/inner"], "\n"), root + "/command") try
-    sh(["sh", "testdata/stage-editor.sh", root], ".") try
-    let who = live.new("outer", [zhex(), "run", root + "/test-editor.zhex", "serve", "-home", root])
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let repo = test-support.sh(["pwd"], ".") try
+    file.write(text.join([test-support.zhex(), "run", repo + "/example.zhex", "serve", "-home", root + "/inner"], "\n"), root + "/command") try
+    test-support.sh(["sh", "testdata/stage-editor.sh", root], ".") try
+    let who = live.new("outer", [test-support.zhex(), "run", root + "/test-editor.zhex", "serve", "-home", root])
     let talk = executor.open(who, "", root) try
     defer executor.close(talk)
     let no = executor.choose("reject_once", _)
@@ -119,10 +101,10 @@ word _cancel(client: acp.Client, id: String, request: acp.PermissionRequest) -> 
     acp.PermissionOutcome.Cancelled
 
 word _editor(root: String) -> acp.Client
-    let repo = sh(["pwd"], ".") try
-    file.write(zhex() + "\nrun\n" + repo + "/testdata/scripted-agent.zhex", root + "/command") try
-    sh(["sh", "testdata/stage-editor.sh", root], ".") try
-    let client = acp.spawn([zhex(), "run", root + "/test-editor.zhex", "serve", "-home", root], root, "inherit", 5000) try
+    let repo = test-support.sh(["pwd"], ".") try
+    file.write(test-support.zhex() + "\nrun\n" + repo + "/testdata/scripted-agent.zhex", root + "/command") try
+    test-support.sh(["sh", "testdata/stage-editor.sh", root], ".") try
+    let client = acp.spawn([test-support.zhex(), "run", root + "/test-editor.zhex", "serve", "-home", root], root, "inherit", 5000) try
     acp.initialize(client, acp.client-capabilities()) catch problem
         acp.close(client)
         return err(problem)
@@ -137,8 +119,8 @@ word _pending(root: String, id: String) -> Unit
 
 ## Cancel while the server waits for a permission.
 word test-served-cancel()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let client = _editor(root) try
     defer acp.close(client)
     let id = acp.new-session(client, root) try
@@ -158,8 +140,8 @@ word _wait-for-permission(client: acp.Client, id: String) -> Unit
 
 ## Close input instead of answering the permission. The saved step survives.
 word test-served-disconnect()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let client = _editor(root) try
     defer acp.close(client)
     let id = acp.new-session(client, root) try
@@ -170,10 +152,10 @@ word test-served-disconnect()
 
 ## A failed step stays next. An unknown or unsafe session never creates a home.
 word test-served-errors()
-    let root = scratch() try
-    defer clean(root)
-    let path = sh(["pwd"], ".") try + "/example.zhex"
-    let who = live.new("clerk", ["env", "CLERK_SCRIPT=fail: tired", zhex(), "run", path, "serve", "-home", root])
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let path = test-support.sh(["pwd"], ".") try + "/example.zhex"
+    let who = live.new("clerk", ["env", "CLERK_SCRIPT=fail: tired", test-support.zhex(), "run", path, "serve", "-home", root])
     for id in ["../outside", random.uuid() try]
         let bad = executor.open(who, id, root) catch problem
             check.equal(error.detail(problem, "rpc-code"), "-32002")
@@ -205,8 +187,8 @@ word _allow(request: acp.PermissionRequest) -> acp.PermissionOutcome
 
 ## Report both saved steps, then answer with the first item's result.
 word test-served-progress()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let client = _editor(root) try
     defer acp.close(client)
     let id = acp.new-session(client, root) try
@@ -221,8 +203,8 @@ word test-served-progress()
 
 ## A chain of follow-ups stops at the usual run limit.
 word test-served-limit()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let client = _editor(root) try
     defer acp.close(client)
     let id = acp.new-session(client, root) try
@@ -244,12 +226,12 @@ word open-failure(who: executor.Executor, session: String, folder: String) -> _F
     _Failure("", "")
 
 word scripted-argv() -> List<String>
-    let repo = sh(["pwd"], ".") try
-    [zhex(), "run", repo + "/testdata/scripted-agent.zhex"]
+    let repo = test-support.sh(["pwd"], ".") try
+    [test-support.zhex(), "run", repo + "/testdata/scripted-agent.zhex"]
 
 word test-model-and-thinking-are-applied()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let suffix = live.new("scripted", scripted-argv() try, 10_000, "glm-latest", "high")
     let talk = executor.open(suffix, "", root) try
     check.equal((executor.say(talk, "script: one, two", executor.choose("allow_once", _)) try).words, "one")
@@ -261,8 +243,8 @@ word test-model-and-thinking-are-applied()
 
 ## The mode is set after the model, and again when a session is continued.
 word test-permission-mode()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let who = live.new("scripted", scripted-argv() try, 10_000, "glm-latest", "high", executor.ignore(_), "careful")
     let talk = executor.open(who, "", root) try
     check.equal((executor.say(talk, "script: mode, mode, mode", executor.choose("allow_once", _)) try).words, "careful")
@@ -280,8 +262,8 @@ word test-permission-mode()
 ## A live conversation says what its agent offers, and can be given another
 ## choice for itself.
 word test-a-talk-says-what-it-offers()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let argv = scripted-argv() try
     let talk = executor.open(live.new("scripted", argv, 10_000), "", root) try
     defer executor.close(talk)
@@ -304,8 +286,8 @@ word test-a-talk-says-what-it-offers()
         executor.Choices(models: [], model: "", levels: [], thinking: "")
     check.equal(code, "thinking-unknown")
     check.equal(refused.model, "")
-    let repo = sh(["pwd"], ".") try
-    let clerk = executor.open(live.new("clerk", ["env", "CLERK_SCRIPT=ok", zhex(), "run", repo + "/example.zhex", "serve", "-home", root + "/clerk"], 10_000), "", root) try
+    let repo = test-support.sh(["pwd"], ".") try
+    let clerk = executor.open(live.new("clerk", ["env", "CLERK_SCRIPT=ok", test-support.zhex(), "run", repo + "/example.zhex", "serve", "-home", root + "/clerk"], 10_000), "", root) try
     defer executor.close(clerk)
     check.equal(clerk.choices.model, "Default")
     check.equal(list.length(clerk.choices.models), 1)
@@ -313,8 +295,8 @@ word test-a-talk-says-what-it-offers()
     check.equal((choose("Default", "") try).model, "Default")
 
 word test-thinking-level-depends-on-the-model()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let argv = scripted-argv() try
     let wrong = open-failure(live.new("scripted", argv, 10_000, "local/tiny", "high"), "", root)
     check.equal(wrong.code, "thinking-unknown")
@@ -322,8 +304,8 @@ word test-thinking-level-depends-on-the-model()
     executor.close(talk)
 
 word test-bad-values-name-what-is-close()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let argv = scripted-argv() try
     let missing = open-failure(live.new("scripted", argv, 10_000, "gpt-6.2-astr", ""), "", root)
     check.equal(missing.code, "model-unknown")
@@ -343,8 +325,8 @@ word test-bad-values-name-what-is-close()
     check.true(text.index-of(bad-thinking.message, "medium") >= 0, bad-thinking.message)
 
 word test-session-continued-gets-settings-again()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let argv = scripted-argv() try
     let talk = executor.open(live.new("scripted", argv, 10_000, "glm-latest", "high"), "", root) try
     let id = talk.session
@@ -359,38 +341,36 @@ word test-session-continued-gets-settings-again()
 const _fixed = "use agent\nuse scripted\n\n## A clerk whose model is fixed.\nword main()\n    agent.start(agent.Agent(name: \"clerk\", executor: scripted.new([], []), choose-model: false))\n"
 
 word test-missing-options-are-named()
-    let root = scratch() try
-    defer clean(root)
-    sh(["sh", "testdata/stage-editor.sh", root], ".") try
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    test-support.sh(["sh", "testdata/stage-editor.sh", root], ".") try
     file.write(_fixed, root + "/fixed.zhex") try
     let path = root + "/fixed.zhex"
-    let model-who = live.new("clerk", [zhex(), "run", path, "serve", "-home", root + "/clerk1"], 10_000, "some-model", "")
+    let model-who = live.new("clerk", [test-support.zhex(), "run", path, "serve", "-home", root + "/clerk1"], 10_000, "some-model", "")
     let model = open-failure(model-who, "", root)
     check.equal(model.code, "not-offered")
     check.true(text.index-of(model.message, "model") >= 0, model.message)
-    let thinking-who = live.new("clerk", [zhex(), "run", path, "serve", "-home", root + "/clerk2"], 10_000, "", "high")
+    let thinking-who = live.new("clerk", [test-support.zhex(), "run", path, "serve", "-home", root + "/clerk2"], 10_000, "", "high")
     let thinking = open-failure(thinking-who, "", root)
     check.equal(thinking.code, "not-offered")
     check.true(text.index-of(thinking.message, "thinking") >= 0, thinking.message)
-    let plain = executor.open(live.new("clerk", [zhex(), "run", path, "serve", "-home", root + "/clerk3"]), "", root) try
+    let plain = executor.open(live.new("clerk", [test-support.zhex(), "run", path, "serve", "-home", root + "/clerk3"]), "", root) try
     check.true(plain.session != "", "a plain session opens")
     executor.close(plain)
 
 const _probe = "use executor\nuse live\n\nword main()\n    let root = console.arg(0) catch \".\"\n    let timeout = text.to-int(console.arg(1) catch \"10000\") catch 10000\n    let model = console.arg(2) catch \"\"\n    let thinking = console.arg(3) catch \"\"\n    let command = text.split(file.read(root + \"/command\") try, \"\\n\")\n    let who = live.new(\"agent\", command, timeout, model, thinking)\n    let talk = executor.open(who, \"\", root) catch problem\n        console.err(\"open \" + error.code(problem) + \": \" + error.message(problem))\n        console.exit(1)\n    executor.close(talk)\n"
 
 word probe(root: String, command: List<String>, model: String, thinking: String) -> process.ProcessResult
-    let repo = sh(["pwd"], ".") try
     file.write(text.join(command, "\n"), root + "/command") try
-    for name in ["executor.zhex", "live.zhex", "harness.zhex", "endpoint.zhex", "prompt.zhex", "sandbox.zhex"]
-        file.write(file.read(repo + "/" + name) try, root + "/" + name) try
+    test-support.copy-modules(root) try
     file.write(_probe, root + "/probe.zhex") try
-    process.run([zhex(), "run", root + "/probe.zhex", root, "10000", model, thinking], process.ProcessOptions(workdir: root)) try
+    process.run([test-support.zhex(), "run", root + "/probe.zhex", root, "10000", model, thinking], process.ProcessOptions(workdir: root)) try
 
 word test-the-log-line-shows-model-and-level()
-    let root = scratch() try
-    defer clean(root)
-    let repo = sh(["pwd"], ".") try
-    let command = [zhex(), "run", repo + "/testdata/scripted-agent.zhex"]
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let repo = test-support.sh(["pwd"], ".") try
+    let command = [test-support.zhex(), "run", repo + "/testdata/scripted-agent.zhex"]
     let plain = probe(root, command, "", "") try
     check.equal(plain.exit-code, 0, plain.stderr)
     check.true(text.index-of(plain.stderr, "openai/gpt-6.2-astra") >= 0, plain.stderr)
@@ -400,19 +380,19 @@ word test-the-log-line-shows-model-and-level()
     check.equal(picked.exit-code, 0, picked.stderr)
     check.true(text.index-of(picked.stderr, "nexus-fireworks/accounts/fireworks/routers/glm-latest") >= 0, picked.stderr)
     check.true(text.index-of(picked.stderr, "high") >= 0, picked.stderr)
-    let clerk = [zhex(), "run", repo + "/example.zhex", "serve", "-home", root + "/clerk"]
+    let clerk = [test-support.zhex(), "run", repo + "/example.zhex", "serve", "-home", root + "/clerk"]
     let silent = probe(root, clerk, "", "") try
     check.equal(silent.exit-code, 0, silent.stderr)
     check.equal(text.trim(silent.stderr), "model: Default")
 
 ## Another client cannot prompt a session that is waiting for permission.
 word test-served-busy()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let client = _editor(root) try
     defer acp.close(client)
     let id = acp.new-session(client, root) try
-    let who = live.new("editor", [zhex(), "run", root + "/test-editor.zhex", "serve", "-home", root])
+    let who = live.new("editor", [test-support.zhex(), "run", root + "/test-editor.zhex", "serve", "-home", root])
     let other = executor.open(who, id, root) try
     defer executor.close(other)
     _wait-for-permission(client, id) try
@@ -432,8 +412,8 @@ word _note-event(seen: List<String>, event: executor.Event) -> Unit
             pass
 
 word test-usage-update-reports-cost-and-plan()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let seen: List<String> = []
     let sink = _note-event(seen, _)
     let argv = scripted-argv() try
@@ -449,13 +429,13 @@ word test-usage-update-reports-cost-and-plan()
 ## Codex's plan is asked between turns. An agent that does not know the
 ## request has said nothing.
 word test-quota-ask-reports-pools()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     file.write("done|5h=0;7d=31", root + "/orders") try
     let seen: List<String> = []
     let sink = _note-event(seen, _)
-    let repo = sh(["pwd"], ".") try
-    let argv = ["env", "QUOTA_SCRIPT=" + root + "/orders", zhex(), "run", repo + "/testdata/quota-agent.zhex"]
+    let repo = test-support.sh(["pwd"], ".") try
+    let argv = ["env", "QUOTA_SCRIPT=" + root + "/orders", test-support.zhex(), "run", repo + "/testdata/quota-agent.zhex"]
     let who = live.new("quota", argv, 10_000, "", "", sink)
     let talk = executor.open(who, "", root) try
     defer executor.close(talk)
@@ -468,8 +448,8 @@ word test-quota-ask-reports-pools()
     check.equal(list.length(seen), before)
 
 word test-usage-without-cost-stays-unreported()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let seen: List<String> = []
     let who = live.new("scripted", scripted-argv() try, 10_000, "", "", _note-event(seen, _))
     let talk = executor.open(who, "", root) try
@@ -489,8 +469,8 @@ word _stop-at-eighty(event: executor.Event) -> String
             ""
 
 word test-usage-update-cancels-at-the-limit()
-    let root = scratch() try
-    defer clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     let argv = scripted-argv() try
     let who = live.new("scripted", argv, 10_000, "", "", executor.ignore(_), "", _stop-at-eighty(_))
     let talk = executor.open(who, "", root) try

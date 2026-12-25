@@ -3,49 +3,24 @@
 # variable.
 
 use std/process
-use usage-for-tests
+use test-support
 
-word zhex() -> String
-    match env.get("ZHEX")
-        case Option.Some(path)
-            path
-        case Option.None
-            "zhex"
-
-word sh(argv: List<String>, folder: String) -> String
-    let result = process.run(argv, process.ProcessOptions(workdir: folder)) try
-    if result.exit-code != 0
-        return err(error.new("setup", argv[0] + " failed: " + result.stderr))
-    text.trim(result.stdout)
-
-word repo() -> String
-    sh(["pwd"], ".") try
-
-word scratch(count: Int) -> String
-    let root = sh(["mktemp", "-d"], ".") try
+word scratch-many(count: Int) -> String
+    let root = test-support.scratch() try
     file.make-folder(root + "/main") try
-    sh(["git", "init", "-q"], root + "/main") try
-    sh(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "start"], root + "/main") try
+    test-support.sh(["git", "init", "-q"], root + "/main") try
+    test-support.sh(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "start"], root + "/main") try
     for i in range(1, count + 1)
-        sh(["git", "worktree", "add", "-q", "../work" + i], root + "/main") try
+        test-support.sh(["git", "worktree", "add", "-q", "../work" + i], root + "/main") try
     file.make-folder(root + "/tasks") try
-    usage-for-tests.keep-in(root) try
     root
 
-word clean(root: String) -> Unit
-    file.delete-tree(root) catch problem
-        console.err(error.message(problem))
-
-word pause(ms: Int) -> Unit
-    duration.sleep(duration.from-milliseconds(ms)) catch problem
-        console.err(error.message(problem))
-
 word runner-command() -> String
-    zhex() + " run " + repo() try + "/runner.zhex"
+    test-support.zhex() + " run " + test-support.repo() try + "/runner.zhex"
 
 word write-task(folder: String, name: String, workdir: String, script: String, priority: String = "", status: String = "next") -> String
     let path = file.join(folder, name)
-    let agent = zhex() + " run " + repo() try + "/testdata/scripted-agent.zhex"
+    let agent = test-support.zhex() + " run " + test-support.repo() try + "/testdata/scripted-agent.zhex"
     let prio = if priority == ""
         ""
     else
@@ -54,14 +29,8 @@ word write-task(folder: String, name: String, workdir: String, script: String, p
     file.write(contents, path) try
     path
 
-word field(path: String, name: String) -> String
-    for line in text.split(file.read(path) try, "\n")
-        if text.starts-with(line, name + ":")
-            return text.trim(text.slice(line, text.length(name) + 1))
-    "(missing)"
-
 word run-many-runner(folder: String, jobs: String, runner: String) -> process.ProcessResult
-    let argv: List<String> = [zhex(), "run", repo() try + "/many.zhex", folder]
+    let argv: List<String> = [test-support.zhex(), "run", test-support.repo() try + "/many.zhex", folder]
     if jobs != ""
         list.append(argv, jobs)
     process.run(argv, process.ProcessOptions(env: {"RUNNER": runner})) try
@@ -71,7 +40,7 @@ word run-many(folder: String, jobs: String = "") -> process.ProcessResult
 
 word start-many(folder: String, jobs: String, pidfile: String) -> Proc
     let runner = runner-command() try
-    let argv: List<String> = ["sh", "-c", "echo $$ > " + pidfile + "; exec \"$@\"", "sh", zhex(), "run", repo() try + "/many.zhex", folder]
+    let argv: List<String> = ["sh", "-c", "echo $$ > " + pidfile + "; exec \"$@\"", "sh", test-support.zhex(), "run", test-support.repo() try + "/many.zhex", folder]
     if jobs != ""
         list.append(argv, jobs)
     proc.spawn(argv, ".", true, {"RUNNER": runner}, "inherit") try
@@ -98,26 +67,15 @@ word drain(child: Proc, timeout-ms: Int) -> String
 word starts(output: String) -> List<String>
     [text.trim(text.slice(line, 6)) for line in text.split(output, "\n") if text.starts-with(line, "start ")]
 
-word wait-file(path: String, timeout-ms: Int) -> String
-    let start = instant.now()
-    while true
-        let got = file.read(path) catch ""
-        if text.trim(got) != ""
-            return text.trim(got)
-        if duration.to-milliseconds(duration.between(start, instant.now())) > timeout-ms
-            return err(error.new("test-timeout", path + " was not written"))
-        pause(20)
-    ""
-
 word wait-status(path: String, wanted: String, timeout-ms: Int) -> Unit
     let start = instant.now()
     while true
-        let status = field(path, "status") catch ""
+        let status = test-support.field(path, "status") catch ""
         if status == wanted
             return
         if duration.to-milliseconds(duration.between(start, instant.now())) > timeout-ms
             return err(error.new("test-timeout", path + " is " + status + ", not " + wanted))
-        pause(20)
+        test-support.pause(20)
 
 word children(pid: String) -> List<String>
     let result = process.run(["ps", "-o", "pid=", "--ppid", pid], process.ProcessOptions()) try
@@ -152,7 +110,7 @@ word wait-gone(pids: List<String>, timeout-ms: Int) -> Unit
             return
         if duration.to-milliseconds(duration.between(start, instant.now())) > timeout-ms
             return err(error.new("test-timeout", "processes still running: " + text.join(pids, ", ")))
-        pause(20)
+        test-support.pause(20)
 
 word kill-int(pid: String) -> Unit
     let result = process.run(["kill", "-INT", pid], process.ProcessOptions()) try
@@ -160,8 +118,8 @@ word kill-int(pid: String) -> Unit
         return err(error.new("setup", "kill -INT " + pid + " failed: " + result.stderr))
 
 word test-order()
-    let root = scratch(5) try
-    defer clean(root)
+    let root = scratch-many(5) try
+    defer test-support.clean(root)
     let tasks = root + "/tasks"
     write-task(tasks, "z.md", root + "/work1", "done", "2") try
     write-task(tasks, "a.md", root + "/work2", "done", "") try
@@ -171,12 +129,12 @@ word test-order()
     let result = run-many(tasks, "1") try
     check.equal(result.exit-code, 0)
     check.equal(starts(result.stdout), ["b.md", "m.md", "z.md", "a.md", "c.md"])
-    check.equal(field(tasks + "/b.md", "status") try, "review")
+    check.equal(test-support.field(tasks + "/b.md", "status") try, "review")
     check.true(text.index-of(file.read(tasks + "/b.md.log") try, "review") >= 0, "the log has the run's output")
 
 word test-overlap()
-    let root = scratch(2) try
-    defer clean(root)
+    let root = scratch-many(2) try
+    defer test-support.clean(root)
     let tasks = root + "/tasks"
     let a = write-task(tasks, "a.md", root + "/work1", "chatter, done") try
     let b = write-task(tasks, "b.md", root + "/work2", "chatter, done") try
@@ -185,19 +143,19 @@ word test-overlap()
     defer proc.kill(many)
     wait-status(a, "building", 20000) try
     wait-status(b, "building", 20000) try
-    check.equal(field(a, "status") try, "building")
-    check.equal(field(b, "status") try, "building")
+    check.equal(test-support.field(a, "status") try, "building")
+    check.equal(test-support.field(b, "status") try, "building")
     let out = drain(many, 100) try
     let code = proc.wait(many) try
     check.equal(code, 0)
-    check.equal(field(a, "status") try, "review")
-    check.equal(field(b, "status") try, "review")
+    check.equal(test-support.field(a, "status") try, "review")
+    check.equal(test-support.field(b, "status") try, "review")
     check.true(text.index-of(out, "start a.md") >= 0, out)
     check.true(text.index-of(out, "start b.md") >= 0, out)
 
 word test-max-jobs()
-    let root = scratch(3) try
-    defer clean(root)
+    let root = scratch-many(3) try
+    defer test-support.clean(root)
     let tasks = root + "/tasks"
     let a = write-task(tasks, "a.md", root + "/work1", "silent") try
     let b = write-task(tasks, "b.md", root + "/work2", "silent") try
@@ -207,15 +165,15 @@ word test-max-jobs()
     defer proc.kill(many)
     wait-status(a, "building", 20000) try
     wait-status(b, "building", 20000) try
-    pause(300)
+    test-support.pause(300)
     var building = 0
     for path in [a, b, c]
-        if (field(path, "status") try) == "building"
+        if (test-support.field(path, "status") try) == "building"
             building = building + 1
     check.equal(building, 2)
-    check.equal(field(c, "status") try, "next")
+    check.equal(test-support.field(c, "status") try, "next")
     check.false(file.exists(c + ".log"), "the third task did not start")
-    let pid = wait-file(pidfile, 20000) try
+    let pid = test-support.wait-file(pidfile, 20000) try
     let pids = descendants(pid) try
     kill-int(pid) try
     let _out = drain(many, 200) try
@@ -223,17 +181,17 @@ word test-max-jobs()
     wait-gone(pids, 20000) try
 
 word test-busy-worktree-does-not-hold-up()
-    let root = scratch(2) try
-    defer clean(root)
+    let root = scratch-many(2) try
+    defer test-support.clean(root)
     let tasks = root + "/tasks"
     let a = write-task(tasks, "a.md", root + "/work1", "chatter, done") try
     let b = write-task(tasks, "b.md", root + "/work1", "x, x, done") try
     let c = write-task(tasks, "c.md", root + "/work2", "done") try
     let result = run-many(tasks, "2") try
     check.equal(result.exit-code, 0)
-    check.equal(field(a, "status") try, "review")
-    check.equal(field(b, "status") try, "review")
-    check.equal(field(c, "status") try, "review")
+    check.equal(test-support.field(a, "status") try, "review")
+    check.equal(test-support.field(b, "status") try, "review")
+    check.equal(test-support.field(c, "status") try, "review")
     let out = result.stdout
     let started-c = text.index-of(out, "start c.md")
     let ended-a = text.index-of(out, "end a.md")
@@ -243,8 +201,8 @@ word test-busy-worktree-does-not-hold-up()
     check.true(ended-a < started-b, "b waits for a: " + out)
 
 word test-same-worktree()
-    let root = scratch(1) try
-    defer clean(root)
+    let root = scratch-many(1) try
+    defer test-support.clean(root)
     file.make-folder(root + "/work1/sub") try
     let tasks = root + "/tasks"
     let a = write-task(tasks, "a.md", root + "/work1", "chatter, done") try
@@ -253,22 +211,22 @@ word test-same-worktree()
     let result = run-many(tasks, "2") try
     let elapsed = duration.to-milliseconds(duration.between(started, instant.now()))
     check.equal(result.exit-code, 0)
-    check.equal(field(a, "status") try, "review")
-    check.equal(field(b, "status") try, "review")
+    check.equal(test-support.field(a, "status") try, "review")
+    check.equal(test-support.field(b, "status") try, "review")
     check.true(elapsed > 3200, "same-worktree tasks should wait for each other: " + elapsed + " ms")
     check.true(text.index-of(result.stdout, "end a.md") < text.index-of(result.stdout, "start b.md"), result.stdout)
 
 word test-outcomes()
-    let root = scratch(3) try
-    defer clean(root)
+    let root = scratch-many(3) try
+    defer test-support.clean(root)
     let tasks = root + "/tasks"
     let done = write-task(tasks, "done.md", root + "/work1", "done") try
     let blocked = write-task(tasks, "blocked.md", root + "/work2", "blocked") try
     let failed = write-task(tasks, "failed.md", root + "/work3", "crash") try
     let result = run-many(tasks, "3") try
     check.equal(result.exit-code, 1)
-    check.equal(field(done, "status") try, "review")
-    check.equal(field(blocked, "status") try, "blocked")
+    check.equal(test-support.field(done, "status") try, "review")
+    check.equal(test-support.field(blocked, "status") try, "blocked")
     check.true(text.index-of(result.stdout, "done.md: review") >= 0, result.stdout)
     check.true(text.index-of(result.stdout, "blocked.md: blocked") >= 0, result.stdout)
     check.true(text.index-of(result.stdout, "which key") >= 0, result.stdout)
@@ -278,8 +236,8 @@ word test-outcomes()
     check.true(text.index-of(log, "acp-agent-exit") >= 0, log)
 
 word test-blocked-only-exit()
-    let root = scratch(1) try
-    defer clean(root)
+    let root = scratch-many(1) try
+    defer test-support.clean(root)
     let tasks = root + "/tasks"
     write-task(tasks, "blocked.md", root + "/work1", "blocked") try
     let result = run-many(tasks, "1") try
@@ -287,19 +245,19 @@ word test-blocked-only-exit()
     check.true(text.index-of(result.stdout, "blocked.md: blocked - which key") >= 0, result.stdout)
 
 word test-read-error-ends-task()
-    let root = scratch(2) try
-    defer clean(root)
+    let root = scratch-many(2) try
+    defer test-support.clean(root)
     let tasks = root + "/tasks"
     let bad = write-task(tasks, "bad.md", root + "/work1", "done") try
     let good = write-task(tasks, "good.md", root + "/work2", "done") try
     let script = root + "/runner.sh"
-    let body = "#!/bin/sh\ncase \"$1\" in\n  *bad.md)\n    head -c 1100000 /dev/zero | tr '\\0' 'x'\n    echo\n    sleep 30\n    ;;\n  *)\n    exec " + zhex() + " run " + repo() try + "/runner.zhex \"$1\"\n    ;;\nesac\n"
+    let body = "#!/bin/sh\ncase \"$1\" in\n  *bad.md)\n    head -c 1100000 /dev/zero | tr '\\0' 'x'\n    echo\n    sleep 30\n    ;;\n  *)\n    exec " + test-support.zhex() + " run " + test-support.repo() try + "/runner.zhex \"$1\"\n    ;;\nesac\n"
     file.write(body, script) try
     let started = instant.now()
     let result = run-many-runner(tasks, "2", "sh " + script) try
     let elapsed = duration.to-milliseconds(duration.between(started, instant.now()))
     check.equal(result.exit-code, 1)
-    check.equal(field(good, "status") try, "review")
+    check.equal(test-support.field(good, "status") try, "review")
     check.true(elapsed < 20000, "a read error ends the bad task at once: " + elapsed + " ms")
     let log = file.read(bad + ".log") try
     check.true(text.index-of(log, "proc.read-line") >= 0, log)
@@ -307,8 +265,8 @@ word test-read-error-ends-task()
     check.true(text.index-of(result.stdout, "proc.read-line") >= 0, result.stdout)
 
 word test-not-a-task()
-    let root = scratch(0) try
-    defer clean(root)
+    let root = scratch-many(0) try
+    defer test-support.clean(root)
     let tasks = root + "/tasks"
     file.write("# Notes\n", tasks + "/README.md") try
     let result = run-many(tasks, "1") try
@@ -317,8 +275,8 @@ word test-not-a-task()
     check.true(text.index-of(result.stdout, "no tasks to run") >= 0, result.stdout)
 
 word test-interrupt-and-continue()
-    let root = scratch(2) try
-    defer clean(root)
+    let root = scratch-many(2) try
+    defer test-support.clean(root)
     let tasks = root + "/tasks"
     let blocked = write-task(tasks, "blocked.md", root + "/work2", "blocked") try
     let path = write-task(tasks, "work.md", root + "/work1", "silent") try
@@ -327,8 +285,8 @@ word test-interrupt-and-continue()
     defer proc.kill(many)
     wait-status(blocked, "blocked", 4000) try
     wait-status(path, "building", 4000) try
-    wait-file(root + "/work1/taken", 4000) try
-    let pid = wait-file(pidfile, 4000) try
+    test-support.wait-file(root + "/work1/taken", 4000) try
+    let pid = test-support.wait-file(pidfile, 4000) try
     let pids = descendants(pid) try
     check.true(list.length(pids) >= 2, "the runner and its agent are running")
     kill-int(pid) try
@@ -340,10 +298,10 @@ word test-interrupt-and-continue()
     let tail = text.slice(out, summary-at)
     check.true(text.index-of(tail, "blocked.md: blocked") >= 0, tail)
     check.true(text.index-of(tail, "work.md: building") >= 0, tail)
-    check.equal(field(path, "status") try, "building")
+    check.equal(test-support.field(path, "status") try, "building")
     wait-gone(pids, 20000) try
     let contents = file.read(path) try
     file.write(text.replace(contents, "script: silent", "script: x, done"), path) try
     let result = run-many(tasks, "1") try
     check.equal(result.exit-code, 0)
-    check.equal(field(path, "status") try, "review")
+    check.equal(test-support.field(path, "status") try, "review")

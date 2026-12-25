@@ -3,6 +3,8 @@ use guide
 use memory
 use skills
 use serve
+use whole
+use home
 
 ## One request. A blocked item's result says why it stopped.
 type Item = record
@@ -69,14 +71,14 @@ word commands() -> List<guide.Command>
 ## The options every agent program takes.
 word options() -> List<guide.Field>
     [
-        guide.Field("--home <folder>", "~/.zhex-agents/<name>", "Folder that holds state.json and sessions; under zhex run write -home.", "owner", "/work/clerk", "option"),
-        guide.Field("--step-limit <n>", "20", "Most steps in one run; under zhex run write -step-limit.", "owner", "5", "option")
+        guide.Field(name: "--home <folder>", default: "~/.zhex-agents/<name>", meaning: "Folder that holds state.json and sessions; under zhex run write -home.", writer: "owner", example: "/work/clerk", where: "option"),
+        guide.Field(name: "--step-limit <n>", default: "20", meaning: "Most steps in one run; under zhex run write -step-limit.", writer: "owner", example: "5", where: "option")
     ]
 
 ## The environment variables every agent program reads.
 word environment() -> List<guide.Field>
     [
-        guide.Field("HOME", "none", "Sets the default home under ~/.zhex-agents/<name>.", "owner", "/home/you", "environment")
+        guide.Field(name: "HOME", default: "none", meaning: "Sets the default home under ~/.zhex-agents/<name>.", writer: "owner", example: "/home/you", where: "environment")
     ]
 
 ## What each exit status means for an agent program.
@@ -101,10 +103,9 @@ word _guide-files(definition: Agent) -> List<guide.Place>
     ]
 
 word _guide-home(name: String) -> String
-    match env.get("HOME")
+    match home.root()
         case Option.Some(folder)
-            if folder != ""
-                return file.join(folder, ".zhex-agents/" + name)
+            return home.app(folder, name)
         case Option.None
             pass
     ""
@@ -265,11 +266,7 @@ word forget(state: State, name: String) -> State
 word _save(home: String, state: State) -> Result<Unit, Error>
     _validate(state) try
     let path = file.join(home, "state.json")
-    let next = path + ".next"
-    file.write-private(json.encode(state) try, next) try
-    file.sync(next) try
-    file.move(next, path, true) try
-    file.sync(home) try
+    whole.write(path, json.encode(state) try) try
     ok()
 
 word _load(definition: Agent, home: String) -> State
@@ -482,10 +479,9 @@ word command(definition: Agent, home: String, args: List<String>) -> Result<Unit
     ok()
 
 word _default-home(name: String) -> String
-    match env.get("HOME")
+    match home.root()
         case Option.Some(folder)
-            if folder != ""
-                return file.join(folder, ".zhex-agents/" + name)
+            return home.app(folder, name)
         case Option.None
             pass
     console.fail("set HOME or give --home <folder>")

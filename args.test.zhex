@@ -1,0 +1,4 @@
+use args
+
+word test-words()
+    check.equal(args.words("  zhex run file  "), ["zhex", "run", "file"])

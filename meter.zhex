@@ -1,0 +1,9 @@
+## Format the shared meter text from its totals and elapsed time.
+word line(turn: Int, context: Int, tokens: Int, cost: String, elapsed-ms: Int, working-ms: Int) -> String
+    let minutes = int.to-string(elapsed-ms / 60_000) + "." + int.to-string((elapsed-ms % 60_000) / 6000)
+    var shown = "context " + context + " tokens | total " + tokens + " tokens | cost " + cost + " | " + minutes + " min"
+    if turn >= 0
+        shown = "[meter] turn " + turn + " | " + shown
+    if working-ms >= 0
+        shown = "working " + (working-ms / 1000) + "s | " + shown
+    shown

@@ -4,36 +4,16 @@ use job
 use scripted
 use std/process
 use task
-use usage-for-tests
-
-word _zhex() -> String
-    match env.get("ZHEX")
-        case Option.Some(path)
-            path
-        case Option.None
-            "zhex"
-
-word _sh(argv: List<String>, folder: String = ".") -> String
-    let ran = process.run(argv, process.ProcessOptions(workdir: folder)) try
-    if ran.exit-code != 0
-        return err(error.new("setup", ran.stderr))
-    let out = text.trim(ran.stdout)
-    if list.length(argv) > 0 and argv[0] == "mktemp"
-        usage-for-tests.keep-in(out) try
-    out
+use test-support
 
 word _worker() -> String
-    _zhex() + " run " + _sh(["pwd"]) try + "/testdata/scripted-agent.zhex"
-
-word _clean(root: String) -> Unit
-    file.delete-tree(root) catch problem
-        console.err(error.message(problem))
+    test-support.zhex() + " run " + test-support.sh(["pwd"], ".") try + "/testdata/scripted-agent.zhex"
 
 word _trees(root: String, names: List<String>) -> Unit
-    _sh(["git", "init", "-q", "main"], root) try
-    _sh(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "start"], root + "/main") try
+    test-support.sh(["git", "init", "-q", "main"], root) try
+    test-support.sh(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "start"], root + "/main") try
     for name in names
-        _sh(["git", "worktree", "add", "-q", "../" + name], root + "/main") try
+        test-support.sh(["git", "worktree", "add", "-q", "../" + name], root + "/main") try
 
 word _saved(path: String) -> task.Task
     task.parse(file.read(path) try) try
@@ -49,8 +29,8 @@ word _reject(context: agent.Context, item: agent.Item, work: job.Job) -> Unit
 
 ## A failed check blocks at the limit. Only again opens a finished job.
 word test-again()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.sh(["mktemp", "-d"]) try
+    defer test-support.clean(root)
     _trees(root, ["work"]) try
     let context = _context(root)
     let item = agent.Item(9, "release")
@@ -93,8 +73,8 @@ word test-again()
 
 ## Failed turns leave a session to continue and return the last complete reply.
 word test-building()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.sh(["mktemp", "-d"]) try
+    defer test-support.clean(root)
     _trees(root, ["work"]) try
     let context = _context(root)
     let item = agent.Item(1, "release")
@@ -120,8 +100,8 @@ word _rejected(context: agent.Context, jobs: List<job.Job>, limit: Int) -> Strin
 
 ## Invalid batches cannot start work or leave ready tasks for a later run.
 word test-invalid()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.sh(["mktemp", "-d"]) try
+    defer test-support.clean(root)
     let context = _context(root)
     let work = job.Job("code", "build", ["true"], root)
     check.equal(_rejected(context, [work], 0), "job-limit")
@@ -133,8 +113,8 @@ word test-invalid()
 
 ## An agent that cannot start names its command. A later run can still take the job.
 word test-runner()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.sh(["mktemp", "-d"]) try
+    defer test-support.clean(root)
     _trees(root, ["work"]) try
     let item = agent.Item(1, "release")
     let work = job.Job("code", "script: done", ["true"], root + "/work", _worker() try)
@@ -147,8 +127,8 @@ word test-runner()
 
 ## Empty checks use the task defaults. Mixed results keep their input positions.
 word test-outcomes()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.sh(["mktemp", "-d"]) try
+    defer test-support.clean(root)
     _trees(root, ["a", "b", "c"]) try
     let item = agent.Item(1, "release")
     let context = _context(root)
@@ -173,8 +153,8 @@ word test-outcomes()
 
 ## The second task sees the first task's check even through a subfolder.
 word test-same-tree()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.sh(["mktemp", "-d"]) try
+    defer test-support.clean(root)
     _trees(root, ["work"]) try
     let tree = root + "/work"
     file.make-folder(tree + "/sub") try
@@ -205,16 +185,16 @@ word _kill-before-save(root: String, run: List<String>) -> Unit
 
 ## Interrupt a compiled agent with two builds active and one finished.
 word test-plan()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.sh(["mktemp", "-d"]) try
+    defer test-support.clean(root)
     _trees(root, ["code", "docs", "tests"]) try
-    _sh(["sh", "testdata/stage-editor.sh", root]) try
-    _sh(["cp", "testdata/test-plan.zhex.in", root + "/plan.zhex"]) try
+    test-support.sh(["sh", "testdata/stage-editor.sh", root]) try
+    test-support.sh(["cp", "testdata/test-plan.zhex.in", root + "/plan.zhex"]) try
     file.write(_worker() try, root + "/worker") try
-    file.write(_zhex() + "\nrun\n" + _sh(["pwd"]) try + "/runner.zhex", root + "/runner") try
-    _sh([_zhex(), "compile", "--target=native", "-o", "bin", "plan.zhex"], root) try
+    file.write(test-support.zhex() + "\nrun\n" + test-support.sh(["pwd"], ".") try + "/runner.zhex", root + "/runner") try
+    test-support.sh([test-support.zhex(), "compile", "--target=native", "-o", "bin", "plan.zhex"], root) try
     let plan = ["./bin/bin", "--home", root]
-    _sh(list.append-all(plan[:], ["tell", "ship"]), root) try
+    test-support.sh(list.append-all(plan[:], ["tell", "ship"]), root) try
     let run = list.append-all(plan[:], ["run", "-step-limit", "2"])
     let argv = list.append-all(["sh", "-c", "echo $$ > pid; exec \"$@\"", "sh"], run)
     let child = proc.spawn(argv, root, true, {"RUNNER": "missing"}, "inherit") try
@@ -229,15 +209,15 @@ word test-plan()
     check.equal((_saved(prefix + "docs.md") try).status, "review")
     check.equal((_saved(prefix + "docs.md") try).attempts, 3)
     check.true(text.contains(file.read(root + "/docs/told") try, "No such file"))
-    _sh(["kill", "-INT", text.trim(file.read(root + "/pid") try)]) try
+    test-support.sh(["kill", "-INT", text.trim(file.read(root + "/pid") try)]) try
     check.not-equal(proc.wait(child, 4000) try, 0)
     check.equal([part.status for part in _items(root) try], ["done", "next", "next", "next"])
     for name in ["code", "tests"]
         check.equal((_saved(prefix + name + ".md") try).status, "building")
     _kill-before-save(root, run) try
-    _sh(run, root) try
+    test-support.sh(run, root) try
     check.equal([part.status for part in _items(root) try], ["done", "done", "done", "next"])
-    _sh(run, root) try
+    test-support.sh(run, root) try
     check.equal([part.result for part in _items(root) try], ["code\ndocs\ntests", "answer: no\ndone", "done", "answer: no\ndone"])
     check.equal(file.read(prefix + "docs.md") try, done)
     check.equal(file.read(root + "/docs/taken") try, "xxx")
@@ -272,20 +252,20 @@ word _settings(root: String, first: String) -> Unit
 
 ## A continued session uses the new permission policy and turn settings.
 word test-retry-settings()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.sh(["mktemp", "-d"]) try
+    defer test-support.clean(root)
     _settings(root, "crash") try
 
 ## Feedback goes back in the same session with the current settings.
 word test-again-settings()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.sh(["mktemp", "-d"]) try
+    defer test-support.clean(root)
     _settings(root, "done") try
 
 ## The pool can replace an agent before a session opens and lower the turn limit.
 word test-pool-settings()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.sh(["mktemp", "-d"]) try
+    defer test-support.clean(root)
     _trees(root, ["work"]) try
     let context = _context(root)
     let item = agent.Item(1, "ship")
@@ -301,8 +281,8 @@ word test-pool-settings()
 
 ## A session belongs to the agent that opened it, including on a send-back.
 word test-session-agent()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.sh(["mktemp", "-d"]) try
+    defer test-support.clean(root)
     _trees(root, ["work"]) try
     let context = _context(root)
     let item = agent.Item(1, "ship")
@@ -325,27 +305,27 @@ word test-session-agent()
 
 ## The same relative name in another worktree must not reuse the first result.
 word test-relative-workdir()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.sh(["mktemp", "-d"]) try
+    defer test-support.clean(root)
     _trees(root, ["one", "two"]) try
-    _sh(["sh", "testdata/stage-editor.sh", root]) try
-    _sh(["cp", "testdata/test-relative.zhex.in", root + "/relative.zhex"]) try
-    let argv = [_zhex(), "run", root + "/relative.zhex", root, _worker() try]
+    test-support.sh(["sh", "testdata/stage-editor.sh", root]) try
+    test-support.sh(["cp", "testdata/test-relative.zhex.in", root + "/relative.zhex"]) try
+    let argv = [test-support.zhex(), "run", root + "/relative.zhex", root, _worker() try]
     file.make-folder(root + "/one/sub") try
-    check.equal(_sh(argv, root + "/one/sub") try, "review")
-    check.equal(_sh(argv, root + "/two") try, "job-mismatch")
+    check.equal(test-support.sh(argv, root + "/one/sub") try, "review")
+    check.equal(test-support.sh(argv, root + "/two") try, "job-mismatch")
     check.equal((_saved(root + "/jobs/1-build.md") try).workdir, root + "/one")
-    check.equal(_sh(argv, root + "/one") try, "review")
+    check.equal(test-support.sh(argv, root + "/one") try, "review")
     check.equal(file.read(root + "/one/taken") try, "x")
 
 word test-pool-refuses-linked-task-log()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.sh(["mktemp", "-d"]) try
+    defer test-support.clean(root)
     _trees(root, ["work"]) try
     file.make-folder(root + "/jobs", true) try
     let precious = root + "/precious"
     file.write("keep", precious) try
-    _sh(["ln", "-s", precious, root + "/jobs/1-link.md.log"]) try
+    test-support.sh(["ln", "-s", precious, root + "/jobs/1-link.md.log"]) try
     let work = job.Job("link", "script: done", ["true"], root + "/work", _worker() try)
     let ends = job.run-all(_context(root), agent.Item(1, "release"), [work], 1) try
     check.equal(list.length(ends), 1)

@@ -26,17 +26,17 @@ word commands() -> List<guide.Command>
 ## The environment variables runner reads.
 word environment() -> List<guide.Field>
     [
-        guide.Field("HOME", "none", "Holds ~/.zhex-agents for usage, remote copies and the runner.", "owner", "/home/you", "environment"),
-        guide.Field("ZHEX_USAGE_DIR", "~/.zhex-agents", "Folder for usage.jsonl instead of HOME.", "owner", "/work/usage", "environment"),
-        guide.Field("ZHEX_SSH", "ssh", "Program used to reach another machine.", "owner", "/usr/bin/ssh", "environment"),
-        guide.Field("OPENROUTER_API_KEY", "none", "Key for agent zhex, read from the environment or .env.", "owner", "set in .env", "environment")
+        guide.Field(name: "HOME", default: "none", meaning: "Holds ~/.zhex-agents for usage, remote copies and the runner.", writer: "owner", example: "/home/you", where: "environment"),
+        guide.Field(name: "ZHEX_USAGE_DIR", default: "~/.zhex-agents", meaning: "Folder for usage.jsonl instead of HOME.", writer: "owner", example: "/work/usage", where: "environment"),
+        guide.Field(name: "ZHEX_SSH", default: "ssh", meaning: "Program used to reach another machine.", writer: "owner", example: "/usr/bin/ssh", where: "environment"),
+        guide.Field(name: "OPENROUTER_API_KEY", default: "none", meaning: "Key for agent zhex, read from the environment or .env.", writer: "owner", example: "set in .env", where: "environment")
     ]
 
 ## The command options runner takes.
 word options() -> List<guide.Field>
     [
-        guide.Field("--machine <host>", "none", "With doctor, show another machine's facts.", "owner", "runner doctor --machine sidian", "option"),
-        guide.Field("--request", "off", "With doctor, check a task's agent and worktree from one JSON line on stdin.", "owner", "runner doctor --request", "option")
+        guide.Field(name: "--machine <host>", default: "none", meaning: "With doctor, show another machine's facts.", writer: "owner", example: "runner doctor --machine sidian", where: "option"),
+        guide.Field(name: "--request", default: "off", meaning: "With doctor, check a task's agent and worktree from one JSON line on stdin.", writer: "owner", example: "runner doctor --request", where: "option")
     ]
 
 ## What each exit status means for runner.

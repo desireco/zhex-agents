@@ -4,6 +4,9 @@
 
 use std/process
 use task
+use secret
+use fields
+use home
 
 ## The protocol version both sides must speak. Raise it when a change makes
 ## the two sides unable to understand each other.
@@ -48,18 +51,11 @@ word check-host(host: String) -> Result<Unit, Error>
         return ok()
     return err(error.new("machine-invalid", "machine \"" + host + "\" is not a host name; use letters, digits, dots, hyphens and underscores, with an optional user before @"))
 
-word _secret-name(name: String) -> Bool
-    let low = text.lower(name)
-    for part in ["key", "token", "secret", "password", "credential"]
-        if text.index-of(low, part) >= 0
-            return true
-    false
-
 ## The environment for an ssh child: the owner's variables without secrets.
 word ssh-env() -> Map<String, String>
     let out: Map<String, String> = {}
     for key, value in env.all()
-        if not _secret-name(key)
+        if not secret.name(key)
             map.put(out, key, value)
     out
 
@@ -124,10 +120,7 @@ word _remote-command() -> String
     login-command(script)
 
 word _field-name(line: String) -> String
-    let colon = text.index-of(line, ":")
-    if colon < 1 or text.starts-with(line, " ") or text.starts-with(line, "#") or text.starts-with(line, "-")
-        return ""
-    text.trim(text.slice(line, 0, colon))
+    fields.name(line)
 
 word _without-machine(contents: String) -> String
     let raw = text.split(contents, "\n")
@@ -400,10 +393,9 @@ word _valid-id(id: String) -> Bool
     true
 
 word _home() -> String
-    match env.get("HOME")
+    match home.root()
         case Option.Some(value)
-            if value != ""
-                return value
+            return value
         case Option.None
             pass
     return err(error.new("remote", "set HOME for the remote runner"))
@@ -418,7 +410,7 @@ word remote-main(run: (String, (String) -> Unit) -> Ended) -> Result<Unit, Error
     let task-text = json.text(request, "task") try
     if not _valid-id(id)
         return err(error.new("remote", "invalid task id"))
-    let folder = file.join(_home() try, ".zhex-agents/remote")
+    let folder = home.app(_home() try, "remote")
     file.make-folder-private(folder, true) try
     let copy = file.join(folder, id + ".md")
     file.write-private(task-text, copy) try

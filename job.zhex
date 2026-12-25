@@ -114,7 +114,7 @@ word _new(path: String, work: Job, tree: String, body: String) -> _File
     map.put(fields, "status", "next")
     map.put(fields, "workdir", task.quoted(tree) try)
     let contents = task.with-fields("---\n---\n\n" + body + "\n", fields) try
-    _File(path, body, task.parse(contents) try, "", contents)
+    _File(path: path, body: body, saved: task.parse(contents) try, original: "", updated: contents)
 
 # Check the whole batch before writing. Feedback and new settings go in one edit.
 word _prepare(context: agent.Context, item: agent.Item, work: Job, feedback: String = "") -> _File
@@ -128,14 +128,14 @@ word _prepare(context: agent.Context, item: agent.Item, work: Job, feedback: Str
     let original = file.read(path) try
     let saved = _check(path, original, tree, body, work.agent, work.machine) try
     if feedback == "" and _finished(saved)
-        return _File(path, body, saved)
+        return _File(path: path, body: body, saved: saved)
     let fields = _settings(work) try
     var contents = original
     if feedback != ""
         map.put(fields, "status", "next")
         contents = text.trim(original) + _findings(saved, body, feedback) try
     let updated = task.with-fields(contents, fields) try
-    _File(path, body, task.parse(updated) try, original, updated)
+    _File(path: path, body: body, saved: task.parse(updated) try, original: original, updated: updated)
 
 word _save(entry: _File) -> Unit
     if entry.original == entry.updated

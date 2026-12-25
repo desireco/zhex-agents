@@ -1,0 +1,9 @@
+use std/process
+
+## Run Git without prompts, optional index writes or repository hooks.
+word command(folder: String, args: List<String>, input: String = "", index: String = "", limit: Int = 4_000_000) -> process.ProcessResult
+    let vars = {"GIT_TERMINAL_PROMPT": "0", "GIT_OPTIONAL_LOCKS": "0"}
+    if index != ""
+        map.put(vars, "GIT_INDEX_FILE", index)
+    let argv = list.append-all(["git", "-c", "core.hooksPath=/dev/null"], args)
+    process.run(argv, process.ProcessOptions(workdir: folder, stdin: input, env: vars, max-bytes: limit)) try
