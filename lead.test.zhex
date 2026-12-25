@@ -66,6 +66,7 @@ word test-goal()
     check.true(text.contains(asked, "May this be worked on?"), asked)
     check.true(text.contains(asked, "2. Edit it (todo, after 1)"), asked)
     check.false(file.exists(root + "/builds.taken"), "nothing begins before the owner says yes")
+    check.equal(file.read(root + "/home/.zhex-agents/lead/goals/1/code/source") try, "original\n", "the leader has a copy to read")
     _lead(root, ["answer", "1", "Yes"]) try
     let first = _lead(root, ["run"]) try
     check.true(text.contains(first, "step 1 is ready: ticket approve " + _step(root, 1)), first)

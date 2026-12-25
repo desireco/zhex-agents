@@ -23,10 +23,15 @@ const _tries = 3
 ## to be in the question. An answer that is not one of the ways is refused and
 ## asked for again, twice; then it fails with the code no-decision. The
 ## decision and its reason go to the journal. `check` can refuse a decision as
-## well: it says what is wrong with it, or "".
-word one(context: agent.Context, question: String, ways: List<Way>, check: (Decision) -> String = _fine(_)) -> Decision
-    # It thinks in an empty folder, and may do nothing.
-    let folder = file.join(context.home, "deciding")
+## well: it says what is wrong with it, or "". `look-in` is a folder the model
+## may read; give it a copy, as some agents can write in their folder.
+word one(context: agent.Context, question: String, ways: List<Way>, check: (Decision) -> String = _fine(_), look-in: String = "") -> Decision
+    # It thinks in an empty folder, or in the one it may look in, and is given
+    # no permission.
+    let folder = if look-in == ""
+        file.join(context.home, "deciding")
+    else
+        look-in
     file.make-folder-private(folder, true) try
     let talk = executor.open(context.executor, "", folder) try
     defer executor.close(talk)
@@ -34,7 +39,13 @@ word one(context: agent.Context, question: String, ways: List<Way>, check: (Deci
     var words = question + "\n\n" + form(ways)
     var wrong = ""
     for turn in range(0, _tries)
-        let reply = executor.say(talk, words, refuse) try
+        let reply = executor.say(talk, words, refuse) catch problem
+            # A refused permission ends the turn of some agents, not the talk.
+            if error.code(problem) != "permission-refused"
+                return err(problem)
+            wrong = "a permission was refused"
+            words = "That is not permitted: you can read in your folder, and nothing else. Decide with what you know.\n\n" + form(ways)
+            continue
         let found = _checked(reply.words, ways, check) catch problem
             wrong = error.message(problem)
             words = "That is not a decision: " + wrong + ". Answer again.\n\n" + form(ways)

@@ -8,6 +8,19 @@ word command(folder: String, args: List<String>, input: String = "", index: Stri
     let argv = list.append-all(["git", "-c", "core.hooksPath=/dev/null"], args)
     process.run(argv, process.ProcessOptions(workdir: folder, stdin: input, env: vars, max-bytes: limit)) try
 
+## Put the files of a commit into a folder of their own, without a repository.
+## What was in the folder before is gone.
+word copy(repository: String, commit: String, folder: String) -> Unit
+    file.delete-tree(folder) catch
+        pass
+    file.make-folder-private(folder, true) try
+    let index = folder + ".index"
+    for args in [["read-tree", commit], ["checkout-index", "--all", "--prefix=" + folder + "/"]]
+        let ran = command(repository, args, "", index) try
+        if ran.exit-code != 0
+            return err(error.new("git", "git " + args[0] + " failed in " + repository + ": " + text.trim(ran.stderr)))
+    file.delete(index) try
+
 ## The top folder of the linked git worktree that holds folder. A main checkout
 ## and a folder outside git are refused, so an agent never starts in either.
 word worktree(folder: String) -> String

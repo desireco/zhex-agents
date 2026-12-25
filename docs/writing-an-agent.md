@@ -108,7 +108,7 @@ word sort(context: agent.Context, state: agent.State, item: agent.Item) -> Resul
     ok(agent.Step(state, found.name + " " + decide.field(found, "words")))
 ```
 
-The model picks one way and gives its fields and a reason. **Nothing else it says has any effect.** `found.name`, `found.why` and `decide.field(found, "words")` give what was decided; every field you named is there and says something. An answer in another form is refused and asked for again, twice; then the step fails with the code `no-decision`. With a word as the last argument, `decide.one(context, question, ways, allowed(_))`, your program refuses what is not allowed now: it returns what is wrong, or `""`, and the model is told. Each decision is a new conversation without permissions, so put all it needs into the question. A field is still text from a model: check it before it becomes a path or a command.
+The model picks one way and gives its fields and a reason. **Nothing else it says has any effect.** `found.name`, `found.why` and `decide.field(found, "words")` give what was decided; every field you named is there and says something. An answer in another form is refused and asked for again, twice; then the step fails with the code `no-decision`. With a word as the last argument, `decide.one(context, question, ways, allowed(_))`, your program refuses what is not allowed now: it returns what is wrong, or `""`, and the model is told. Each decision is a new conversation without permissions, so put all it needs into the question. It thinks in an empty folder; to let it read something, give a copy of it as the last argument, `look-in`. A field is still text from a model: check it before it becomes a path or a command.
 
 ## Wait for something outside
 

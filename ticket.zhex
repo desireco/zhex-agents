@@ -1481,13 +1481,18 @@ word _status-named(root: String, all: Bool, project: String, as-json: Bool) -> U
                 list.append(rows, row)
     let sorted = status.sort-rows(rows)
     if as-json
-        print(status.json-document(sorted))
+        let places: List<status.Place> = []
+        for name in choose.names-at(root)
+            let p = choose.project-at(root, name) catch
+                continue
+            list.append(places, status.Place(name, p.repository, p.base))
+        print(status.json-document(sorted, places))
     else
         status.show-rows(sorted)
 
 word _guide-documents() -> List<guide.Doc>
     [
-        guide.Doc("status --json", "1", "prints", "version, tickets[{project, id, number, state, round, cost, title, words, reason, since}]"),
+        guide.Doc("status --json", "1", "prints", "version, projects[{name, repository, base}], tickets[{project, id, number, state, round, cost, title, words, reason, since}]"),
         guide.Doc("state.json", "2", "reads and writes", "version, items[{id, words, status, result}], notes{name: text}, session, told"),
         guide.Doc("progress.json", "none", "reads and writes", "phase, round, start, findings, revision, notes, previous, since, failed, files, instructions, checks, reason"),
         guide.Doc("issue.json", "none", "reads and writes", "number, title, body"),

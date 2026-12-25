@@ -23,6 +23,12 @@ type Row = record
     order: Int = 0
     age-ms: Int = -1
 
+## A project a caller can hand tickets to, and where its code is.
+type Place = record
+    name: String
+    repository: String
+    base: String
+
 type _At = record
     phase: String = "create"
     round: Int = 1
@@ -481,11 +487,12 @@ word _row-json(row: Row) -> Json
 
 ## One version 1 JSON document for rows: version and tickets, with times as
 ## instants and dollars as decimal text.
-word json-document(rows: List<Row>) -> String
+word json-document(rows: List<Row>, projects: List<Place> = []) -> String
     let tickets = [_row-json(row) for row in rows]
     let doc = Json.Object({
         "version": Json.Number("1"),
-        "tickets": Json.List(tickets)
+        "tickets": Json.List(tickets),
+        "projects": Json.List([Json.Object({"name": Json.Text(one.name), "repository": Json.Text(one.repository), "base": Json.Text(one.base)}) for one in projects])
     })
     json.encode(doc) catch problem
         "{\"version\":1,\"tickets\":[]}"
