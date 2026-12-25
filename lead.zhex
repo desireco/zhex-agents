@@ -3,10 +3,10 @@
 # step stands is what `ticket` says; nothing here keeps a second account of it.
 
 use agent
+use base
 use basics
 use decide
 use frontmatter
-use git
 use guide
 use journal
 use known
@@ -98,15 +98,10 @@ word _status() -> List<String>
 # One decision, by a leader that can read the project as it is now: in a copy
 # made for this decision alone, so nothing it does there matters.
 word _decide(context: agent.Context, folder: String, goal: Goal, question: String, ways: List<decide.Way>, check: (decide.Decision) -> String) -> decide.Decision
-    let code = folder + "/code"
     for one in json.list(json.parse(_ticket(_status()) try) try, "projects") try
         if json.text(one, "name") try == goal.project
             let repository = json.text(one, "repository") try
-            git.command(repository, ["fetch", "-q", "--all"]) try
-            git.copy(repository, json.text(one, "base") try, code) try
-            let found = decide.one(context, question, ways, check, code) try
-            file.delete-tree(code) try
-            return found
+            return base.decide(context, folder, repository, json.text(one, "base") try, question, ways, check) try
     return err(error.new("goal", "ticket has no project named " + goal.project + "; add it with ticket add"))
 
 # The steps of a goal, in order, each with what `ticket` says about its file.

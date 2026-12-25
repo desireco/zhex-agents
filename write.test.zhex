@@ -1,0 +1,293 @@
+# write with a real repository, scripted answers and a stand-in for gh.
+
+use frontmatter
+use std/process
+use test-support
+
+const _ticket = "# The board says when nothing waits\n\n## Today\n\nThe board is empty and says nothing.\n\n## Goal\n\nIt says nothing is waiting.\n\n## Done when\n\n- [ ] An empty column says so.\n"
+
+const _quoted = "# Say \"hi\" and $(x)\n\n## Today\n\nIt is quiet.\n"
+
+word _answer(fields: Map<String, String>) -> String
+    json.encode(fields) try
+
+word _write-reply(ticket: String) -> String
+    _answer({"decision": "write", "why": "clear", "ticket": ticket}) try
+
+word _good() -> String
+    _answer({"decision": "good", "why": "can be built"}) try
+
+word _ask(questions: String) -> String
+    _answer({"decision": "ask", "why": "owner decides", "questions": questions}) try
+
+word _gaps(gaps: String) -> String
+    _answer({"decision": "gaps", "why": "not ready", "gaps": gaps}) try
+
+word _known(why: String) -> String
+    _answer({"decision": "known", "why": why}) try
+
+word _exec(path: String, body: String) -> Unit
+    file.write(body, path) try
+    file.set-mode(path, 0o700) try
+
+word _project(repo: String, root: String, tickets: String) -> String
+    let extra = if tickets == ""
+        ""
+    else
+        "tickets: " + tickets + "\n"
+    "---\nrepository: " + repo + "\nbase: main\nworktrees: " + root + "/trees\nbuilder: opencode\nreviewer: me\n" + extra + "---\n\nKeep it.\n\n## Done when\n\n- test -f source\n"
+
+word _setup(root: String, answers: List<String>, tickets: String = "owner/repo") -> Unit
+    let repo = root + "/repo"
+    test-support.sh(["git", "init", "-q", "-b", "main", repo]) try
+    file.write("original\n", repo + "/source") try
+    for args in [["config", "user.name", "Owner"], ["config", "user.email", "owner@example.invalid"], ["add", "."], ["commit", "-qm", "start"]]
+        test-support.sh(list.append-all(["git"], args), repo) try
+    file.make-folder(root + "/home", true) try
+    file.write(_project(repo, root, tickets), root + "/app.md") try
+    let added = process.run([test-support.zhex(), "run", test-support.repo() try + "/ticket.zhex", "--", "add", "app", root + "/app.md"], process.ProcessOptions(workdir: root, env: _vars(root), timeout-ms: 60_000)) try
+    check.equal(added.exit-code, 0, added.stderr)
+    file.write(text.join(answers, "\n===\n"), root + "/script") try
+
+word _vars(root: String) -> Map<String, String>
+    {"HOME": root + "/home", "WRITE_SCRIPT": root + "/script", "WRITE_MAX_COST": "", "ZHEX_GH": root + "/fake-gh"}
+
+word _write(root: String, args: List<String>) -> process.ProcessResult
+    file.make-folder(root + "/home", true) try
+    process.run(list.append-all([test-support.zhex(), "run", test-support.repo() try + "/write.zhex", "--"], args), process.ProcessOptions(workdir: root, env: _vars(root), timeout-ms: 60_000)) try
+
+word _ok(root: String, args: List<String>) -> String
+    let ran = _write(root, args) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    ran.stdout
+
+word _ticket-path(root: String, id: Int) -> String
+    root + "/home/.zhex-agents/write/tickets/" + id + "/ticket.md"
+
+word _heard(root: String) -> List<String>
+    [one for one in text.split(file.read(root + "/script.heard") try, "\n===\n") if one != ""]
+
+## A wish, a ticket and a good check: the file is written, and the result names
+## the file and the command that hands it to ticket.
+word test-write-at-once()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    _setup(root, [_write-reply(_ticket) try, _good() try]) try
+    _ok(root, ["tell", "app", "ticket board should say when nothing is waiting"]) try
+    let ran = _ok(root, ["run"]) try
+    let path = _ticket-path(root, 1)
+    check.true(file.exists(path), ran)
+    check.equal(file.read(path) try, _ticket)
+    check.true(text.contains(ran, path), ran)
+    check.true(text.contains(ran, "ticket tell app " + path), ran)
+    check.false(file.exists(root + "/home/.zhex-agents/write/tickets/1/code"))
+    check.equal(test-support.sh(["git", "status", "--porcelain"], root + "/repo") try, "")
+
+## A question goes to the owner; the answer is in the next read, and then the
+## ticket is written.
+word test-write-asks()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    let question = "1. Is an empty column an error, or fine? My proposal: fine, exit 0."
+    _setup(root, [_ask(question) try, _write-reply(_ticket) try, _good() try]) try
+    _ok(root, ["tell", "app", "ticket board should say when nothing is waiting"]) try
+    let asked = _ok(root, ["run"]) try
+    check.true(text.contains(asked, question), asked)
+    _ok(root, ["answer", "1", "fine; and name the column"]) try
+    let done = _ok(root, ["run"]) try
+    let path = _ticket-path(root, 1)
+    check.true(text.contains(done, path), done)
+    check.true(file.exists(path))
+    let heard = _heard(root) try
+    check.true(text.contains(heard[1], question), heard[1])
+    check.true(text.contains(heard[1], "fine; and name the column"), heard[1])
+
+## The third time, ask is no way any more.
+word test-write-asks-twice-at-most()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    let one = "1. Is an empty column an error, or fine? My proposal: fine."
+    let two = "1. What should the column say? My proposal: Nothing waiting."
+    _setup(root, [_ask(one) try, _ask(two) try, _write-reply(_ticket) try, _good() try]) try
+    _ok(root, ["tell", "app", "ticket board should say when nothing is waiting"]) try
+    let first = _ok(root, ["run"]) try
+    check.true(text.contains(first, one), first)
+    _ok(root, ["answer", "1", "fine"]) try
+    let second = _ok(root, ["run"]) try
+    check.true(text.contains(second, two), second)
+    _ok(root, ["answer", "1", "Nothing waiting"]) try
+    let done = _ok(root, ["run"]) try
+    check.true(file.exists(_ticket-path(root, 1)), done)
+    let heard = _heard(root) try
+    check.true(text.contains(heard[1], "fine") and text.contains(heard[1], "- ask:"), heard[1])
+    check.true(not text.contains(heard[2], "- ask:"), heard[2])
+    check.true(text.contains(heard[2], "- write:"), heard[2])
+
+## Gaps go back once; the second time they stand under Still open.
+word test-write-gaps()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    let first = "# First\n\nIt says nothing.\n"
+    let second = "# Second\n\nThe board says nothing is waiting.\n"
+    let one = "It does not say what an empty column prints."
+    let two = "It does not name the exit status."
+    _setup(root, [_write-reply(first) try, _gaps(one) try, _write-reply(second) try, _gaps(two) try]) try
+    _ok(root, ["tell", "app", "ticket board should say when nothing is waiting"]) try
+    let ran = _ok(root, ["run"]) try
+    let path = _ticket-path(root, 1)
+    check.true(text.contains(ran, path), ran)
+    let page = file.read(path) try
+    check.true(text.contains(page, "# Second"), page)
+    check.true(text.contains(page, "## Still open") and text.contains(page, two), page)
+    check.false(text.contains(page, "# First"), page)
+    let heard = _heard(root) try
+    check.true(text.contains(heard[2], one), heard[2])
+    check.true(text.contains(heard[3], "# Second"), heard[3])
+
+## Something already so, or a ticket that makes no sense, blocks with the reason.
+word test-write-known()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    let why = "The board already says nothing is waiting when it is empty."
+    _setup(root, [_known(why) try]) try
+    _ok(root, ["tell", "app", "ticket board should say when nothing is waiting"]) try
+    let ran = _ok(root, ["run"]) try
+    check.true(text.contains(ran, "1 blocked") and text.contains(ran, why), ran)
+    check.false(file.exists(_ticket-path(root, 1)))
+    let status = _ok(root, ["status"]) try
+    check.true(text.contains(status, "blocked") and text.contains(status, why), status)
+
+## Killed after the answer was read: the next run goes on and asks nothing again.
+word test-write-killed()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    let question = "1. What should the column say? My proposal: Nothing waiting."
+    _setup(root, [_ask(question) try, _write-reply(_ticket) try, _good() try]) try
+    _ok(root, ["tell", "app", "ticket board should say when nothing is waiting"]) try
+    let asked = _ok(root, ["run"]) try
+    check.true(text.contains(asked, question), asked)
+    _ok(root, ["answer", "1", "Nothing waiting"]) try
+    # Kill the run on the second fetch, after the read that took the answer.
+    let real = test-support.sh(["which", "git"]) try
+    file.make-folder(root + "/bin", true) try
+    _exec(root + "/bin/git", "#!/bin/sh\nif [ -f " + root + "/kill-fetch ]; then\n    case \" $* \" in\n        *\" fetch \"*)\n            n=$(cat " + root + "/kill-fetch)\n            if [ \"$n\" -ge 2 ]; then\n                rm -f " + root + "/kill-fetch\n                kill -9 $PPID\n                exit 1\n            fi\n            echo 2 > " + root + "/kill-fetch\n            ;;\n    esac\nfi\nexec " + real + " \"$@\"\n") try
+    file.write("1", root + "/kill-fetch") try
+    let old = match env.get("PATH")
+        case Option.Some(value)
+            value
+        case Option.None
+            ""
+    let vars = map.put(_vars(root), "PATH", root + "/bin:" + old)
+    let killed = process.run([test-support.zhex(), "run", test-support.repo() try + "/write.zhex", "--", "run"], process.ProcessOptions(workdir: root, env: vars, timeout-ms: 60_000)) try
+    check.not-equal(killed.exit-code, 0, "the run was not killed")
+    let path = _ticket-path(root, 1)
+    check.false(file.exists(path))
+    let done = _ok(root, ["run"]) try
+    check.true(text.contains(done, path), done)
+    check.true(file.exists(path))
+    let heard = _heard(root) try
+    check.equal(list.length(heard), 3)
+    check.true(text.contains(heard[1], question) and text.contains(heard[1], "Nothing waiting"), heard[1])
+    check.true(text.contains(_ok(root, ["status"]) try, "1 done"))
+
+## A wish from a file, a file that is not there, a project that is not there,
+## and a new wish after the owner has changed the ticket: nothing is written over.
+word test-write-file()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    _setup(root, [_write-reply(_ticket) try, _good() try, _write-reply(_ticket) try, _good() try, _write-reply(_ticket) try, _good() try]) try
+    file.write("# Longer wish\nMake the board say when nothing is waiting.\n", root + "/wish.md") try
+    _ok(root, ["tell", "app", "wish.md"]) try
+    _ok(root, ["run"]) try
+    let first = _ticket-path(root, 1)
+    check.true(file.exists(first))
+    let heard = _heard(root) try
+    check.true(text.contains(heard[0], "Make the board say when nothing is waiting."), heard[0])
+    file.write("owner words\n", first) try
+    _ok(root, ["tell", "app", "another wish"]) try
+    _ok(root, ["run"]) try
+    check.true(file.exists(_ticket-path(root, 2)))
+    check.equal(file.read(first) try, "owner words\n")
+    _ok(root, ["tell", "app", first]) try
+    _ok(root, ["run"]) try
+    check.true(file.exists(_ticket-path(root, 3)))
+    check.equal(file.read(first) try, "owner words\n")
+    let missing = _write(root, ["tell", "app", "missing.md"]) try
+    check.not-equal(missing.exit-code, 0)
+    check.true(missing.stderr != "", missing.stderr)
+    let none = _write(root, ["tell", "nope", "a wish"]) try
+    check.not-equal(none.exit-code, 0)
+    check.true(text.contains(none.stderr, "nope"), none.stderr)
+    let status = _ok(root, ["status"]) try
+    check.true(not text.contains(status, "missing.md") and not text.contains(status, "a wish"), status)
+
+## What gh gets, posted once only, not before it is done, a title with quotes
+## and $(x), and a project with no tickets.
+word test-write-post()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    _setup(root, [_write-reply(_quoted) try, _good() try, _write-reply(_ticket) try, _good() try]) try
+    _exec(root + "/fake-gh", "#!/bin/sh\necho x >> " + root + "/gh-count\nfor a in \"$@\"; do printf '<<<ARG>>>%s<<<END>>>' \"$a\"; done > " + root + "/gh-args\nprintf 'https://github.com/owner/repo/issues/7\\n'\n") try
+    _ok(root, ["tell", "app", "make it say hi"]) try
+    let early = _write(root, ["post", "1"]) try
+    check.not-equal(early.exit-code, 0)
+    check.true(text.contains(early.stderr, "not done"), early.stderr)
+    check.false(file.exists(root + "/gh-count"))
+    _ok(root, ["run"]) try
+    let posted = _ok(root, ["post", "1"]) try
+    let address = "https://github.com/owner/repo/issues/7"
+    check.true(text.contains(posted, address), posted)
+    let args = [one for one in text.split(file.read(root + "/gh-args") try, "<<<ARG>>>") if one != ""]
+    let clean = [text.slice(one, 0, text.length(one) - 9) for one in args]
+    check.equal(clean[0], "issue")
+    check.equal(clean[1], "create")
+    check.equal(clean[2], "--repo")
+    check.equal(clean[3], "owner/repo")
+    check.equal(clean[4], "--title")
+    check.equal(clean[5], "Say \"hi\" and $(x)")
+    check.equal(clean[6], "--body")
+    check.true(text.contains(clean[7], "It is quiet."), clean[7])
+    check.false(list.contains(clean, "--label"))
+    check.equal(text.trim(file.read(root + "/gh-count") try), "x")
+    let again = _write(root, ["post", "1"]) try
+    check.not-equal(again.exit-code, 0)
+    check.true(text.contains(again.stderr, address), again.stderr)
+    check.equal(text.trim(file.read(root + "/gh-count") try), "x")
+    file.write(_project(root + "/repo", root, ""), root + "/bare.md") try
+    let added = process.run([test-support.zhex(), "run", test-support.repo() try + "/ticket.zhex", "--", "add", "bare", root + "/bare.md"], process.ProcessOptions(workdir: root, env: _vars(root), timeout-ms: 60_000)) try
+    check.equal(added.exit-code, 0, added.stderr)
+    _ok(root, ["tell", "bare", "another wish"]) try
+    _ok(root, ["run"]) try
+    let bare = _write(root, ["post", "2"]) try
+    check.not-equal(bare.exit-code, 0)
+    check.true(text.contains(bare.stderr, "no tickets"), bare.stderr)
+    check.equal(text.trim(file.read(root + "/gh-count") try), "x")
+
+word _escaped(raw: String) -> String
+    let slashes = text.replace(raw, "\\", "\\\\")
+    let quotes = text.replace(slashes, "\"", "\\\"")
+    text.replace(quotes, "\n", "\\n")
+
+## The rules in the module are the text of the skill, without its head.
+## A post that is killed while gh works does not make a second issue, and one
+## that gh refuses can be made again. A project's name is never a path.
+word test-write-post-stopped()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    _setup(root, [_write-reply(_ticket) try, _good() try]) try
+    check.not-equal((_write(root, ["tell", "../../app", "x y"]) try).exit-code, 0)
+    _ok(root, ["tell", "app", "a wish"]) try
+    _ok(root, ["run"]) try
+    _exec(root + "/fake-gh", "#!/bin/sh\necho no >&2\nexit 1\n") try
+    check.not-equal((_write(root, ["post", "1"]) try).exit-code, 0)
+    _exec(root + "/fake-gh", "#!/bin/sh\necho x >> " + root + "/gh-count\nkill -9 $PPID\n") try
+    _write(root, ["post", "1"]) try
+    let again = _write(root, ["post", "1"]) try
+    check.true(text.contains(again.stderr, "it was stopped in the middle"), again.stderr)
+    check.equal(file.read(root + "/gh-count") try, "x\n")
+
+word test-write-rules()
+    let here = test-support.repo() try
+    let parts = frontmatter.split(file.read(here + "/skills/write-a-ticket/SKILL.md") try) try
+    let source = file.read(here + "/write.zhex") try
+    check.true(text.contains(source, "\"" + _escaped(parts.body) + "\""), "write.zhex does not hold the skill text")

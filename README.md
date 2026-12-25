@@ -156,7 +156,7 @@ Run `zhex run chat.zhex` in the folder you want to work in. Type a request and w
 
 Every program can tell another agent how to use it. `ticket --llm` prints one page: what it is for, every way to talk to it, the commands, how to wait, exit statuses, what only you decide, what it never does, how things stand now, and the longer pages. One line in a project's `AGENTS.md` is enough: *for tickets, run `ticket --llm` first*.
 
-`--llm config`, `--llm serve`, `--llm json` and `--llm files` print one longer page at a time. `runner --llm`, `chat --llm`, `reviewer --llm` and `example --llm` work the same way. Under `zhex run`, write `llm` instead of `--llm`: `zhex run ticket.zhex llm`. It needs no project, account or state file, and changes nothing. `ticket status --json` prints one JSON document (version 1) for a program that wants data.
+`--llm config`, `--llm serve`, `--llm json` and `--llm files` print one longer page at a time. `runner --llm`, `chat --llm`, `reviewer --llm`, `write --llm` and `example --llm` work the same way. Under `zhex run`, write `llm` instead of `--llm`: `zhex run ticket.zhex llm`. It needs no project, account or state file, and changes nothing. `ticket status --json` prints one JSON document (version 1) for a program that wants data.
 
 ## An agent in Zed
 
@@ -197,6 +197,7 @@ A task can have a limit: `max-cost: 0.50` in dollars, or `max-plan: 80` for a sh
 | [docs/other-machines.md](docs/other-machines.md) | Running a task on another machine, `runner doctor`, installing the runner. |
 | [docs/lead.md](docs/lead.md) | From a goal to finished work: `lead` plans, hands the steps to `ticket` and judges what comes back. |
 | [docs/look.md](docs/look.md) | Several questions about a whole project, each finding checked by a second reader. |
+| [docs/write.md](docs/write.md) | From a sentence to a ticket another agent can build, with questions for the owner and a check for gaps. |
 | [docs/writing-an-agent.md](docs/writing-an-agent.md) | Everything to make an agent of your own: state, steps, questions to the owner, decisions, waiting, a journal, limits, jobs, notes, skills and the `--llm` guide. |
 | [docs/serve.md](docs/serve.md) | Serving an agent over ACP, sessions, options, prompts, cancel, editors. |
 | [docs/executors.md](docs/executors.md) | The executor shape, known agents, live agents, events, the endpoint. |

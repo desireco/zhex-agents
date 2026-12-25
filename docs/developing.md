@@ -53,7 +53,7 @@ What every agent is made of. `reader.zhex` below uses all of it.
 
 ### 3. Work on code
 
-- `git.zhex` — git run safely, and copies of a worktree; `checkout.zhex` — a branch and worktree of one's own.
+- `git.zhex` — git run safely, and copies of a worktree; `base.zhex` — a copy of a project's base for one decision; `checkout.zhex` — a branch and worktree of one's own.
 - `task.zhex` — the task file; `loop.zhex` — an agent works on it until its checks pass; `checks.zhex` — the checks; `old-tests.zhex` — whether the tests of a change show that it works; `usage.zhex` — what it cost; `sources.zhex` — the owner's subscriptions, and how full each is.
 - `job.zhex` — tasks an agent hands out from a step; `pool.zhex` — many at once.
 - `review.zhex` — a reviewer reads a change; `trying.zhex` — a trier uses it. Both work in a copy.
@@ -64,8 +64,9 @@ What every agent is made of. `reader.zhex` below uses all of it.
 - `ticket.zhex` — the command line of the ticket agent. `building.zhex` holds its steps, `answers.zhex` what the owner says about a built ticket, `board.zhex` the GitHub board, `land.zhex` the way to the base branch, `clean.zhex` the disk, `status.zhex` the list, `manual.zhex` the guide. They share `saved.zhex`, the one place that reads and writes a ticket's files, `project.zhex`, the project file, and `choose.zhex`, which project is meant.
 - `lead.zhex` — from a goal to finished work, with `ticket` as a program.
 - `look.zhex` — several questions about a whole project, and one list of what is so.
+- `write.zhex` — from a sentence to a ticket another agent can build, with questions for the owner and a check for gaps.
 - `reader.zhex` — reads what lands in a folder; the example to begin with. `example.zhex` — a scripted clerk. `reviewer.zhex` — a review by itself.
 - `runner.zhex` — one task; `many.zhex` — several.
 - `chat.zhex`, `chat-worker.zhex`, `screen.zhex` — the chat in the terminal.
 
-`install.sh` compiles `ticket.zhex`, `lead.zhex` and `look.zhex` into `~/.local/bin` or the folder given, `test.sh` runs all checks, and `THIRD_PARTY.md` holds FreeHand's copyright and licence.
+`install.sh` compiles `ticket.zhex`, `lead.zhex`, `look.zhex` and `write.zhex` into `~/.local/bin` or the folder given, `test.sh` runs all checks, and `THIRD_PARTY.md` holds FreeHand's copyright and licence.

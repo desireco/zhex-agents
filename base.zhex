@@ -1,0 +1,16 @@
+# A copy of a project's base for one decision, made anew and gone after it.
+
+use agent
+use decide
+use git
+
+## One decision about a project's code, in a copy of `repository` at `base`
+## made for this decision alone. `folder` is where the copy goes, and is gone
+## after. `check` refuses a decision as `decide.one` says.
+word decide(context: agent.Context, folder: String, repository: String, base: String, question: String, ways: List<decide.Way>, check: (decide.Decision) -> String) -> decide.Decision
+    let code = folder + "/code"
+    git.command(repository, ["fetch", "-q", "--all"]) try
+    defer file.delete-tree(code) catch
+        pass
+    git.copy(repository, base, code) try
+    decide.one(context, question, ways, check, code) try
