@@ -1,8 +1,0 @@
-use std/process
-
-## Copy a file, reporting the path that could not be copied.
-word copy(source: String, target: String, code: String) -> Result<Unit, Error>
-    let ran = process.run(["cp", "--", source, target]) try
-    if ran.exit-code != 0
-        return err(error.new(code, "cannot copy " + source + ": " + text.trim(ran.stderr)))
-    ok()

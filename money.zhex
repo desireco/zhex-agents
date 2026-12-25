@@ -1,0 +1,134 @@
+# Dollars, counted in whole billionths so that nothing is lost by adding.
+
+## Dollars written as a decimal, such as "0.50", in billionths of a dollar.
+## What cannot be read is 0.
+## > cost("0.50")
+## 500000000
+word cost(dollars: String) -> Int
+    _parse-cost(dollars)
+
+word _parse-cost(raw: String) -> Int
+    let shown = text.trim(raw)
+    if shown == ""
+        return 0
+    var sign = 1
+    var start = 0
+    if text.starts-with(shown, "-")
+        sign = -1
+        start = 1
+    elif text.starts-with(shown, "+")
+        start = 1
+    let low = text.lower(text.slice(shown, start))
+    if low == ""
+        return 0
+    let e-at = text.index-of(low, "e")
+    let mantissa = if e-at >= 0
+        text.slice(low, 0, e-at)
+    else
+        low
+    let exponent = if e-at >= 0
+        _parse-exponent(text.slice(low, e-at + 1))
+    else
+        0
+    if exponent == -999_999
+        return 0
+    let dot = text.index-of(mantissa, ".")
+    let whole = if dot >= 0
+        text.slice(mantissa, 0, dot)
+    else
+        mantissa
+    let frac = if dot >= 0
+        text.slice(mantissa, dot + 1)
+    else
+        ""
+    if text.index-of(frac, ".") >= 0
+        return 0
+    let raw-digits = whole + frac
+    let digits = _digits-only(raw-digits)
+    if raw-digits == "" or text.length(digits) != text.length(raw-digits)
+        return 0
+    let significant = _strip-leading-zeros(digits)
+    if significant == "" or text.length(significant) > 38
+        return 0
+    let value = text.to-int(significant) catch 0
+    if value == 0
+        return 0
+    let power = 9 - text.length(frac) + exponent
+    if power >= 0
+        if text.length(significant) + power > 38
+            return 0
+        return sign * value * _pow10(power)
+    let places = 0 - power
+    if places > 38
+        return 0
+    let divisor = _pow10(places)
+    sign * ((value + divisor / 2) / divisor)
+
+## Whole billionths of a dollar as a decimal number of dollars, such as
+## "0.500000000".
+## > dollars(500000000)
+## 0.500000000
+word dollars(cost: Int) -> String
+    let sign = if cost < 0
+        "-"
+    else
+        ""
+    let abs = if cost < 0
+        0 - cost
+    else
+        cost
+    let whole = abs / 1_000_000_000
+    let frac = abs % 1_000_000_000
+    sign + whole + "." + text.pad-left(int.to-string(frac), 9, "0")
+
+## Whole billionths of a dollar as a dollar amount, such as "$0.500000000".
+word shown(cost: Int) -> String
+    "$" + dollars(cost)
+
+word _digits-only(shown: String) -> String
+    var out = ""
+    for i in range(0, text.length(shown))
+        let code = text.code-at(shown, i)
+        if code >= 48 and code <= 57
+            out = out + text.slice(shown, i, i + 1)
+    out
+
+word _strip-leading-zeros(shown: String) -> String
+    var at = 0
+    while at < text.length(shown) and text.slice(shown, at, at + 1) == "0"
+        at = at + 1
+    text.slice(shown, at)
+
+word _pow10(power: Int) -> Int
+    var out = 1
+    for i in range(0, power)
+        out = out * 10
+    out
+
+word _parse-exponent(shown: String) -> Int
+    if shown == ""
+        return -999_999
+    var start = 0
+    if text.starts-with(shown, "-") or text.starts-with(shown, "+")
+        start = 1
+    let digits = text.slice(shown, start)
+    if digits == "" or text.length(_digits-only(digits)) != text.length(digits)
+        return -999_999
+    let signed = if text.starts-with(shown, "+")
+        text.slice(shown, 1)
+    else
+        shown
+    let value = text.to-int(signed) catch (-999_999)
+    if value < -1000 or value > 1000
+        return -999_999
+    value
+
+## Format the shared meter text from its totals and elapsed time.
+word line(turn: Int, context: Int, tokens: Int, cost: String, elapsed-ms: Int, working-ms: Int) -> String
+    let minutes = int.to-string(elapsed-ms / 60_000) + "." + int.to-string((elapsed-ms % 60_000) / 6000)
+    var shown = "context " + context + " tokens | total " + tokens + " tokens | cost " + cost + " | " + minutes + " min"
+    if turn >= 0
+        shown = "[meter] turn " + turn + " | " + shown
+    if working-ms >= 0
+        shown = "working " + (working-ms / 1000) + "s | " + shown
+    shown

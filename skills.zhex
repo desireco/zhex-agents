@@ -1,5 +1,5 @@
+use frontmatter
 use memory
-use task
 
 ## A checked skill and its source folder.
 type Skill = record
@@ -16,14 +16,14 @@ word _valid(name: String) -> Bool
         return false
     not text.starts-with(name, "-") and not text.ends-with(name, "-") and text.index-of(name, "--") < 0
 
-word _field(parts: task.Parts, key: String) -> String
+word _field(parts: frontmatter.Parts, key: String) -> String
     match parts.fields[key]
         case Option.Some(value)
             value
         case Option.None
             ""
 
-word _description(parts: task.Parts) -> String
+word _description(parts: frontmatter.Parts) -> String
     let value = _field(parts, "description")
     let lines: List<String> = []
     if not list.contains(["", ">", ">-", "|", "|-"], value)
@@ -46,7 +46,7 @@ word read(root: String, name: String) -> Skill
     let path = file.join(folder, "SKILL.md")
     let raw = file.read(path) catch problem
         return err(error.new("skill-invalid", path + ": " + error.message(problem)))
-    let parts = task.split(raw) catch problem
+    let parts = frontmatter.split(raw) catch problem
         return err(error.new("skill-invalid", path + ": " + error.message(problem)))
     let description = _description(parts)
     if _field(parts, "name") != name or text.trim(description) == "" or text.length(description) > 1024 or parts.body == ""

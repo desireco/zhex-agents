@@ -2,12 +2,11 @@
 # spent, and what the present turn has heard. It also keeps the usage file and
 # prints the report of what each agent used.
 
+use money
+use basics
 use executor
-use harness
 use known
 use task
-use home
-use args
 
 ## The limits a task sets, in whole billionths of a dollar and whole percent.
 ## 0 is no limit.
@@ -51,8 +50,8 @@ word _dollars(raw: String) -> Int
     if shown == "" or shown == "not reported"
         return 0
     if text.starts-with(shown, "$")
-        return harness.cost(text.slice(shown, 1))
-    harness.cost(shown)
+        return money.cost(text.slice(shown, 1))
+    money.cost(shown)
 
 word _last-cost(raw: String) -> Int
     let shown = text.trim(raw)
@@ -75,7 +74,7 @@ word start(job: task.Task) -> Track
     let max-cost = if job.max-cost == ""
         0
     else
-        harness.cost(job.max-cost)
+        money.cost(job.max-cost)
     let max-plan = if job.max-plan == ""
         0
     else
@@ -91,7 +90,7 @@ word begin(track: List<Track>) -> Unit
 word before-turn(track: List<Track>) -> String
     let t = track[0]
     if t.limits.max-cost > 0 and t.session.total >= t.limits.max-cost
-        return "cost limit " + harness.format-cost(t.limits.max-cost)
+        return "cost limit " + money.shown(t.limits.max-cost)
     if t.limits.max-plan > 0 and t.session.share >= t.limits.max-plan
         return "plan limit " + t.limits.max-plan + "%" + _resets-at(t.session.resets)
     ""
@@ -125,7 +124,7 @@ word _on-cost(track: List<Track>, cost: String) -> Unit
         Session(total: t.session.total + delta, last: raw, have-cost: true, plan: t.session.plan, share: t.session.share, have-plan: t.session.have-plan, resets: t.session.resets, session: t.session.session),
         Turn(cost: t.turn.cost + delta, saw-cost: true, saw-plan: t.turn.saw-plan, over: t.turn.over))
     if next.limits.max-cost > 0 and next.session.total >= next.limits.max-cost and next.turn.over == ""
-        next = _stopped(next, "cost limit " + harness.format-cost(next.limits.max-cost))
+        next = _stopped(next, "cost limit " + money.shown(next.limits.max-cost))
     track[0] = next
 
 word _on-plan(track: List<Track>, plan: String, share: Int, resets: String) -> Unit
@@ -156,18 +155,18 @@ word after-reply(track: List<Track>, reply: executor.Reply) -> Unit
 word changes(track: List<Track>) -> Map<String, String>
     let t = track[0]
     let cost = if t.session.have-cost
-        harness.dollars(t.session.total)
+        money.dollars(t.session.total)
     else
         "not reported"
     var out: Map<String, String> = {"cost": cost, "plan": t.session.plan}
     if t.session.last >= 0
-        out = map.put(out, "session-cost", harness.dollars(t.session.last))
+        out = map.put(out, "session-cost", money.dollars(t.session.last))
     out
 
 word _agent-label(agent: String) -> String
     if agent == "zhex" or list.contains(known.names(), agent)
         return agent
-    let words = args.words(agent)
+    let words = basics.words(agent)
     if list.length(words) == 0
         return "command"
     if list.length(words) >= 3 and file.base(words[0]) == "zhex" and words[1] == "run"
@@ -184,9 +183,9 @@ word _dir() -> Result<String, Error>
                 return ok(text.trim(value))
         case Option.None
             pass
-    match home.root()
+    match basics.home()
         case Option.Some(folder)
-            return ok(home.base(folder))
+            return ok(basics.folder(folder))
         case Option.None
             pass
     err(error.new("usage-home", "set HOME or ZHEX_USAGE_DIR for usage records"))
@@ -201,7 +200,7 @@ word _append(job: task.Task, track: List<Track>) -> Result<Unit, Error>
     file.make-folder-private(file.directory-of(path), true) try
     let t = track[0]
     let cost = if t.turn.saw-cost
-        harness.dollars(t.turn.cost)
+        money.dollars(t.turn.cost)
     else
         "not reported"
     let doc = Json.Object({
@@ -300,7 +299,7 @@ word _money(sum: Int, have-cost: Bool) -> String
     if not have-cost
         return "cost not reported"
     # A hundredth of a cent is enough to read; the file keeps every digit.
-    let shown = harness.format-cost(sum + 50_000)
+    let shown = money.shown(sum + 50_000)
     text.slice(shown, 0, text.length(shown) - 5)
 
 word _plan-shown(plan: String) -> String

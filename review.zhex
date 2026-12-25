@@ -1,9 +1,8 @@
+use basics
 use checkout
-use copy-file
 use executor
 use project
 use std/process
-use task
 
 const _verdict = "End with one line: `verdict: approve` or `verdict: changes needed`."
 
@@ -30,7 +29,7 @@ word answer(path: String, decision: String, words: String) -> Unit
     file.make-folder-private(home, true) try
     if file.exists(home + "/result.json")
         return err(error.new("review", "the round at " + home + " was already answered"))
-    task.replace-file(home + "/result.json", json.encode(ResultOfReview(decision, words)) try) try
+    basics.replace(home + "/result.json", json.encode(ResultOfReview(decision, words)) try) try
 
 ## Read a saved result, or none when the round has not been answered.
 word saved(path: String) -> Option<ResultOfReview>
@@ -72,7 +71,7 @@ word _admin(folder: String) -> String
     checkout.git-output(folder, ["rev-parse", "--absolute-git-dir"]) try
 
 word _copy(source: String, target: String) -> Unit
-    copy-file.copy(source, target, "review") try
+    basics.copy(source, target, "review") try
     ok()
 
 # Use a private index so new files are shown without staging them for the owner.
@@ -121,7 +120,7 @@ word _snapshot(home: String, folder: String) -> _Before
     let before = _Before(folder: folder, admin: admin, head: _head(folder) try, ref: _ref(folder) try, index: admin + "/index")
     _copy(before.index, home + "/index") try
     _sync(home, folder, "save") try
-    task.replace-file(path, json.encode(before) try) try
+    basics.replace(path, json.encode(before) try) try
     before
 
 # Git may refresh stat data when the reviewer reads status.
@@ -170,9 +169,9 @@ word _ask(who: executor.Executor, home: String, before: _Before, base: String, d
     let refuse = executor.choose("reject_once", _)
     var reply = (executor.say(talk, words, refuse) try).words
     if not correcting and verdict(reply) == "" and not _changed(home, before) try
-        task.replace-file(retry, talk.session) try
+        basics.replace(retry, talk.session) try
         reply = (executor.say(talk, _verdict, refuse) try).words
-    task.replace-file(home + "/answer", reply) try
+    basics.replace(home + "/answer", reply) try
     reply
 
 const _void = "The reviewer changed the worktree. Restored it. Review void."
@@ -192,7 +191,7 @@ word _attempt(who: executor.Executor, home: String, folder: String, base: String
                 return err(problem)
             ""
     if file.exists(void) or _changed(home, before) try
-        task.replace-file(void, _void) try
+        basics.replace(void, _void) try
         _restore(home, before) try
         console.err(_void)
         return ResultOfReview("void", _void)
@@ -217,7 +216,7 @@ word run(who: executor.Executor, path: String, folder: String, base: String, det
         let saved = home + "/attempt-" + n
         if not file.exists(saved)
             let reply = _attempt(who, attempt, folder, base, details) try
-            task.replace-file(saved, json.encode(reply) try) try
+            basics.replace(saved, json.encode(reply) try) try
         let reply = json.decode(file.read(saved) try, ResultOfReview("", "")) try
         for part in ["files", "displaced"]
             if file.exists(attempt + "/" + part)
@@ -226,6 +225,6 @@ word run(who: executor.Executor, path: String, folder: String, base: String, det
             note = _void + "\n"
             continue
         let end = ResultOfReview(reply.verdict, note + reply.words)
-        task.replace-file(result, json.encode(end) try) try
+        basics.replace(result, json.encode(end) try) try
         return end
     return err(error.new("review", "no review"))

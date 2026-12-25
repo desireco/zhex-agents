@@ -9,11 +9,12 @@
 # started in the mode that edits in its folder and asks for the rest.
 # /tmp/opencode is OpenCode's own scratch folder, where it tries things out.
 
+use money
+use basics
 use endpoint
 use executor
 use harness
 use live
-use args
 
 word _known() -> Map<String, String>
     {
@@ -86,7 +87,7 @@ word _zhex(options: Choice) -> executor.Executor
     if options.model == ""
         return err(error.new("task-invalid", "agent zhex needs a model"))
     let setup = zhex-setup(options.model, options.timeout-ms, options.thinking)
-    let settings = harness.Settings(turns: 1000, run-tokens: 0, max-cost: harness.cost("1.00"), events: options.events)
+    let settings = harness.Settings(turns: 1000, run-tokens: 0, max-cost: money.cost("1.00"), events: options.events)
     harness.new(setup, settings)
 
 ## The endpoint settings used by the zhex agent.
@@ -101,4 +102,4 @@ word zhex-setup(model: String, timeout-ms: Int, thinking: String) -> endpoint.Se
         thinking: thinking)
 
 word _words(command: String) -> List<String>
-    args.words(command)
+    basics.words(command)

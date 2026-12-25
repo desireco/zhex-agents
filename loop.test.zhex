@@ -5,7 +5,6 @@ use endpoint
 use executor
 use loop
 use std/process
-use task
 use test-support
 
 word scratch-loop() -> String

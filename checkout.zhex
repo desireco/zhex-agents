@@ -1,9 +1,7 @@
+use basics
 use project
 use git
 use std/process
-use task
-use copy-file
-use args
 
 ## Paths and the original base commit, fixed before creating the branch.
 type Tree = record
@@ -131,7 +129,7 @@ word _branch(tree: Tree, create: Bool) -> Unit
         return err(_foreign(tree.branch))
 
 word _admin(tree: Tree) -> String
-    if task.worktree(tree.folder) try != tree.folder
+    if git.worktree(tree.folder) try != tree.folder
         return err(_foreign(tree.folder))
     let admin = git-output(tree.folder, ["rev-parse", "--absolute-git-dir"]) try
     let common = git-output(tree.repository, ["rev-parse", "--path-format=absolute", "--git-common-dir"]) try
@@ -168,14 +166,14 @@ word prepare(tree: Tree, command: String, home: String) -> Unit
         return
     let once = "flag=$1; shift; test -f \"$flag\" || { \"$@\" && : > \"$flag\"; }"
     let argv = ["flock", home + "/prepare.lock", "sh", "-c", once, "prepare", home + "/prepared"]
-    list.append-all(argv, args.words(command))
+    list.append-all(argv, basics.words(command))
     let ran = process.run(argv, process.ProcessOptions(workdir: tree.folder, timeout-ms: 1_800_000, merge-stderr: true)) try
     if ran.exit-code != 0
         return err(error.new("prepare", command + " failed: " + text.trim(ran.stdout)))
 
 # Copy a file, so a commit can stage into its own index.
 word _copy(source: String, target: String) -> Unit
-    copy-file.copy(source, target, "git") try
+    basics.copy(source, target, "git") try
     ok()
 
 ## What a commit kept, and what the checks did that it left out.

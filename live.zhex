@@ -2,8 +2,8 @@
 # session with a turn's time limit, its failure codes, and questions answered
 # by the program.
 
+use money
 use executor
-use harness
 use std/acp
 
 type _Watch = record
@@ -403,7 +403,7 @@ word _add-meter(meter: Json, parts: List<String>, best: List<Int>, resets: List<
     let window = json.text(meter, "window") catch ""
     if window == ""
         return
-    let hundredths = harness.cost(raw) / 10_000_000
+    let hundredths = money.cost(raw) / 10_000_000
     let shown = (hundredths + 50) / 100
     let whole = hundredths / 100
     list.append(parts, _window-label(window) + " " + shown + "%")
@@ -499,7 +499,7 @@ word _add-window(windows: Json, key: String, label: String, parts: List<String>,
                 case Option.Some(value)
                     match _number-text(value)
                         case Option.Some(raw)
-                            let hundredths = harness.cost(raw) / 100_000
+                            let hundredths = money.cost(raw) / 100_000
                             let shown = (hundredths + 50) / 100
                             let whole = hundredths / 100
                             list.append(parts, label + " " + shown + "%")

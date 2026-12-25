@@ -7,3 +7,16 @@ word command(folder: String, args: List<String>, input: String = "", index: Stri
         map.put(vars, "GIT_INDEX_FILE", index)
     let argv = list.append-all(["git", "-c", "core.hooksPath=/dev/null"], args)
     process.run(argv, process.ProcessOptions(workdir: folder, stdin: input, env: vars, max-bytes: limit)) try
+
+## The top folder of the linked git worktree that holds folder. A main checkout
+## and a folder outside git are refused, so an agent never starts in either.
+word worktree(folder: String) -> String
+    if folder == ""
+        return err(error.new("task-invalid", "the task has no workdir"))
+    let found = command(folder, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"]) try
+    let lines = text.split(text.trim(text.replace(found.stdout, "\r", "")), "\n")
+    if found.exit-code != 0 or list.length(lines) != 3
+        return err(error.new("not-a-worktree", folder + " is not in a git worktree"))
+    if lines[1] == lines[2]
+        return err(error.new("not-a-worktree", folder + " is in a main checkout; give the agent a linked worktree (git worktree add)"))
+    lines[0]

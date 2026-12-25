@@ -1,8 +1,0 @@
-use dotenv
-
-word test-read-env-entries()
-    check.equal(dotenv.parse("A=one\nB='two'\n"), {"A": "one", "B": "two"})
-
-## Keep the endpoint reader's first-entry behavior for duplicate names.
-word test-first-entry-wins()
-    check.equal(dotenv.parse("# note\nKEY=first\nKEY=second\n"), {"KEY": "first"})

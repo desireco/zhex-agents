@@ -1,9 +1,9 @@
+use money
+use frontmatter
 use checks
 use guide
-use harness
 use known
 use std/process
-use task
 
 ## One side of a ticket. An empty model or thinking level uses the agent's
 ## own; an empty limit is none.
@@ -73,20 +73,20 @@ const _default-subject = "{title} (#{number})"
 word _bad(message: String) -> Error
     error.new("project", message)
 
-word _field(parts: task.Parts, key: String, fallback: String = "") -> String
+word _field(parts: frontmatter.Parts, key: String, fallback: String = "") -> String
     match parts.fields[key]
         case Option.Some(value)
             text.trim(value)
         case Option.None
             fallback
 
-word _required(parts: task.Parts, key: String) -> String
+word _required(parts: frontmatter.Parts, key: String) -> String
     let value = _field(parts, key)
     if value == ""
         return err(_bad("the project needs " + key))
     value
 
-word _role(parts: task.Parts, key: String) -> Role
+word _role(parts: frontmatter.Parts, key: String) -> Role
     let name = _required(parts, key) try
     if key == "reviewer" and name == "me"
         for field in ["reviewer-model", "reviewer-thinking", "reviewer-permissions", "reviewer-max-cost", "reviewer-max-plan"]
@@ -112,7 +112,7 @@ word _role(parts: task.Parts, key: String) -> Role
 
 # The trier, when the project names one. Its fields without trier are refused,
 # so a setting is never left out silently.
-word _trier(parts: task.Parts) -> Result<Option<Role>, Error>
+word _trier(parts: frontmatter.Parts) -> Result<Option<Role>, Error>
     if _field(parts, "trier") == ""
         for field in ["trier-model", "trier-thinking", "trier-max-cost", "trier-max-plan"]
             if map.contains(parts.fields, field)
@@ -123,7 +123,7 @@ word _trier(parts: task.Parts) -> Result<Option<Role>, Error>
 word _limit-cost(raw: String, key: String) -> String
     if raw == ""
         return ""
-    if harness.cost(raw) <= 0
+    if money.cost(raw) <= 0
         return err(_bad(key + " must be dollars above 0, such as 0.50, found \"" + raw + "\""))
     raw
 
@@ -153,7 +153,7 @@ word _remote-base(base: String) -> Bool
 
 ## Read project frontmatter and take checks only from the project's Done when list.
 word parse(contents: String) -> Project
-    let parts = task.split(contents) try
+    let parts = frontmatter.split(contents) try
     let known = [field.name for field in fields()]
     for key in map.keys(parts.fields)
         if not list.contains(known, key)

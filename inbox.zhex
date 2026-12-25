@@ -1,5 +1,5 @@
+use basics
 use agent
-use task
 
 word _dir(home: String) -> String
     file.join(home, "inbox")
@@ -115,11 +115,11 @@ word tell(home: String, words: String) -> Unit
             let id = _next-id(home, state)
             let item = agent.Item(id, words)
             file.make-folder-private(_dir(home), true) try
-            task.replace-file(_file(home, id), json.encode(item) try) try
+            basics.replace(_file(home, id), json.encode(item) try) try
             return
         return err(problem)
     defer file.unlock(held)
     let state = read-state(home) try
     let id = _next-id(home, state)
     list.append(state.items, agent.Item(id, words))
-    task.replace-file(home + "/state.json", json.encode(state) try) try
+    basics.replace(home + "/state.json", json.encode(state) try) try

@@ -1,9 +1,8 @@
 # Done-conditions: the project's own commands, which decide whether a task the
 # agent calls done really is.
 
+use basics
 use sandbox
-use home
-use args
 use std/process
 
 ## What running the conditions gave. `passed` is true when all of them passed.
@@ -100,7 +99,7 @@ word _environment(rules: Rules) -> Map<String, String>
     sandbox.environment("", [], _go-cache(rules.writable))
 
 word _home() -> String
-    match home.root()
+    match basics.home()
         case Option.Some(folder)
             return folder
         case Option.None
@@ -121,7 +120,7 @@ word _run(commands: List<String>, folder: String, timeout-ms: Int, run: _Run) ->
     let summary: List<String> = []
     for command in commands
         console.err("check: " + command)
-        let argv = _argv(run, args.words(command))
+        let argv = _argv(run, basics.words(command))
         let options = _options(folder, timeout-ms, run)
         let result = process.run(argv, options) catch problem
             if error.code(problem) == "cancelled"

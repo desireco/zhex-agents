@@ -1,17 +1,16 @@
+use basics
 use agent
 use inbox
 use project
-use home
-use task
 
 word _bad(message: String) -> Error
     error.new("project", message)
 
 ## The folder that holds named project files and their homes.
 word root() -> Result<String, Error>
-    match home.root()
+    match basics.home()
         case Option.Some(folder)
-            return ok(home.app(folder, "projects"))
+            return ok(basics.app(folder, "projects"))
         case Option.None
             pass
     err(_bad("set HOME to use named projects"))
@@ -73,7 +72,7 @@ word add-at(root: String, name: String, source: String) -> Unit
     if file.exists(target)
         return err(_bad("project " + name + " already exists at " + target))
     file.make-folder-private(root, true) try
-    task.replace-file(target, contents) try
+    basics.replace(target, contents) try
 
 word number(raw: String) -> String
     var n = 0

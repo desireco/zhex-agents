@@ -1,0 +1,6 @@
+use frontmatter
+
+word test-field-name()
+    check.equal(frontmatter.name("key: value"), "key")
+    check.equal(frontmatter.name(" # note"), "")
+    check.equal(frontmatter.name("- item"), "")

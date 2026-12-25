@@ -56,7 +56,7 @@ Modules are siblings in one folder.
 - `endpoint.zhex` — the executor and `send` word for a chat completions model service.
 - `sandbox.zhex` — the bwrap confinement: folders, hidden paths and the environment without secrets.
 - `harness.zhex` — the coding agent: bash, transcript, meter, limits and confinement.
-- `prompt.zhex` — the harness system prompt, adapted from FreeHand.
+- `basics.zhex` — where files go and how they are written, a command in words, `.env`, reading from a child program. `frontmatter.zhex` reads and changes the settings on top of a Markdown file, `money.zhex` counts dollars, `git.zhex` runs git safely.
 - `THIRD_PARTY.md` — FreeHand's copyright and licence.
 - `scripted.zhex` — the scripted executor for tests.
 - `task.zhex` — reading and changing the task file.

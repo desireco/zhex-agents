@@ -1,3 +1,4 @@
+use basics
 use agent
 use checkout
 use choose
@@ -57,7 +58,7 @@ word read(home: String, id: Int) -> Option<Land>
 
 word _save(path: String, at: Land) -> Unit
     file.make-folder-private(file.directory-of(path), true) try
-    task.replace-file(path, json.encode(at) try) try
+    basics.replace(path, json.encode(at) try) try
 
 ## The first seven characters of a commit.
 word short(commit: String) -> String
@@ -191,7 +192,7 @@ word _set-json-fields(path: String, changes: Map<String, Json>) -> Unit
             return err(error.new("land", path + " is not a JSON object"))
     for key, value in changes
         map.put(fields, key, value)
-    task.replace-file(path, json.encode(Json.Object(fields)) try) try
+    basics.replace(path, json.encode(Json.Object(fields)) try) try
 
 word _align(tree: checkout.Tree, home: String, item: agent.Item, head: String, base: String) -> Unit
     let folder = _folder(home, item.id)

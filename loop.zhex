@@ -2,10 +2,13 @@
 # the agent is blocked or the step limit is reached, and write the task file
 # after every step.
 
+use money
+use git
+use frontmatter
+use basics
 use checks
 use checkout
 use doctor
-use endpoint
 use executor
 use harness
 use known
@@ -56,7 +59,7 @@ word _run(path: String, given: Option<executor.Executor>, on-write: (String) -> 
         doctor.check(job) try
         let ended = remote.run-machine(path, job, contents) try
         return Outcome(ended.status, ended.reason)
-    let folder = task.worktree(job.workdir) try
+    let folder = git.worktree(job.workdir) try
     let conditions = checks.conditions(job.body)
     if list.length(conditions) == 0
         if job.status == "next"
@@ -147,7 +150,7 @@ word _refused(reason: String) -> String
 const _checking = "running"
 
 word _was-checking(contents: String) -> Bool
-    match (task.split(contents) try).fields["checks"]
+    match (frontmatter.split(contents) try).fields["checks"]
         case Option.Some(saved)
             saved == _checking
         case Option.None
@@ -161,7 +164,7 @@ word _checked(path: String, saved: task.Task, folder: String, conditions: List<S
     let before = checkout.made(folder, now.check-files) try
     let verdict = checks.run(conditions, folder, saved.check-timeout-ms, task.check-rules(saved) try) try
     let made = checkout.made-after(folder, now.dirty, now.check-files, before) try
-    let changes = {"checks": task.quoted(verdict.summary) try, "check-files": task.quoted(made) try}
+    let changes = {"checks": frontmatter.quoted(verdict.summary) try, "check-files": frontmatter.quoted(made) try}
     if verdict.passed
         map.put(changes, "status", "review")
     _write(path, changes, on-write) try
@@ -178,7 +181,7 @@ word _zhex-agent(job: task.Task, events: (executor.Event) -> Unit) -> executor.E
     let limit = if job.max-cost == ""
         0
     else
-        harness.cost(job.max-cost)
+        money.cost(job.max-cost)
     # The cost is the limit here: tokens and turns cost very different amounts
     # from one model to another.
     harness.new(setup, harness.Settings(confine: job.confine != "off", turns: 1000, run-tokens: 0, max-cost: limit, events: events))
@@ -236,12 +239,12 @@ word _step(path: String, job: task.Task, folder: String, talk: executor.Talk, tr
     let said = report(reply.words)
     var changes = usage.changes(track)
     map.put(changes, "attempts", int.to-string(attempt))
-    map.put(changes, "reply", task.quoted(tail) try)
+    map.put(changes, "reply", frontmatter.quoted(tail) try)
     if said.status == "review"
         map.put(changes, "checks", _checking)
         # What the builder left, kept before the checks run, so the commit
         # knows it even when a stop comes between.
-        map.put(changes, "dirty", task.quoted(checkout.status(folder) try) try)
+        map.put(changes, "dirty", frontmatter.quoted(checkout.status(folder) try) try)
     _write(path, changes, on-write) try
     usage.log(job, track)
     let t = track[0]
@@ -254,7 +257,7 @@ word _step(path: String, job: task.Task, folder: String, talk: executor.Talk, tr
 word _finish(path: String, outcome: Outcome, on-write: (String) -> Unit) -> Outcome
     var changes = {"status": outcome.status}
     if outcome.reason != ""
-        map.put(changes, "reason", task.quoted(outcome.reason) try)
+        map.put(changes, "reason", frontmatter.quoted(outcome.reason) try)
     _write(path, changes, on-write) try
     outcome
 
@@ -268,8 +271,8 @@ word _write(path: String, changes: Map<String, String>, on-write: (String) -> Un
         let now = task.parse(contents) try
         if now.status != "building"
             return err(error.new("taken-back", "the task was changed to \"" + now.status + "\" during the run; nothing more was written"))
-        let updated = task.with-fields(contents, changes) try
-        let saved = task.replace-file(path, updated, contents) catch problem
+        let updated = frontmatter.with-fields(contents, changes) try
+        let saved = basics.replace(path, updated, contents) catch problem
             if error.code(problem) == "file-changed"
                 continue
             return err(problem)
@@ -287,8 +290,8 @@ word _claim(path: String, expected: String, changes: Map<String, String>, on-wri
         let now = task.parse(contents) try
         if now.status != expected
             return err(error.new("taken-back", "the task was changed to \"" + now.status + "\" during the run; nothing more was written"))
-        let updated = task.with-fields(contents, changes) try
-        let saved = task.replace-file(path, updated, contents) catch problem
+        let updated = frontmatter.with-fields(contents, changes) try
+        let saved = basics.replace(path, updated, contents) catch problem
             if error.code(problem) == "file-changed"
                 continue
             return err(problem)

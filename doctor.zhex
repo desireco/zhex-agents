@@ -1,10 +1,11 @@
 # The doctor command: what a machine has, and the check before a remote claim.
 
+use git
+use basics
 use known
 use remote
 use std/process
 use task
-use dotenv
 
 word _doctor-command(request: Bool) -> String
     let extra = if request
@@ -125,7 +126,7 @@ word _available(program: String, folder: String) -> Bool
 
 word _dotenv-has(name: String) -> Bool
     let raw = file.read(".env") catch ""
-    let values = dotenv.parse(raw)
+    let values = basics.dotenv(raw)
     match values[name]
         case Option.Some(value)
             value != ""
@@ -173,7 +174,7 @@ word _missing(request: Json, facts: Json) -> List<String>
         list.append(missing, "bwrap is not installed")
     var top = ""
     if git
-        let found = task.worktree(workdir) catch problem
+        let found = git.worktree(workdir) catch problem
             list.append(missing, "the worktree at " + workdir + " is not usable: " + error.message(problem))
             ""
         top = found

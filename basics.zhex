@@ -1,0 +1,123 @@
+# Small things every part needs: where files go and how they are written, a
+# command in words, the .env file, and reading from a child program.
+
+use std/process
+
+## The owner home, when HOME is set.
+word home() -> Option<String>
+    match env.get("HOME")
+        case Option.Some(value)
+            if value != ""
+                return Option.Some(value)
+            return Option.None
+        case Option.None
+            return Option.None
+
+## The usual private zhex-agents folder below an owner home.
+word folder(owner: String) -> String
+    file.join(owner, ".zhex-agents")
+
+## A named private folder below an owner home.
+word app(owner: String, name: String) -> String
+    file.join(folder(owner), name)
+
+## Write a whole file privately, then move it into place.
+word write(path: String, contents: String, staging-folder: String = "") -> Unit
+    let next = prepare(path, contents, staging-folder) try
+    place(next, path) try
+
+## Write and sync a private new file in the chosen folder.
+word prepare(path: String, contents: String, staging-folder: String = "") -> String
+    let name = if staging-folder == ""
+        path + ".next"
+    else
+        file.join(staging-folder, file.base(path) + ".next")
+    file.write-private(contents, name) try
+    file.sync(name) try
+    name
+
+## Move a prepared file into place and sync its folder.
+word place(next: String, path: String) -> Unit
+    file.move(next, path, true) try
+    file.sync(file.directory-of(path)) try
+
+## Write contents whole: a reader sees the old file or the new one.
+word replace(path: String, contents: String, expected: String = "") -> Result<Unit, Error>
+    var tries = 0
+    while tries < 20
+        tries = tries + 1
+        let before = file.read(path) catch ""
+        if expected != "" and before != expected
+            return err(error.new("file-changed", path + " changed while it was being written"))
+        let existed = file.exists(path)
+        let next = prepare(path, contents) try
+        let again = file.read(path) catch ""
+        if again != before or file.exists(path) != existed
+            file.delete(next) catch problem
+                pass
+            continue
+        place(next, path) try
+        return ok()
+    err(error.new("file-changed", path + " kept changing while it was being written"))
+
+## Copy a file, reporting the path that could not be copied.
+word copy(source: String, target: String, code: String) -> Result<Unit, Error>
+    let ran = process.run(["cp", "--", source, target]) try
+    if ran.exit-code != 0
+        return err(error.new(code, "cannot copy " + source + ": " + text.trim(ran.stderr)))
+    ok()
+
+## Split a command line on spaces and drop empty parts.
+word words(command: String) -> List<String>
+    [part for part in text.split(command, " ") if part != ""]
+
+## Whether an environment name looks like it holds a credential.
+word is-secret(value: String) -> Bool
+    let low = text.lower(value)
+    for part in ["key", "token", "secret", "password", "credential"]
+        if text.index-of(low, part) >= 0
+            return true
+    false
+
+## Read simple KEY=value entries from a .env file, without loading commands.
+word dotenv(raw: String) -> Map<String, String>
+    let values: Map<String, String> = {}
+    for line in text.split(raw, "\n")
+        let clean = text.trim(text.replace(line, "\r", ""))
+        let at = text.index-of(clean, "=")
+        if at > 0 and not text.starts-with(clean, "#")
+            let name = text.trim(text.slice(clean, 0, at))
+            let value = text.trim(text.slice(clean, at + 1))
+            var plain = value
+            if text.length(value) >= 2 and ((text.slice(value, 0, 1) == "\"" and text.slice(value, text.length(value) - 1) == "\"") or (text.slice(value, 0, 1) == "'" and text.slice(value, text.length(value) - 1) == "'"))
+                plain = text.slice(value, 1, text.length(value) - 1)
+            if name != "" and text.index-of(name, " ") < 0 and not map.contains(values, name)
+                map.put(values, name, plain)
+    values
+
+## What a child read did: line, wait, end, cancellation or another error.
+type Read = choice
+    Line(value: String)
+    Idle
+    Ended
+    Cancelled
+    Failed(message: String)
+
+## Read one child line with the shared timeout and cancellation handling.
+word next-line(child: Proc, timeout-ms: Int, line-limit: Int = 1_000_000) -> Read
+    let got = proc.read-line(child, timeout-ms, line-limit) catch problem
+        if error.code(problem) == "cancelled"
+            return Read.Cancelled
+        if error.detail(problem, "reason") == "timeout"
+            return Read.Idle
+        let detail = error.detail(problem, "reason")
+        let message = if detail == ""
+            error.message(problem)
+        else
+            error.code(problem) + " (" + detail + "): " + error.message(problem)
+        return Read.Failed(message)
+    match got
+        case Option.Some(line)
+            Read.Line(line)
+        case Option.None
+            Read.Ended

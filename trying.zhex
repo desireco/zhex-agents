@@ -2,6 +2,7 @@
 # its user would, in a copy of the worktree, and writes down what it saw. It
 # changes nothing in the branch and decides nothing.
 
+use basics
 use checkout
 use executor
 use sandbox
@@ -327,7 +328,7 @@ word failed(home: String, reason: String) -> String
     let line = "the try failed: " + reason
     file.make-folder-private(home, true) try
     let report = Report(line, [])
-    task.replace-file(home + "/findings.json", json.encode(report) try) try
+    basics.replace(home + "/findings.json", json.encode(report) try) try
     line
 
 # Put an answer that could not be read, or a try that failed, aside so the
@@ -413,18 +414,18 @@ word run(who: executor.Executor, job: task.Task, track: List<usage.Track>, home:
             if list.length(kept) == 0
                 return err(problem)
             let part = Report("", repeat(kept, folder, home) try, _clip(error.message(problem)))
-            task.replace-file(path, json.encode(part) try) try
+            basics.replace(path, json.encode(part) try) try
             return part
         # An answer that cannot be read gets one more chance, in the same
         # conversation, while the trier still knows what it saw.
         findings(reply) catch problem
             reply = _said(talk, "Your answer could not be read: " + error.message(problem) + ". Give all of it again.\n\n" + _format, refuse, track) try
             []
-        task.replace-file(answer, reply) try
+        basics.replace(answer, reply) try
     let found = findings(reply) catch problem
         let report = Report("the trier's answer could not be read: " + error.message(problem), [])
-        task.replace-file(path, json.encode(report) try) try
+        basics.replace(path, json.encode(report) try) try
         return report
     let report = Report("", repeat(found, folder, home) try)
-    task.replace-file(path, json.encode(report) try) try
+    basics.replace(path, json.encode(report) try) try
     report

@@ -1,11 +1,11 @@
+use money
+use frontmatter
 use agent
 use choose
-use harness
 use inbox
 use land
 use std/math
 use std/process
-use task
 
 ## One ticket as the owner reads it in the status list.
 type Row = record
@@ -65,7 +65,7 @@ word _read-job(home: String, id: Int) -> Option<_Job>
     if not file.exists(path)
         return Option.None
     let raw = file.read(path) catch ""
-    let parts = task.split(raw) catch problem
+    let parts = frontmatter.split(raw) catch problem
         return Option.None
     Option.Some(_Job(_field(parts.fields, "status", ""), _field(parts.fields, "checks", ""), _field(parts.fields, "cost", "")))
 
@@ -260,11 +260,11 @@ word _cost(home: String, id: Int) -> String
     var have = false
     for path in _job-files(home, id)
         let raw = file.read(path) catch ""
-        let parts = task.split(raw) catch problem
+        let parts = frontmatter.split(raw) catch problem
             continue
         let cost = _field(parts.fields, "cost", "")
         if cost != "" and cost != "not reported"
-            sum = sum + harness.cost(cost)
+            sum = sum + money.cost(cost)
             have = true
     if not have
         return ""

@@ -1,6 +1,0 @@
-use fields
-
-word test-field-name()
-    check.equal(fields.name("key: value"), "key")
-    check.equal(fields.name(" # note"), "")
-    check.equal(fields.name("- item"), "")

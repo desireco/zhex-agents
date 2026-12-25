@@ -1,3 +1,4 @@
+use basics
 use budget
 use executor
 use guide
@@ -6,8 +7,6 @@ use mail
 use memory
 use skills
 use serve
-use whole
-use home
 use watch
 
 ## One request. A blocked item's result says why it stopped.
@@ -186,9 +185,9 @@ word _guide-files(definition: Agent) -> List<guide.Place>
     ]
 
 word _guide-home(name: String) -> String
-    match home.root()
+    match basics.home()
         case Option.Some(folder)
-            return home.app(folder, name)
+            return basics.app(folder, name)
         case Option.None
             pass
     ""
@@ -372,7 +371,7 @@ word forget(state: State, name: String) -> State
 word _save(home: String, state: State) -> Result<Unit, Error>
     _validate(state) try
     let path = file.join(home, "state.json")
-    whole.write(path, json.encode(state) try) try
+    basics.write(path, json.encode(state) try) try
     ok()
 
 word _load(definition: Agent, home: String) -> State
@@ -944,9 +943,9 @@ word command(definition: Agent, home: String, args: List<String>) -> Result<Unit
     ok()
 
 word _default-home(name: String) -> String
-    match home.root()
+    match basics.home()
         case Option.Some(folder)
-            return home.app(folder, name)
+            return basics.app(folder, name)
         case Option.None
             pass
     console.fail("set HOME or give --home <folder>")

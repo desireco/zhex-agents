@@ -1,3 +1,5 @@
+use frontmatter
+use basics
 use guide
 use task
 
@@ -26,7 +28,7 @@ word test-parse-and-defaults()
     check.equal(job.body, "Do it.\n---\nstatus: not a field")
 
 word test-only-named-lines-change()
-    let after = task.with-fields(sample, {"status": "building", "session": "s1"}) try
+    let after = frontmatter.with-fields(sample, {"status": "building", "session": "s1"}) try
     let expected = text.replace(text.replace(sample, "status: next", "status: building"), "workdir: /w\n", "workdir: /w\nsession: s1\n")
     check.equal(after, expected)
 
@@ -36,19 +38,19 @@ word test-replace-if-keeps-an-owner-change()
         pass
     file.write("owner version", path) try
     var code = ""
-    let _saved = task.replace-file(path, "runner update", "runner version") catch problem
+    let _saved = basics.replace(path, "runner update", "runner version") catch problem
         code = error.code(problem)
     check.equal(code, "file-changed")
     check.equal(file.read(path) try, "owner version")
 
 word test-quoted-values-come-back()
     let reason = "a: \"b\"\n--- c\\d"
-    let after = task.with-fields(sample, {"session": task.quoted(reason) try}) try
+    let after = frontmatter.with-fields(sample, {"session": frontmatter.quoted(reason) try}) try
     check.equal((task.parse(after) try).session, reason)
 
 word test-reason-is-read()
     let reason = "a: \"b\"\n--- c\\d"
-    let after = task.with-fields(sample, {"reason": task.quoted(reason) try}) try
+    let after = frontmatter.with-fields(sample, {"reason": frontmatter.quoted(reason) try}) try
     check.equal((task.parse(after) try).reason, reason)
 
 word test-windows-line-ends()

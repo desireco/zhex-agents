@@ -1,3 +1,4 @@
+use frontmatter
 use agent
 use checkout
 use checks
@@ -71,7 +72,7 @@ word _path-env(root: String) -> Map<String, String>
 ## Name the session a job continues, as the runner writes it.
 word _name-session(root: String, id: Int, session: String) -> Unit
     let path = root + "/home/jobs/" + int.to-string(id) + "-build.md"
-    let line = "session: " + task.quoted(session) try
+    let line = "session: " + frontmatter.quoted(session) try
     file.write(text.replace(file.read(path) try, "session: scripted-1", line), path) try
 
 word _call(root: String, args: List<String>) -> String
@@ -589,7 +590,7 @@ word test-approve-blocked-check-confined()
     let outside = root + "/trees/outside"
     file.write("#!/bin/sh\ntouch " + outside + "\n", tree + "/write-outside") try
     let job-path = root + "/home/jobs/1-build.md"
-    file.write(task.with-fields(file.read(job-path) try, {"check-confine": "on"}) try, job-path) try
+    file.write(frontmatter.with-fields(file.read(job-path) try, {"check-confine": "on"}) try, job-path) try
     let rules = task.check-rules(task.parse(file.read(job-path) try) try) try
     check.true(rules.confine)
     let verdict = checks.run(["sh write-outside"], tree, 5000, rules) try

@@ -1,9 +1,9 @@
 # A pool of task runs: select the ready task files, start them in order,
 # keep same-worktree tasks apart, and collect their status at the end.
 
+use git
+use basics
 use task
-use poll
-use args
 use std/process
 
 ## One task file chosen for a run, with its worktree top folder.
@@ -33,7 +33,7 @@ word runner(command: List<String>) -> List<String>
         return command
     match env.get("RUNNER")
         case Option.Some(value)
-            let parts = args.words(value)
+            let parts = basics.words(value)
             if list.length(parts) == 0
                 _default-runner()
             else
@@ -77,7 +77,7 @@ word _maybe-task(path: String, name: String) -> Option<Item>
 ## Group tasks by their worktree root. The runner reports a bad workdir.
 word item(path: String, job: task.Task) -> Item
     let tree = if job.machine == ""
-        task.worktree(job.workdir) catch problem
+        git.worktree(job.workdir) catch problem
             ""
     elif job.workdir == ""
         ""
@@ -133,8 +133,8 @@ word _problem(problem: Error) -> String
     else
         error.code(problem) + " (" + reason + "): " + error.message(problem)
 
-word _poll(running: _Running) -> poll.Read
-    poll.read(running.child, _poll-ms)
+word _poll(running: _Running) -> basics.Read
+    basics.next-line(running.child, _poll-ms)
 
 word _same-tree(a: String, b: String, machine: String) -> Bool
     if a == b
@@ -232,20 +232,20 @@ word schedule(items: List<Item>, runner: List<String>, jobs: Int, show: Bool = f
         while i < list.length(running)
             let r = running[i]
             match _poll(r)
-                case poll.Read.Cancelled
+                case basics.Read.Cancelled
                     stop = true
                     break
-                case poll.Read.Failed(message)
+                case basics.Read.Failed(message)
                     proc.kill(r.child)
                     _append(r.item.path + ".log", message + "\n")
                     _show-end(r.item, show)
                     list.remove-at(running, i)
-                case poll.Read.Line(value)
+                case basics.Read.Line(value)
                     _append(r.item.path + ".log", value + "\n")
                     i = i + 1
-                case poll.Read.Idle
+                case basics.Read.Idle
                     i = i + 1
-                case poll.Read.Ended
+                case basics.Read.Ended
                     if _end(r, show)
                         stop = true
                         break

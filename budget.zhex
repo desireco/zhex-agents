@@ -1,9 +1,9 @@
 # One limit for everything an agent pays for, over all its conversations and
 # runs. What was used is kept in the agent's home.
 
+use money
+use basics
 use executor
-use harness
-use whole
 
 ## The most an agent may use; "" and 0 are no limit. Hours count the time in
 ## turns, not the time it waits.
@@ -36,7 +36,7 @@ word shown(used: Spent) -> String
     let cost = if used.cost == 0
         "cost not reported"
     else
-        harness.format-cost(used.cost)
+        money.shown(used.cost)
     cost + ", " + used.turns + " turns, " + used.ms / 60_000 + " min"
 
 ## The limits, in words.
@@ -56,8 +56,8 @@ word any(limits: Limits) -> Bool
 
 # Why no other turn may start, or "".
 word _over(limits: Limits, used: Spent) -> String
-    if limits.max-cost != "" and used.cost >= harness.cost(limits.max-cost)
-        return "the agent has used " + harness.format-cost(used.cost) + " of its " + harness.format-cost(harness.cost(limits.max-cost))
+    if limits.max-cost != "" and used.cost >= money.cost(limits.max-cost)
+        return "the agent has used " + money.shown(used.cost) + " of its " + money.shown(money.cost(limits.max-cost))
     if limits.max-turns > 0 and used.turns >= limits.max-turns
         return "the agent has used its " + limits.max-turns + " turns"
     if limits.max-hours > 0 and used.ms >= limits.max-hours * 3_600_000
@@ -67,7 +67,7 @@ word _over(limits: Limits, used: Spent) -> String
 ## The same executor, counted and stopped at the limits. A limit is looked at
 ## between turns, so one turn can go past it.
 word over(who: executor.Executor, home: String, limits: Limits) -> executor.Executor
-    if limits.max-cost != "" and harness.cost(limits.max-cost) <= 0
+    if limits.max-cost != "" and money.cost(limits.max-cost) <= 0
         return err(error.new("budget", "max-cost must be dollars above 0, such as 0.50, found \"" + limits.max-cost + "\""))
     executor.Executor(who.name, who.edits-files, _open(who, home, limits, _, _))
 
@@ -114,14 +114,14 @@ word _keep(home: String, talk: executor.Talk, reply: Option<executor.Reply>, sta
         case Option.None
             0
     let now = Spent(cost: before.cost + cost, turns: before.turns + 1, ms: before.ms + ms, sessions: before.sessions)
-    whole.write(_path(home), json.encode(now) try) try
+    basics.write(_path(home), json.encode(now) try) try
 
 word _cost(before: Spent, talk: executor.Talk, reply: executor.Reply) -> Int
     if reply.session-cost == ""
         if reply.cost == ""
             return 0
-        return harness.cost(reply.cost)
-    let total = harness.cost(reply.session-cost)
+        return money.cost(reply.cost)
+    let total = money.cost(reply.session-cost)
     let last = match before.sessions[talk.session]
         case Option.Some(known)
             known

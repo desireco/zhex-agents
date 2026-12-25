@@ -1,6 +1,6 @@
+use basics
 use agent
 use checkout
-use args
 use guide
 use known
 use review
@@ -40,7 +40,7 @@ word _manual() -> guide.Guide
         example: "zhex run reviewer.zhex tell \"/work/app main..fix\"\nzhex run reviewer.zhex run\nzhex run reviewer.zhex status")
 
 word _review(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
-    let parts = args.words(item.words)
+    let parts = basics.words(item.words)
     if list.length(parts) != 2
         return ok(agent.Step(state, "say: <repository> <range>, such as /work/app main..fix", "blocked"))
     let folder = checkout.git-output(parts[0], ["rev-parse", "--show-toplevel"]) catch problem

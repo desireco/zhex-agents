@@ -1,3 +1,6 @@
+use git
+use frontmatter
+use basics
 use agent
 use checks
 use loop
@@ -46,17 +49,17 @@ word _body(work: Job) -> String
 
 word _settings(work: Job) -> Map<String, String>
     let fields: Map<String, String> = {
-        "agent": task.quoted(work.agent) try,
-        "model": task.quoted(work.model) try,
-        "thinking": task.quoted(work.thinking) try,
-        "permissions": task.quoted(work.permissions) try,
-        "max-cost": task.quoted(work.max-cost) try,
-        "max-plan": task.quoted(work.max-plan) try,
+        "agent": frontmatter.quoted(work.agent) try,
+        "model": frontmatter.quoted(work.model) try,
+        "thinking": frontmatter.quoted(work.thinking) try,
+        "permissions": frontmatter.quoted(work.permissions) try,
+        "max-cost": frontmatter.quoted(work.max-cost) try,
+        "max-plan": frontmatter.quoted(work.max-plan) try,
         "timeout-ms": int.to-string(work.timeout-ms),
         "step-limit": int.to-string(work.step-limit)
     }
     if work.machine != ""
-        map.put(fields, "machine", task.quoted(work.machine) try)
+        map.put(fields, "machine", frontmatter.quoted(work.machine) try)
     fields
 
 const _feedback = "\n\n## Feedback\n\n> "
@@ -105,17 +108,17 @@ word _tree(path: String, folder: String, machine: String) -> String
         if folder == ""
             return err(error.new("job-invalid", "the task has no workdir"))
         return file.join(folder, ".")
-    task.worktree(folder) catch problem
+    git.worktree(folder) catch problem
         if file.exists(path) and error.code(problem) != "cancelled"
             return err(error.wrap("job-mismatch", path + ": " + error.message(problem), problem))
         return err(problem)
 
 word _new(path: String, work: Job, tree: String, body: String) -> _File
     let fields = _settings(work) try
-    map.put(fields, "title", task.quoted(work.name) try)
+    map.put(fields, "title", frontmatter.quoted(work.name) try)
     map.put(fields, "status", "next")
-    map.put(fields, "workdir", task.quoted(tree) try)
-    let contents = task.with-fields("---\n---\n\n" + body + "\n", fields) try
+    map.put(fields, "workdir", frontmatter.quoted(tree) try)
+    let contents = frontmatter.with-fields("---\n---\n\n" + body + "\n", fields) try
     _File(path: path, body: body, saved: task.parse(contents) try, original: "", updated: contents)
 
 # Check the whole batch before writing. Feedback and new settings go in one edit.
@@ -136,7 +139,7 @@ word _prepare(context: agent.Context, item: agent.Item, work: Job, feedback: Str
     if feedback != ""
         map.put(fields, "status", "next")
         contents = text.trim(original) + _findings(saved, body, feedback) try
-    let updated = task.with-fields(contents, fields) try
+    let updated = frontmatter.with-fields(contents, fields) try
     _File(path: path, body: body, saved: task.parse(updated) try, original: original, updated: updated)
 
 word _save(entry: _File) -> Unit
@@ -152,7 +155,7 @@ word _save(entry: _File) -> Unit
         file.read(entry.path) try != entry.original
     if changed
         return err(error.new("job-changed", entry.path + " changed before the run"))
-    task.replace-file(entry.path, entry.updated) try
+    basics.replace(entry.path, entry.updated) try
 
 word _after(entry: _File) -> task.Task
     _check(entry.path, file.read(entry.path) try, entry.saved.workdir, entry.body, entry.saved.agent, entry.saved.machine) try
@@ -225,14 +228,14 @@ word reinstruct(context: agent.Context, item: agent.Item, work: Job) -> Unit
         return ok()
     let original = file.read(path) try
     let body = _body(work) try
-    let parts = task.split(original) try
+    let parts = frontmatter.split(original) try
     let raw = text.split(original, "\n")
     let head = raw[0:list.length(parts.lines) + 2]
     let fields = _settings(work) try
-    let next = task.with-fields(text.join(head, "\n") + "\n\n" + body + "\n", fields) try
+    let next = frontmatter.with-fields(text.join(head, "\n") + "\n\n" + body + "\n", fields) try
     let lock = file.lock(path + ".lock") try
     defer file.unlock(lock)
-    task.replace-file(path, next) try
+    basics.replace(path, next) try
     ok()
 
 ## Remember the instruction and feedback before a send-back. A new revision

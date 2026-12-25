@@ -1,9 +1,8 @@
 # A confined command under bwrap: the folders it may write, the paths it cannot
 # see, and the environment it gets without secrets.
 
+use basics
 use std/process
-use secret
-use home
 
 ## Where and how one command is confined. `work` is the writable worktree,
 ## `temp` is bound at /tmp, and `placeholder` is an empty file that hides single
@@ -117,7 +116,7 @@ word _append-suffixes(paths: List<String>, home-dir: String) -> Unit
         list.append(paths, file.join(home-dir, suffix))
 
 word _append-home-hidden(paths: List<String>) -> Unit
-    match home.root()
+    match basics.home()
         case Option.Some(home-dir)
             _append-suffixes(paths, home-dir)
         case Option.None
@@ -149,7 +148,7 @@ word _removed-variable(name: String, key-name: String, keep-env: List<String>) -
         return true
     if _socket-variable(name)
         return true
-    secret.name(name) and not list.contains(keep-env, name)
+    basics.is-secret(name) and not list.contains(keep-env, name)
 
 ## The command's environment: the current one without key-name, socket
 ## variables, and secret-named variables except keep-env. XDG_CACHE_HOME points

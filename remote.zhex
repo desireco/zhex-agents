@@ -2,11 +2,10 @@
 # runs there as `runner remote`. The task and all paths travel over standard
 # input as JSON; the remote shell gets only a fixed command.
 
+use frontmatter
+use basics
 use std/process
 use task
-use secret
-use fields
-use home
 
 ## The protocol version both sides must speak. Raise it when a change makes
 ## the two sides unable to understand each other.
@@ -55,7 +54,7 @@ word check-host(host: String) -> Result<Unit, Error>
 word ssh-env() -> Map<String, String>
     let out: Map<String, String> = {}
     for key, value in env.all()
-        if not secret.name(key)
+        if not basics.is-secret(key)
             map.put(out, key, value)
     out
 
@@ -120,7 +119,7 @@ word _remote-command() -> String
     login-command(script)
 
 word _field-name(line: String) -> String
-    fields.name(line)
+    frontmatter.name(line)
 
 word _without-machine(contents: String) -> String
     let raw = text.split(contents, "\n")
@@ -284,7 +283,7 @@ word _apply-state(path: String, doc: Json, first: Bool) -> Result<Unit, Error>
                 return err(error.new("taken-back", "the task was changed to \"" + now.status + "\" during the run; nothing more was written"))
         elif now.status != "building"
             return err(error.new("taken-back", "the task was changed to \"" + now.status + "\" during the run; nothing more was written"))
-        let updated = task.with-fields(contents, fields) try
+        let updated = frontmatter.with-fields(contents, fields) try
         if updated == contents
             return ok()
         let beside = path + ".next"
@@ -393,7 +392,7 @@ word _valid-id(id: String) -> Bool
     true
 
 word _home() -> String
-    match home.root()
+    match basics.home()
         case Option.Some(value)
             return value
         case Option.None
@@ -410,7 +409,7 @@ word remote-main(run: (String, (String) -> Unit) -> Ended) -> Result<Unit, Error
     let task-text = json.text(request, "task") try
     if not _valid-id(id)
         return err(error.new("remote", "invalid task id"))
-    let folder = home.app(_home() try, "remote")
+    let folder = basics.app(_home() try, "remote")
     file.make-folder-private(folder, true) try
     let copy = file.join(folder, id + ".md")
     file.write-private(task-text, copy) try

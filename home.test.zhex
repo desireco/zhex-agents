@@ -1,4 +1,0 @@
-use home
-
-word test-home-path()
-    check.equal(home.app("/owner", "chat"), "/owner/.zhex-agents/chat")

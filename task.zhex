@@ -3,15 +3,13 @@
 # The file belongs to the owner. A write changes only the lines it names, and
 # starts from the file as it is at that moment, so an owner's edit is kept.
 
+use money
+use frontmatter
+use basics
 use guide
-use harness
 use known
 use checks
 use sandbox
-use whole
-use fields
-use home
-use git
 use std/process
 
 ## The agent used when a task names none.
@@ -52,12 +50,6 @@ type Task = record
     reply: String = ""
     dirty: String = ""
     check-files: String = ""
-
-## A document with frontmatter and a body.
-type Parts = record
-    lines: List<String>
-    fields: Map<String, String>
-    body: String
 
 ## Every field a task file may set: name, default, meaning, writer, example.
 word fields() -> List<guide.Field>
@@ -101,7 +93,7 @@ word _invalid(message: String) -> Error
 
 ## Read the task in contents. Fields left out take their defaults.
 word parse(contents: String) -> Task
-    let parts = split(contents) try
+    let parts = frontmatter.split(contents) try
     let fields = parts.fields
     let agent = _get(fields, "agent", default-agent)
     let confine = _get(fields, "confine", "on")
@@ -163,7 +155,7 @@ word check-ready(task: Task) -> Result<Unit, Error>
         known.command(task.agent) try
         if task.confine != "on"
             return err(_invalid("confine is only for agent zhex"))
-    if task.max-cost != "" and harness.cost(task.max-cost) <= 0
+    if task.max-cost != "" and money.cost(task.max-cost) <= 0
         return err(_invalid("max-cost must be dollars above 0, such as 0.50, found \"" + task.max-cost + "\""))
     if task.max-plan != ""
         let percent = text.to-int(task.max-plan) catch 0
@@ -205,7 +197,7 @@ word _expand-home(part: String) -> String
     file.join(home, text.slice(part, 2))
 
 word _home() -> String
-    match home.root()
+    match basics.home()
         case Option.Some(value)
             return value
         case Option.None
@@ -230,103 +222,8 @@ word _check-confine(fields: Map<String, String>, agent: String, confine: String)
 ## Names in the frontmatter that the runner does not use, for a warning: a
 ## misspelled setting would otherwise go unnoticed.
 word unknown-fields(contents: String) -> List<String>
-    let parts = split(contents) try
+    let parts = frontmatter.split(contents) try
     [name for name in map.keys(parts.fields) if not list.contains(_known(), name)]
-
-## Set fields in the frontmatter, adding the ones that are missing. Every other
-## line, and the body, stays as it is.
-word with-fields(contents: String, changes: Map<String, String>) -> String
-    let parts = split(contents) try
-    let out: List<String> = ["---"]
-    let placed: List<String> = []
-    for line in parts.lines
-        let name = _name(line)
-        match changes[name]
-            case Option.Some(value)
-                list.append(out, _line(name, value))
-                list.append(placed, name)
-            case Option.None
-                list.append(out, line)
-    for name, value in changes
-        if not list.contains(placed, name)
-            list.append(out, _line(name, value))
-    let raw = text.split(contents, "\n")
-    let rest = raw[list.length(parts.lines) + 1:]
-    text.join(out, "\n") + "\n" + text.join(rest, "\n")
-
-## Write contents whole: a reader sees the old file or the new one.
-word replace-file(path: String, contents: String, expected: String = "") -> Result<Unit, Error>
-    var tries = 0
-    while tries < 20
-        tries = tries + 1
-        let before = file.read(path) catch ""
-        if expected != "" and before != expected
-            return err(error.new("file-changed", path + " changed while it was being written"))
-        let existed = file.exists(path)
-        let next = whole.prepare(path, contents) try
-        let again = file.read(path) catch ""
-        if again != before or file.exists(path) != existed
-            file.delete(next) catch problem
-                pass
-            continue
-        whole.place(next, path) try
-        return ok()
-    err(error.new("file-changed", path + " kept changing while it was being written"))
-
-## A value that may hold any text, as one quoted line.
-word quoted(value: String) -> String
-    json.encode(value) try
-
-## The top folder of the linked git worktree that holds folder. A main checkout
-## and a folder outside git are refused, so an agent never starts in either.
-word worktree(folder: String) -> String
-    if folder == ""
-        return err(_invalid("the task has no workdir"))
-    let found = git.command(folder, ["rev-parse", "--path-format=absolute", "--show-toplevel", "--git-dir", "--git-common-dir"]) try
-    let lines = text.split(text.trim(text.replace(found.stdout, "\r", "")), "\n")
-    if found.exit-code != 0 or list.length(lines) != 3
-        return err(error.new("not-a-worktree", folder + " is not in a git worktree"))
-    if lines[1] == lines[2]
-        return err(error.new("not-a-worktree", folder + " is in a main checkout; give the agent a linked worktree (git worktree add)"))
-    lines[0]
-
-## Separate the frontmatter from the body.
-word split(contents: String) -> Parts
-    let raw = text.split(contents, "\n")
-    if text.trim(raw[0]) != "---"
-        return err(_invalid("the task file must start with a --- line"))
-    let lines: List<String> = []
-    let fields: Map<String, String> = {}
-    var closed = false
-    for line in raw[1:]
-        if text.trim(line) == "---"
-            closed = true
-            break
-        list.append(lines, line)
-        let name = _name(line)
-        if name != ""
-            if map.contains(fields, name)
-                return err(_invalid("the field " + name + " appears twice"))
-            map.put(fields, name, _value(line) try)
-    if not closed
-        return err(_invalid("the fields must end with a --- line"))
-    let body = text.trim(text.join(raw[list.length(lines) + 2:], "\n"))
-    Parts(lines, fields, body)
-
-# The field a line sets, or "" for a comment, a list item or a blank line.
-word _name(line: String) -> String
-    fields.name(line)
-
-word _value(line: String) -> String
-    let value = text.trim(text.slice(line, text.index-of(line, ":") + 1))
-    if text.starts-with(value, "\"")
-        return json.decode(value, "") try
-    if text.length(value) > 1 and text.starts-with(value, "'") and text.ends-with(value, "'")
-        return text.slice(value, 1, text.length(value) - 1)
-    value
-
-word _line(name: String, value: String) -> String
-    text.trim(name + ": " + value)
 
 word _get(fields: Map<String, String>, name: String, fallback: String) -> String
     match fields[name]
