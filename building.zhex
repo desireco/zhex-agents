@@ -144,7 +144,7 @@ word work(p: project.Project, home: String, item: agent.Item, at: saved.Progress
         basics.replace(source, json.encode(issue) try) try
     let issue = saved.issue(home) try
     if not file.exists(home + "/tree.json")
-        saved.save-tree(home, checkout.plan(p, issue.number) try) try
+        saved.save-tree(home, checkout.plan(p.repository, p.base, p.worktrees, issue.number) try) try
     let tree = saved.tree(home) try
     if tree.repository != p.repository or tree.folder != file.join(p.worktrees, "ticket-" + issue.number)
         return err(error.new("project", "repository or worktrees changed since " + home + "/tree.json"))

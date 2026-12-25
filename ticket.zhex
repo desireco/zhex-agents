@@ -47,7 +47,7 @@ word _parse-args() -> _Args
     if home == ""
         home = _default-home()
     if home != ""
-        home = project.absolute(home) try
+        home = basics.absolute(home) try
     _Args(home, rest, given)
 
 # An answer that was saved during a run, or a stop halfway through one, leaves
@@ -107,7 +107,7 @@ word _tell(home: String, words: String) -> Unit
     let key = if saved.number(words) == words
         words
     elif file.exists(words)
-        project.absolute(words) try
+        basics.absolute(words) try
     else
         return err(error.new("ticket", "no ticket number and no file: " + words))
     _queue(Option.None, home, ["tell", key]) try
@@ -173,7 +173,7 @@ word _project-for-home(home: String) -> project.Project
     let root = choose.root() catch
         return project.read() try
     for name in choose.names-at(root)
-        if (project.absolute(choose.home-at(root, name)) catch "") == home
+        if (basics.absolute(choose.home-at(root, name)) catch "") == home
             return choose.project-at(root, name) try
     project.read() try
 
@@ -235,7 +235,7 @@ word _tell-command(root: String, home: String, name: String, args: List<String>)
         _tell(home, said) try
         return
     if here == ""
-        here = choose.pick-ticket-at(root, "tell", words[0], project.absolute(".") try) try
+        here = choose.pick-ticket-at(root, "tell", words[0], basics.absolute(".") try) try
     _tell(choose.home-at(root, here), said) try
 
 word _run-command(root: String, home: String, name: String, args: List<String>) -> Unit
@@ -264,7 +264,7 @@ word _on-ticket(root: String, home: String, name: String, action: String, args: 
     if root == ""
         _act(project.read() try, home, action, args) try
         return
-    let cwd = project.absolute(".") try
+    let cwd = basics.absolute(".") try
     let here = if name != ""
         name
     elif whole

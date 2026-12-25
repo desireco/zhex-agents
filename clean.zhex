@@ -1,5 +1,6 @@
 # What finished work still holds on the disk, and how it is given back.
 
+use basics
 use agent
 use checkout
 use harness
@@ -11,21 +12,21 @@ use task
 ## The sessions folder used by the harness.
 ## Without one, nothing may be taken for a session, so this fails.
 word _sessions() -> String
-    project.absolute(harness.sessions-root(harness.Settings()) try) try
+    basics.absolute(harness.sessions-root(harness.Settings()) try) try
 
 ## True when path, resolved, is the folder itself or inside it, so a link
 ## that leads out is refused.
 word _inside(path: String, folder: String) -> Bool
     if folder == "" or folder == "/"
         return false
-    let real = project.absolute(path) catch ""
+    let real = basics.absolute(path) catch ""
     real != "" and (real == folder or text.starts-with(real, folder + "/"))
 
 ## Empty a folder. A link is removed itself, never followed.
 word _empty(folder: String) -> Unit
     if not file.exists(folder)
         return
-    let real = project.absolute(folder) try
+    let real = basics.absolute(folder) try
     if real != folder
         file.delete-tree(folder) try
         return
@@ -37,7 +38,7 @@ word _empty(folder: String) -> Unit
 ## Empty the caches of a finished item's zhex sessions. Only a session this
 ## program made, under its own sessions folder, is touched.
 word finish(home: String, item: agent.Item) -> Unit
-    let root = project.absolute(home) try
+    let root = basics.absolute(home) try
     let jobs = file.join(root, "jobs")
     if not file.exists(jobs)
         return
@@ -48,7 +49,7 @@ word finish(home: String, item: agent.Item) -> Unit
             let session = saved.session
             if session == "" or not text.starts-with(session, "/")
                 continue
-            let real = project.absolute(session) try
+            let real = basics.absolute(session) try
             if not _inside(real, _sessions() try)
                 continue
             if not file.exists(real + "/meter.json") or not file.exists(real + "/context/transcript.json")
@@ -69,7 +70,7 @@ word _size(path: String) -> Int
 word _holds(path: String) -> Bool
     if not file.exists(path)
         return false
-    let real = project.absolute(path) catch ""
+    let real = basics.absolute(path) catch ""
     if real != path
         return true
     let names: List<String> = file.list(path) catch []
@@ -133,7 +134,7 @@ word command(p: project.Project, home: String, args: List<String>) -> Unit
     for part in args
         if part != "--yes"
             return err(error.new("usage", "expected clean [--yes]"))
-    let root = project.absolute(home) try
+    let root = basics.absolute(home) try
     let lock = file.lock(root + "/state.lock", false, false) catch problem
         if error.code(problem) == "file-lock" and error.detail(problem, "reason") == "busy"
             print("a run is going; clean when it has ended")
@@ -183,7 +184,7 @@ word command(p: project.Project, home: String, args: List<String>) -> Unit
                 list.append(seen, session)
                 if not text.starts-with(session, "/")
                     continue
-                let real = project.absolute(session) try
+                let real = basics.absolute(session) try
                 if not _inside(real, _sessions() try) or not file.exists(real + "/meter.json") or not file.exists(real + "/context/transcript.json")
                     list.append(others, session + " (not ours)")
                     continue

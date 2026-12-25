@@ -85,8 +85,8 @@ word with-ticket-at(root: String, key: String) -> List<String>
     out
 
 word _inside(path: String, folder: String) -> Bool
-    let real = project.absolute(path) catch (path)
-    let base = project.absolute(folder) catch (folder)
+    let real = basics.absolute(path) catch (path)
+    let base = basics.absolute(folder) catch (folder)
     real == base or text.starts-with(real, base + "/")
 
 ## Names of the projects whose repository or worktrees hold folder.

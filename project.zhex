@@ -1,3 +1,4 @@
+use basics
 use money
 use frontmatter
 use checks
@@ -306,19 +307,12 @@ word parse(contents: String) -> Project
         board-done: board-done,
         board-open: board-open)
 
-## Resolve a folder from the directory where the command was started.
-word absolute(folder: String) -> String
-    let result = process.run(["realpath", "-m", "--", folder]) try
-    if result.exit-code != 0 or result.truncated
-        return err(_bad("cannot resolve " + folder + ": " + result.stderr))
-    text.trim(result.stdout)
-
 ## Read the project file at path and resolve its folders.
 word load(path: String) -> Project
     let p = parse(file.read(path) try) catch problem
         return err(_bad(path + ": " + error.message(problem)))
-    let repo = absolute(p.repository) try
-    let trees = absolute(p.worktrees) try
+    let repo = basics.absolute(p.repository) try
+    let trees = basics.absolute(p.worktrees) try
     Project(
         repository: repo,
         base: p.base,

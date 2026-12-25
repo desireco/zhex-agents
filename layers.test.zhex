@@ -1,0 +1,37 @@
+# The layers that docs/developing.md names are the ones the code has.
+
+use test-support
+
+# The layer of each module: the number of the heading its name stands under.
+word _layers(page: String) -> Map<String, Int>
+    let out: Map<String, Int> = {}
+    var layer = 0
+    for line in text.split(page, "\n")
+        if text.starts-with(line, "### ")
+            layer = text.to-int(text.slice(line, 4, 5)) catch 0
+        elif layer > 0 and text.starts-with(line, "- ")
+            for part in text.split(line, "`")
+                if text.ends-with(part, ".zhex") and not map.contains(out, part)
+                    map.put(out, part, layer)
+    out
+
+## Every module stands in one layer and uses none of a later one.
+word test-layers()
+    let here = test-support.repo() try
+    let layers = _layers(file.read(here + "/docs/developing.md") try)
+    for name in file.list(here) try
+        if not text.ends-with(name, ".zhex") or text.ends-with(name, ".test.zhex") or name == "test-support.zhex"
+            continue
+        let own = match layers[name]
+            case Option.Some(layer)
+                layer
+            case Option.None
+                0
+        check.true(own > 0, name + " is in no layer of docs/developing.md")
+        for line in text.split(file.read(here + "/" + name) try, "\n")
+            if text.starts-with(line, "use ")
+                match layers[text.slice(line, 4) + ".zhex"]
+                    case Option.Some(layer)
+                        check.true(layer <= own, name + " is in layer " + own + " and uses " + text.slice(line, 4) + " of layer " + layer)
+                    case Option.None
+                        pass

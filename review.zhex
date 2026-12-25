@@ -2,7 +2,6 @@ use basics
 use checkout
 use executor
 use git
-use project
 
 const _verdict = "End with one line: `verdict: approve` or `verdict: changes needed`."
 
@@ -25,7 +24,7 @@ word verdict(words: String) -> String
 
 ## Save an owner's verdict in the same result.json a review uses.
 word answer(path: String, decision: String, words: String) -> Unit
-    let home = project.absolute(path) try
+    let home = basics.absolute(path) try
     file.make-folder-private(home, true) try
     if file.exists(home + "/result.json")
         return err(error.new("review", "the round at " + home + " was already answered"))
@@ -66,7 +65,7 @@ word _change(folder: String, home: String, base: String) -> String
 ## thrown away, so nothing it does there matters. A review that was answered is
 ## not asked again; one that was stopped begins anew.
 word run(who: executor.Executor, path: String, folder: String, base: String, details: String = "") -> ResultOfReview
-    let home = project.absolute(path) try
+    let home = basics.absolute(path) try
     if text.starts-with(home + "/", folder + "/") or text.starts-with(folder + "/", home + "/")
         return err(error.new("review", "keep the review folder outside the worktree"))
     file.make-folder-private(home, true) try

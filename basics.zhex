@@ -121,3 +121,11 @@ word next-line(child: Proc, timeout-ms: Int, line-limit: Int = 1_000_000) -> Rea
             Read.Line(line)
         case Option.None
             Read.Ended
+
+## A path in full, from the folder where the program was started, with its
+## links followed. It need not exist.
+word absolute(path: String) -> String
+    let result = process.run(["realpath", "-m", "--", path]) try
+    if result.exit-code != 0 or result.truncated
+        return err(error.new("path", "cannot resolve " + path + ": " + text.trim(result.stderr)))
+    text.trim(result.stdout)

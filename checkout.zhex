@@ -1,5 +1,4 @@
 use basics
-use project
 use git
 use std/process
 
@@ -23,10 +22,10 @@ word git-output(folder: String, args: List<String>, input: String = "", index: S
     text.trim(result.stdout)
 
 ## Resolve the base once, even when the branch moves during a review.
-word plan(p: project.Project, number: String) -> Tree
+word plan(repository: String, base: String, worktrees: String, number: String) -> Tree
     let branch = "ticket-" + number
-    let base = git-output(p.repository, ["rev-parse", "--verify", "--end-of-options", p.base + "^{commit}"]) try
-    Tree(repository: p.repository, branch: branch, folder: file.join(p.worktrees, branch), base: base, owner: random.uuid() try)
+    let commit = git-output(repository, ["rev-parse", "--verify", "--end-of-options", base + "^{commit}"]) try
+    Tree(repository: repository, branch: branch, folder: file.join(worktrees, branch), base: commit, owner: random.uuid() try)
 
 ## What changed in the worktree, as porcelain entries separated by NUL: two
 ## status letters, a space, and the path.
