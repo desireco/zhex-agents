@@ -40,6 +40,11 @@ word _required(parts: task.Parts, key: String) -> String
 
 word _role(parts: task.Parts, key: String) -> Role
     let name = _required(parts, key) try
+    if key == "reviewer" and name == "me"
+        for field in ["reviewer-model", "reviewer-thinking", "reviewer-permissions"]
+            if map.contains(parts.fields, field)
+                return err(_bad("reviewer: me takes no " + field))
+        return Role(name, "", "", "")
     let permissions = _field(parts, key + "-permissions", "refuse")
     let model = _field(parts, key + "-model")
     let thinking = _field(parts, key + "-thinking")

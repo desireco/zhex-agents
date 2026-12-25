@@ -25,6 +25,18 @@ word test-invalid()
             continue
         check.fail(missing)
 
+## The owner can review without a reviewer agent or its settings.
+word test-reviewer-me()
+    let raw = text.replace(_sample, "reviewer: opencode", "reviewer: me")
+    let p = project.parse(raw) try
+    check.equal(p.reviewer.name, "me")
+    check.equal(p.reviewer.model, "")
+    for field in ["reviewer-model: a/b", "reviewer-thinking: high", "reviewer-permissions: refuse"]
+        project.parse(text.replace(raw, "reviewer: me", "reviewer: me\n" + field)) catch problem
+            check.true(text.contains(error.message(problem), text.split(field, ":")[0]), error.message(problem))
+            continue
+        check.fail(field)
+
 ## The harness of this repository can build and review, and needs a model.
 word test-zhex-needs-a-model()
     let raw = text.replace(text.replace(_sample, "builder: codex", "builder: zhex"), "reviewer: opencode", "reviewer: zhex")

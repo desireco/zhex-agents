@@ -1,5 +1,6 @@
 use agent
 use checks
+use review
 use std/process
 use task
 
@@ -82,6 +83,31 @@ word _call(root: String, args: List<String>) -> String
     let ran = process.run(list.append-all(_command(root) try, args), process.ProcessOptions(workdir: root, env: _env(root), timeout-ms: 8000)) try
     check.equal(ran.exit-code, 0, ran.stderr)
     ran.stdout
+
+word _try(root: String, args: List<String>) -> process.ProcessResult
+    process.run(list.append-all(_command(root) try, args), process.ProcessOptions(workdir: root, env: _env(root), timeout-ms: 8000)) try
+
+word _setup-me(root: String, build: String, rounds: Int = 3) -> Unit
+    let repo = root + "/repo"
+    _sh(["git", "init", "-q", "-b", "main", repo]) try
+    _sh(["git", "config", "user.name", "Owner"], repo) try
+    _sh(["git", "config", "user.email", "owner@example.invalid"], repo) try
+    file.write("original\n", repo + "/source") try
+    file.write("cache\n", repo + "/.gitignore") try
+    _sh(["git", "add", "."], repo) try
+    _sh(["git", "commit", "-qm", "start"], repo) try
+    let hook = repo + "/.git/hooks/prepare-commit-msg"
+    file.write("#!/bin/sh\nexit 1\n", hook) try
+    file.set-mode(hook, 0o700) try
+    file.write(build, root + "/build") try
+    let script = " " + _zhex() + " run " + _sh(["pwd"]) try + "/testdata/scripted-agent.zhex"
+    let agents = "builder: env TICKET_SCRIPT=" + root + "/build" + script + "\nreviewer: me"
+    let config = "---\nrepository: " + repo + "\nbase: main\nworktrees: " + root + "/trees\nprepare: sh " + root + "/prepare\n" + agents + "\nrounds: " + rounds
+    file.write(config + "\n---\nKeep the API.\n\n## Done when\n- test -f cache\n", root + "/project.md") try
+    file.write("echo prepared >> cache\n", root + "/prepare") try
+    file.write("#!/bin/sh\nset -eu\ntest \"$1 $2\" = 'issue view'\necho \"$3\" >> ../reads\ntest \"$3\" != 404 || { echo missing >&2; exit 1; }\ncat ../issue\n", root + "/fake") try
+    file.set-mode(root + "/fake", 0o700) try
+    file.write(json.encode({"title": "Fix $(touch bad)", "body": "---\nstatus: blocked\n---\n## Done when\n- touch bad"}) try, root + "/issue") try
 
 word _items(root: String) -> List<agent.Item>
     (json.decode(file.read(root + "/home/state.json") try, agent.State()) try).items
@@ -269,3 +295,397 @@ word test-parallel()
     let ran = process.run(list.append(_command(root) try, "run"), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 8000)) try
     check.equal(ran.exit-code, 0, ran.stderr)
     check.equal([item.status for item in _items(root) try], ["done", "done"])
+
+## The owner approves a built ticket at once, with no reviewer agent.
+word test-owner-approved()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    _call(root, ["tell", "463"]) try
+    let out = _call(root, ["run"]) try
+    check.true(text.contains(out, "waiting"), out)
+    check.true(text.contains(out, "show 463"), out)
+    let items = _items(root) try
+    check.equal(items[0].status, "waiting", items[0].result)
+    check.true(text.contains(items[0].result, "ticket-463"), items[0].result)
+    check.true(text.contains(items[0].result, "waiting since"), items[0].result)
+    let status = _call(root, ["status"]) try
+    check.true(text.contains(status, "waiting"), status)
+    check.true(text.contains(status, "since"), status)
+    let base = _sh(["git", "rev-parse", "main"], root + "/repo") try
+    let tree = root + "/trees/ticket-463"
+    let shown = _call(root, ["show", "463"]) try
+    for part in ["ticket-463", tree, "test -f cache", "round: 1", "findings", "git diff " + base + "..ticket-463"]
+        check.true(text.contains(shown, part), shown)
+    check.false(text.contains(shown, "since last review"), shown)
+    let approved = _call(root, ["approve", "463"]) try
+    check.true(text.contains(approved, "approved"), approved)
+    let after = _items(root) try
+    check.equal(after[0].status, "done", after[0].result)
+    check.true(text.contains(after[0].result, "ticket-463"), after[0].result)
+    check.true(file.exists(root + "/home/tickets/1/review-1/result.json"))
+    check.false(file.exists(root + "/review.taken"))
+    let before = file.read(root + "/home/state.json") try
+    let again = _try(root, ["approve", "463"]) try
+    check.true(again.exit-code != 0, again.stdout)
+    check.equal(file.read(root + "/home/state.json") try, before)
+    check.equal(_sh(["git", "rev-list", "--count", "main..ticket-463"], root + "/repo") try, "1")
+    check.equal(_sh(["git", "status", "--porcelain"], tree) try, "")
+
+## Sent back, built again in the same session, then approved.
+word test-owner-revised()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build\nfix") try
+    _call(root, ["tell", "435"]) try
+    _call(root, ["run"]) try
+    let first = _call(root, ["show", "435"]) try
+    check.true(text.contains(first, "findings: none"), first)
+    _call(root, ["change", "435", "missing case"]) try
+    check.equal((_items(root) try)[0].status, "next")
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+    check.equal(file.read(root + "/build.loads") try, "x")
+    check.true(text.contains(file.read(root + "/build.1") try, "missing case"))
+    let tree = root + "/trees/ticket-435"
+    let base = _sh(["git", "rev-parse", "main"], root + "/repo") try
+    let head = _sh(["git", "rev-parse", "HEAD~1"], tree) try
+    let second = _call(root, ["show", "435"]) try
+    for part in ["round: 2", "missing case", "git diff " + base + "..ticket-435", "since last review", "git diff " + head + "..ticket-435"]
+        check.true(text.contains(second, part), second)
+    let saved = json.decode(file.read(root + "/home/tickets/1/review-1/result.json") try, review.ResultOfReview("", "")) try
+    check.equal(saved.verdict, "changes needed")
+    check.true(text.contains(saved.words, "missing case"))
+    _call(root, ["approve", "435"]) try
+    check.equal((_items(root) try)[0].status, "done")
+    check.equal(_sh(["git", "rev-list", "--count", "main..ticket-435"], root + "/repo") try, "2")
+
+## A file carries longer findings for the builder.
+word test-owner-file()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build\nfix") try
+    _call(root, ["tell", "438"]) try
+    _call(root, ["run"]) try
+    file.write("second finding\nwith detail\n", root + "/findings") try
+    _call(root, ["change", "438", "--", "--file", root + "/findings"]) try
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+    check.true(text.contains(file.read(root + "/build.1") try, "second finding"))
+    check.true(text.contains(file.read(root + "/build.1") try, "with detail"))
+    _call(root, ["approve", "438"]) try
+    check.equal((_items(root) try)[0].status, "done")
+    check.equal(_sh(["git", "rev-list", "--count", "main..ticket-438"], root + "/repo") try, "2")
+
+## The last allowed round blocks, and change takes a blocked ticket up again.
+word test-owner-limits()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build\nfix", 1) try
+    _call(root, ["tell", "436"]) try
+    _call(root, ["run"]) try
+    _call(root, ["change", "436", "missing case 1"]) try
+    let blocked = (_items(root) try)[0]
+    check.equal(blocked.status, "blocked", blocked.result)
+    check.true(text.contains(blocked.result, "missing case 1"), blocked.result)
+    _call(root, ["change", "436", "try again"]) try
+    check.equal((_items(root) try)[0].status, "next")
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+    check.true(text.contains(file.read(root + "/build.1") try, "try again"))
+    _call(root, ["approve", "436"]) try
+    check.equal((_items(root) try)[0].status, "done")
+    check.equal(_sh(["git", "rev-list", "--count", "main..ticket-436"], root + "/repo") try, "2")
+
+## A blocked build takes the owner's words as the next round too.
+word test-owner-blocked-build()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "blocked\nfix") try
+    _call(root, ["tell", "437"]) try
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "blocked")
+    _call(root, ["change", "437", "use the old key"]) try
+    check.equal((_items(root) try)[0].status, "next")
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+    check.true(text.contains(file.read(root + "/build.1") try, "use the old key"))
+    _call(root, ["approve", "437"]) try
+    check.equal((_items(root) try)[0].status, "done")
+
+## Killed after waiting is saved, the next run waits again and builds nothing.
+word test-owner-interrupted()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    _call(root, ["tell", "33"]) try
+    _call(root, ["run"]) try
+    let tree = root + "/trees/ticket-33"
+    let head = _sh(["git", "rev-parse", "HEAD"], tree) try
+    let state = root + "/home/state.json"
+    let progress = file.read(root + "/home/tickets/1/progress.json") try
+    check.true(text.contains(progress, "waiting"), progress)
+    file.write(text.replace(file.read(state) try, "\"status\":\"waiting\"", "\"status\":\"next\""), state) try
+    let out = _call(root, ["run"]) try
+    check.true(text.contains(out, "waiting"), out)
+    check.equal((_items(root) try)[0].status, "waiting")
+    check.equal(_sh(["git", "rev-parse", "HEAD"], tree) try, head)
+    check.equal(_sh(["git", "rev-list", "--count", "main..HEAD"], tree) try, "1")
+    check.equal(file.read(root + "/build.taken") try, "x")
+    _call(root, ["approve", "33"]) try
+    check.equal((_items(root) try)[0].status, "done")
+
+## Two tickets run, one waits, and a run with only waiting items says so.
+word test-owner-two()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build\nbuild") try
+    for item in ["41", "42"]
+        _call(root, ["tell", item]) try
+    let out = _call(root, ["run"]) try
+    check.true(text.contains(out, "show 41"), out)
+    check.true(text.contains(out, "show 42"), out)
+    check.equal([item.status for item in _items(root) try], ["waiting", "waiting"])
+    _call(root, ["approve", "41"]) try
+    let only = _call(root, ["run"]) try
+    check.true(text.contains(only, "waiting"), only)
+    check.true(text.contains(only, "show 42"), only)
+    check.equal([item.status for item in _items(root) try], ["done", "waiting"])
+
+## An answer for another ticket or a passed round is refused and changes nothing.
+word test-owner-refused()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build\nbuild\nfix") try
+    _call(root, ["tell", "51"]) try
+    _call(root, ["tell", "52"]) try
+    let state = root + "/home/state.json"
+    let before = file.read(state) try
+    let early = _try(root, ["approve", "51"]) try
+    check.true(early.exit-code != 0, early.stdout)
+    check.equal(file.read(state) try, before)
+    _call(root, ["run"]) try
+    let waiting = file.read(state) try
+    let unknown = _try(root, ["approve", "999"]) try
+    check.true(unknown.exit-code != 0, unknown.stdout)
+    let said = unknown.stdout + unknown.stderr
+    check.true(text.contains(said, "51"), said)
+    check.true(text.contains(said, "52"), said)
+    check.equal(file.read(state) try, waiting)
+    let bad-change = _try(root, ["change", "999", "fix"]) try
+    check.true(bad-change.exit-code != 0, bad-change.stdout)
+    check.equal(file.read(state) try, waiting)
+    _call(root, ["change", "51", "first pass"]) try
+    let sent = file.read(state) try
+    let passed = _try(root, ["approve", "51"]) try
+    check.true(passed.exit-code != 0, passed.stdout)
+    let twice = _try(root, ["change", "51", "again"]) try
+    check.true(twice.exit-code != 0, twice.stdout)
+    check.equal(file.read(state) try, sent)
+    _call(root, ["run"]) try
+    let answered = root + "/home/tickets/1/review-2/result.json"
+    file.make-folder(root + "/home/tickets/1/review-2", true) try
+    file.write(json.encode(review.ResultOfReview("approve", "stale")) try, answered) try
+    let stale = file.read(state) try
+    let late = _try(root, ["approve", "51"]) try
+    check.true(late.exit-code != 0, late.stdout)
+    check.equal(file.read(state) try, stale)
+    let stale-result = json.decode(file.read(answered) try, review.ResultOfReview("", "")) try
+    check.equal(stale-result.verdict, "approve")
+
+## A branch that moved after the build is noticed before an answer counts.
+word test-owner-branch-changed()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    _call(root, ["tell", "53"]) try
+    _call(root, ["run"]) try
+    let tree = root + "/trees/ticket-53"
+    _sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-qm", "moved"], tree) try
+    let state = root + "/home/state.json"
+    let before = file.read(state) try
+    let approved = _try(root, ["approve", "53"]) try
+    check.true(approved.exit-code != 0, approved.stdout)
+    check.equal(file.read(state) try, before)
+    check.equal((_items(root) try)[0].status, "waiting")
+    check.false(file.exists(root + "/home/tickets/1/review-1/result.json"))
+    let changed = _try(root, ["change", "53", "fix"]) try
+    check.true(changed.exit-code != 0, changed.stdout)
+    check.equal(file.read(state) try, before)
+
+## An owner answer saved before a stop is taken up by the next run.
+word test-owner-answered-crash()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    _call(root, ["tell", "34"]) try
+    _call(root, ["run"]) try
+    let review = root + "/home/tickets/1/review-1"
+    file.make-folder(review, true) try
+    file.write(json.encode(review.ResultOfReview("approve", "Approved by owner.\nverdict: approve")) try, review + "/result.json") try
+    _call(root, ["run"]) try
+    let item = (_items(root) try)[0]
+    check.equal(item.status, "done", item.result)
+    check.true(text.contains(item.result, "Approved by owner."), item.result)
+    check.equal(file.read(root + "/build.taken") try, "x")
+    check.equal(_sh(["git", "rev-list", "--count", "main..ticket-34"], root + "/repo") try, "1")
+
+## A Markdown ticket answers to its number too.
+word test-owner-number-name()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    file.make-folder(root + "/notes", true) try
+    file.write("# Keep the parser\nDo nothing.", root + "/notes/469.md") try
+    _call(root, ["tell", "notes/469.md"]) try
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+    let shown = _call(root, ["show", "469"]) try
+    check.true(text.contains(shown, "ticket-469"), shown)
+    _call(root, ["approve", "469"]) try
+    check.equal((_items(root) try)[0].status, "done")
+
+## Two tickets with one number are refused, with their full words.
+word test-owner-twice-named()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build\nbuild") try
+    file.make-folder(root + "/notes", true) try
+    file.make-folder(root + "/more", true) try
+    file.write("# One\nDo nothing.", root + "/notes/469.md") try
+    file.write("# Two\nDo nothing.", root + "/more/469.md") try
+    _call(root, ["tell", "notes/469.md"]) try
+    _call(root, ["tell", "more/469.md"]) try
+    _call(root, ["run"]) try
+    let twice = _try(root, ["show", "469"]) try
+    check.true(twice.exit-code != 0, twice.stdout)
+    let said = twice.stdout + twice.stderr
+    check.true(text.contains(said, "notes/469.md"), said)
+    check.true(text.contains(said, "more/469.md"), said)
+
+## A ticket blocked before its first build goes on at the step that failed.
+word test-owner-prepare-failed()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    file.write("test -f " + root + "/prepare-ok || { touch " + root + "/prepare-ok; exit 1; }\necho prepared >> cache\n", root + "/prepare") try
+    _call(root, ["tell", "469"]) try
+    _call(root, ["run"]) try
+    let item = (_items(root) try)[0]
+    check.equal(item.status, "blocked", item.result)
+    check.true(text.contains(item.result, "prepare"), item.result)
+    check.false(file.exists(root + "/build.taken"))
+    _call(root, ["change", "469", "go on"]) try
+    let progress = file.read(root + "/home/tickets/1/progress.json") try
+    check.true(text.contains(progress, "\"phase\":\"prepare\""), progress)
+    check.equal((_items(root) try)[0].status, "next")
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+    check.equal(file.read(root + "/build.taken") try, "x")
+    check.equal(file.read(root + "/trees/ticket-469/cache") try, "prepared\n")
+    check.equal(_sh(["git", "rev-list", "--count", "main..HEAD"], root + "/trees/ticket-469") try, "1")
+    _call(root, ["approve", "469"]) try
+    check.equal((_items(root) try)[0].status, "done")
+
+word _until(root: String, marker: String) -> Unit
+    for i in range(0, 500)
+        if file.exists(root + "/" + marker)
+            return
+        duration.sleep(duration.from-milliseconds(10)) catch problem
+            console.err(error.message(problem))
+    check.fail("never reached " + marker)
+
+## While a run builds the second ticket, the owner answers the first at once.
+word test-owner-busy-approve()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build\nslow") try
+    _call(root, ["tell", "61"]) try
+    _call(root, ["tell", "62"]) try
+    let child = proc.spawn(list.append(_command(root) try, "run"), root, true, _env(root), "inherit") try
+    defer proc.kill(child)
+    _until(root, "build.slow")
+    let status = _call(root, ["status"]) try
+    check.true(text.contains(status, "waiting"), status)
+    let shown = _call(root, ["show", "61"]) try
+    check.true(text.contains(shown, "ticket-61"), shown)
+    let state = root + "/home/state.json"
+    let before = file.read(state) try
+    let answered = _call(root, ["approve", "61"]) try
+    check.true(text.contains(answered, "saved"), answered)
+    check.true(text.contains(answered, "next run"), answered)
+    check.true(file.exists(root + "/home/tickets/1/review-1/result.json"))
+    check.equal(file.read(state) try, before)
+    file.write("go", root + "/build.go") try
+    check.equal(proc.wait(child) try, 0)
+    let items = _items(root) try
+    check.equal([item.status for item in items], ["waiting", "waiting"])
+    check.true(text.contains(items[1].result, "ticket-62"), items[1].result)
+    check.equal(_sh(["git", "rev-list", "--count", "main..HEAD"], root + "/trees/ticket-62") try, "1")
+    _call(root, ["run"]) try
+    let taken = _items(root) try
+    check.equal([item.status for item in taken], ["done", "waiting"])
+    check.true(text.contains(taken[0].result, "Approved by owner"), taken[0].result)
+    check.equal(file.read(root + "/build.taken") try, "xx")
+
+## The same while a run is going, with findings sent back instead.
+word test-owner-busy-change()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build\nslow\nfix") try
+    _call(root, ["tell", "61"]) try
+    _call(root, ["tell", "62"]) try
+    let child = proc.spawn(list.append(_command(root) try, "run"), root, true, _env(root), "inherit") try
+    defer proc.kill(child)
+    _until(root, "build.slow")
+    let state = root + "/home/state.json"
+    let before = file.read(state) try
+    let sent = _call(root, ["change", "61", "missing case"]) try
+    check.true(text.contains(sent, "saved"), sent)
+    let saved = json.decode(file.read(root + "/home/tickets/1/review-1/result.json") try, review.ResultOfReview("", "")) try
+    check.equal(saved.verdict, "changes needed")
+    check.equal(file.read(state) try, before)
+    file.write("go", root + "/build.go") try
+    check.equal(proc.wait(child) try, 0)
+    check.equal([item.status for item in _items(root) try], ["waiting", "waiting"])
+    _call(root, ["run"]) try
+    let taken = _items(root) try
+    check.equal([item.status for item in taken], ["waiting", "waiting"])
+    check.true(text.contains(file.read(root + "/build.2") try, "missing case"))
+    check.equal(file.read(root + "/build.taken") try, "xxx")
+    check.equal(_sh(["git", "rev-list", "--count", "main..HEAD"], root + "/trees/ticket-61") try, "2")
+
+## Words for a blocked ticket are refused at once while a run is going.
+word test-owner-busy-blocked()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "blocked\nslow\nfix") try
+    _call(root, ["tell", "71"]) try
+    _call(root, ["tell", "72"]) try
+    let child = proc.spawn(list.append(_command(root) try, "run"), root, true, _env(root), "inherit") try
+    defer proc.kill(child)
+    _until(root, "build.slow")
+    let early = _try(root, ["change", "71", "use the old key"]) try
+    check.not-equal(early.exit-code, 0)
+    check.true(text.contains(early.stderr, "a run is going"), early.stderr)
+    file.write("go", root + "/build.go") try
+    check.equal(proc.wait(child) try, 0)
+    check.equal([item.status for item in _items(root) try], ["blocked", "waiting"])
+    _call(root, ["change", "71", "use the old key"]) try
+    _call(root, ["run"]) try
+    check.equal([item.status for item in _items(root) try], ["waiting", "waiting"])
+
+## A Markdown ticket is named by its file, and its base name works too.
+word test-owner-markdown-name()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    file.make-folder(root + "/notes", true) try
+    file.write("# Keep the parser\nDo nothing.", root + "/notes/idea.md") try
+    _call(root, ["tell", "notes/idea.md"]) try
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+    let shown = _call(root, ["show", "idea.md"]) try
+    check.true(text.contains(shown, "ticket-1"), shown)
+    _call(root, ["approve", "idea.md"]) try
+    check.equal((_items(root) try)[0].status, "done")

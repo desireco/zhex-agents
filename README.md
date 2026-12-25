@@ -43,7 +43,7 @@ Events that change state return it. A step gets the executor, instructions and h
 
 A run takes the first `next` item each time, up to 20 steps by default. It saves each step before printing the result. **An interrupted step runs again.** If a step changes anything outside the state file, make sure it can safely do so twice.
 
-Only your account can read the state file. Only one run can hold the folder. A damaged file or a newer version stops the run. `status` shows the items and the names of the notes.
+Only your account can read the state file. Only one run can hold the folder. A damaged file or a newer version stops the run. `status` shows the items and the names of the notes. It takes no lock, so it answers while a run is going.
 
 ### Hand out work
 
@@ -93,7 +93,7 @@ It thinks with Codex and Codex's own settings unless you say otherwise. Set `REV
 
 ### The ticket agent
 
-`ticket.zhex` is the example to start from. It takes a ticket, has one agent build it and another review it, sends the findings back, and leaves you a branch.
+`ticket.zhex` is the example to start from. It takes a ticket, has one agent build it and another, or you, review it, sends the findings back, and leaves you a branch.
 
 Write `project.md` once for each repository:
 
@@ -127,12 +127,32 @@ zhex run ticket.zhex run
 
 For each ticket it reads the text with `gh`, makes the branch `ticket-<number>` and a worktree from `base`, runs `prepare` there, and gives the builder the ticket with your instructions and checks. It commits what the builder left, and shows the whole change to the reviewer. Findings go back to the builder in the same conversation. When the reviewer agrees, the item is `done`; after `rounds` rounds without agreement it is `blocked` with the last findings. `status` shows the result: the branch, the last review, and the commands to look at the change.
 
+### Review it yourself
+
+Set `reviewer: me` to review each change yourself. No reviewer agent is started and no account is used. `reviewer: me` takes no `reviewer-model`, `reviewer-thinking` or `reviewer-permissions`; any of them is an error.
+
+After the build is committed and its checks pass, the item is `waiting` and the run goes on with the next ticket. A run with only waiting items prints each with its `show` command and exits 0. `status` says which items wait and since when.
+
+```bash
+zhex run ticket.zhex show 463
+zhex run ticket.zhex approve 463
+zhex run ticket.zhex change 463 "missing case"
+zhex run ticket.zhex change 463 -- --file findings.md
+zhex run ticket.zhex run
+```
+
+The commands take the number or the Markdown file name you gave `tell`, and the number in a file's name as well: `show 469` finds a ticket told as `notes/469.md`. When two tickets share a name or a number, the command is refused and lists them with their full words. An unknown one is refused and lists the tickets that wait. `show` prints the branch, the worktree, the checks, the round, the findings of the round before, and `git diff <base>..<branch>` for the whole change; from the second round on it also prints the command for what changed since the last review.
+
+`show` and `status` answer at once while a run is going: they only read files that are replaced whole. `approve` and `change` write the answer to the round's `result.json` first, which works during a run too. When no run holds the folder, they take the answer in at once. When one does, they say the answer is saved and that the next `run` takes it up. Only `change` for a `blocked` ticket has to wait for the run: it says so and changes nothing.
+
+`approve` finishes the item as `done`. `change` sends the words, or the text of `--file <path>`, to the builder in its own session, and the next `run` builds the next round. At the last round, `change` blocks the item with those findings. `change` also takes a `blocked` item up again as the next round, including one blocked by a refused permission or the last round, and one blocked before its first build, which goes on at the step that failed. An answer for a ticket that is not waiting, or for a round that was already answered, is refused and changes nothing. If the branch changed after the build, `approve` and `change` refuse it and change nothing. The owner's answer is kept in the review folder's `result.json`, as an agent's is.
+
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `repository`, `base`, `worktrees` | required | The repository, where branches start, and the folder for worktrees. |
 | `prepare` | none | One command, run once in each new worktree. |
-| `builder`, `reviewer` | required | A known agent, `zhex`, or a whole command. |
-| `builder-model`, `builder-thinking`, and the same for `reviewer` | the agent's own | As in a task file. `zhex` needs a model. |
+| `builder`, `reviewer` | required | A known agent, `zhex`, or a whole command. `reviewer` may also be `me`. |
+| `builder-model`, `builder-thinking`, and the same for `reviewer` | the agent's own | As in a task file. `zhex` needs a model. Not with `reviewer: me`. |
 | `builder-permissions` | `refuse` | `refuse` or `allow-once`. A reviewer is always refused. |
 | `rounds` | 3 | How often a change may be built and reviewed. |
 
@@ -141,8 +161,8 @@ The text is given to the builder for every ticket. The checks come only from `##
 - **It never merges, pushes, or writes to a ticket.** That is yours.
 - **Stopped at any point, the next run goes on** and does not repeat a build, a review or a branch that was finished.
 - **A branch or worktree of that name that it did not make is left alone**, and the item is `blocked`.
-- **Each round costs a turn or more of both agents.** Builder and reviewer have to be named, so that no account is used by default.
-- Before a review the worktree is copied to `~/.zhex-agents/ticket`, large ignored folders included, and deleted after it.
+- **Each round costs a turn or more of the builder and, unless the reviewer is you, the reviewer.** Builder and reviewer have to be named, so that no account is used by default.
+- Before a review the worktree is copied to `~/.zhex-agents/ticket`, large ignored folders included, and deleted after it. An owner review does not copy the worktree.
 
 `PROJECT` names another project file. `TICKET_WORKER` set to `zhex run ticket.zhex` works on two tickets at once. It needs `gh`, `rsync`, `flock` and `realpath`.
 

@@ -159,7 +159,7 @@ word _validate(state: State) -> Result<Unit, Error>
         if item.id < 1 or set.contains(seen, item.id)
             return err(error.new("state-invalid", "invalid or repeated item id " + item.id))
         set.add(seen, item.id)
-        if not list.contains(["next", "done", "blocked"], item.status)
+        if not list.contains(["next", "done", "blocked", "waiting"], item.status)
             return err(error.new("state-invalid", "unknown status " + item.status))
     ok()
 
@@ -174,8 +174,10 @@ word _next(state: State) -> Int
 
 # A step can change notes or add work. Find the original item by id.
 word _finish(answer: Step, item: Item) -> Item
-    if answer.status != "done" and (answer.status != "blocked" or text.trim(answer.result) == "")
-        return err(error.new("step-invalid", "expected done or blocked with a reason"))
+    if answer.status == "waiting"
+        pass
+    elif answer.status != "done" and (answer.status != "blocked" or text.trim(answer.result) == "")
+        return err(error.new("step-invalid", "expected done, waiting or blocked with a reason"))
     let items = answer.state.items
     for at in range(0, list.length(items))
         if items[at].id == item.id
@@ -277,6 +279,15 @@ word command(definition: Agent, home: String, args: List<String>) -> Result<Unit
     elif (action != "init" and action != "status") or list.length(args) != 1
         return err(error.new("usage", "expected init, tell <words>, run or status"))
     file.make-folder(home, true) try
+    if action == "status"
+        # A reader takes no lock: state.json is replaced whole, so it sees the
+        # old state or the new one while a run is going.
+        let state = _load(definition, home) try
+        for item in state.items
+            print(_show(item))
+        for name in map.keys(state.notes)
+            print("note " + name)
+        return ok()
     let lock = file.lock(file.join(home, "state.lock")) try
     defer file.unlock(lock)
     let state = _load(definition, home) try
@@ -285,11 +296,6 @@ word command(definition: Agent, home: String, args: List<String>) -> Result<Unit
         _save(home, receive(state, text.join(args[1:], " ")) try) try
     elif action == "run"
         _run(definition, home, state, limit) try
-    elif action == "status"
-        for item in state.items
-            print(_show(item))
-        for name in map.keys(state.notes)
-            print("note " + name)
     ok()
 
 word _default-home(name: String) -> String

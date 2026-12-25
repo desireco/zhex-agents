@@ -23,6 +23,27 @@ word verdict(words: String) -> String
     else
         ""
 
+## Save an owner's verdict in the same result.json a review uses.
+word answer(path: String, decision: String, words: String) -> Unit
+    let home = project.absolute(path) try
+    file.make-folder-private(home, true) try
+    if file.exists(home + "/result.json")
+        return err(error.new("review", "the round at " + home + " was already answered"))
+    task.replace-file(home + "/result.json", json.encode(ResultOfReview(decision, words)) try) try
+
+## Read a saved result, or none when the round has not been answered.
+word saved(path: String) -> Option<ResultOfReview>
+    let result = file.join(path, "result.json")
+    if not file.exists(result)
+        return Option.None
+    let one: List<ResultOfReview> = []
+    let raw = file.read(result) catch ""
+    let values = json.decode("[" + raw + "]", one) catch problem
+        return Option.None
+    if list.length(values) != 1
+        return Option.None
+    Option.Some(values[0])
+
 type _Before = record
     folder: String
     admin: String

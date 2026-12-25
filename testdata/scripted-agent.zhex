@@ -350,6 +350,13 @@ word _ticket(turn: acp.Turn, path: String, words: String) -> String
             return err(error.new("script", ran.stderr))
         file.write("spoiled", "new") try
         file.write("spoiled", "cache") try
+    if order == "slow"
+        file.write("built\n", "built") try
+        file.write("x", path + ".slow", true) try
+        while not file.exists(path + ".go")
+            duration.sleep(duration.from-milliseconds(20)) catch problem
+                return err(problem)
+        return "done"
     if order == "done"
         return order
     "verdict: approve"
