@@ -219,3 +219,13 @@ word test-command()
     check.equal(rows[0], "a  codex  no limit")
     check.true(text.starts-with(rows[1], "b  limit-day must be"), rows[1])
     check.equal(rows[2], "c  codex  at most 5 turns a day")
+
+word test-ask-fields-and-hidden-keys()
+    let source = sources.parse("go", "---\nagent: opencode\nask: opencode-go\nask-key: OPENCODE_GO_KEY\n---\n") try
+    check.equal([source.ask, source.ask-key], ["opencode-go", "OPENCODE_GO_KEY"])
+    for body in ["ask: opencode-go", "ask-key: OPENCODE_GO_KEY", "ask: zai\nask-key: ZAI_KEY", "ask: other\nask-key: KEY", "ask: opencode-go\nask-key: sk-live-secret"]
+        let bad = sources.parse("bad", "---\nagent: codex\n" + body + "\n---\n") catch problem
+            check.true(text.contains(error.message(problem), "ask"), error.message(problem))
+            check.false(text.contains(error.message(problem), "sk-live-secret"), error.message(problem))
+            continue
+        check.equal(bad.name, "")

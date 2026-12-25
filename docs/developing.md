@@ -47,14 +47,14 @@ What every agent is made of. `reader.zhex` below uses all of it.
 
 ### 2. What answers
 
-- `known.zhex` — the agents known by name, and the one the owner chose for a program.
+- `known.zhex` — the agents known by name, and the one the owner chose for a program; `ask-keys.zhex` — which of the owner's keys an agent is started without.
 - `live.zhex` — any agent that speaks the Agent Client Protocol; `endpoint.zhex` — a chat completions service.
 - `harness.zhex` — the `zhex` coding agent: bash, transcript, meter and limits; `sandbox.zhex` — what its commands may reach.
 
 ### 3. Work on code
 
 - `git.zhex` — git run safely, and copies of a worktree; `base.zhex` — a copy of a project's base for one decision; `checkout.zhex` — a branch and worktree of one's own.
-- `task.zhex` — the task file; `loop.zhex` — an agent works on it until its checks pass; `checks.zhex` — the checks; `old-tests.zhex` — whether the tests of a change show that it works; `usage.zhex` — what it cost; `sources.zhex` — the owner's subscriptions, and how full each is.
+- `task.zhex` — the task file; `loop.zhex` — an agent works on it until its checks pass; `checks.zhex` — the checks; `old-tests.zhex` — whether the tests of a change show that it works; `usage.zhex` — what it cost; `sources.zhex` — the owner's subscriptions, and how full each is; `asking.zhex` — asking a service with a key how full a plan is.
 - `job.zhex` — tasks an agent hands out from a step; `pool.zhex` — many at once.
 - `review.zhex` — a reviewer reads a change; `trying.zhex` — a trier uses it. Both work in a copy.
 - `remote.zhex`, `doctor.zhex`, `install.zhex` — a task on another machine.

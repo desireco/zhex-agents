@@ -1,0 +1,60 @@
+# A stand-in for a service that tells how full a plan is, on this machine. It
+# writes the authorization it was sent to the log, except in the mode "quiet".
+# Arguments: <port-file> <mode> <log> <where a redirect goes> <lease>
+
+use std/http
+
+const _go = "{\"usage\":{\"rolling\":{\"status\":\"ok\",\"percent\":4,\"resetsAt\":\"2026-12-25T22:03:52.000Z\"},\"weekly\":{\"status\":\"ok\",\"percent\":36,\"resetsAt\":\"2026-12-30T16:55:12.000Z\"},\"monthly\":{\"status\":\"ok\",\"percent\":12,\"resetsAt\":\"2027-01-01T00:00:00.000Z\"}}}"
+const _zai = "{\"data\":{\"limits\":[{\"type\":\"TIME_LIMIT\",\"percentage\":3},{\"type\":\"TOKENS_LIMIT\",\"percentage\":12}]}}"
+const _missing = "{\"usage\":{\"rolling\":{\"status\":\"ok\",\"percent\":4,\"resetsAt\":\"2026-12-25T22:03:52.000Z\"},\"weekly\":{\"status\":\"ok\"}}}"
+
+word _reply(exchange: http.ServerExchange, status: Int, body: String, location: String = "") -> Unit
+    let headers = http.header-set(http.headers-new(), "content-type", "application/json")
+    let all = if location == ""
+        headers
+    else
+        http.header-set(headers, "location", location)
+    http.respond(exchange, http.Response(status: status, headers: all, body: http.body-from-text(body))) catch problem
+        console.err(error.message(problem))
+
+word _parent-alive(lease: String) -> Bool
+    let got = file.lock(lease, false, false) catch problem
+        return error.detail(problem, "reason") == "busy"
+    file.unlock(got)
+    false
+
+word _answer(exchange: http.ServerExchange, mode: String, target: String) -> Unit
+    if mode == "ok" or mode == "quiet"
+        _reply(exchange, 200, _go)
+    elif mode == "zai"
+        _reply(exchange, 200, _zai)
+    elif mode == "missing"
+        _reply(exchange, 200, _missing)
+    elif mode == "unauthorized"
+        _reply(exchange, 401, "{\"error\":\"bad key\"}")
+    elif mode == "redirect"
+        _reply(exchange, 302, "", target)
+    elif mode == "silent"
+        duration.sleep(duration.from-milliseconds(1000)) catch problem
+            console.err(error.message(problem))
+        _reply(exchange, 200, _go)
+    else
+        _reply(exchange, 404, "")
+
+word main()
+    let mode = console.arg(1) try
+    let log = console.arg(2) try
+    let target = console.arg(3) try
+    let lease = console.arg(4) try
+    let listener = http.listen("127.0.0.1", 0) try
+    defer http.close(listener)
+    file.write(int.to-string(http.port(listener)), console.arg(0) try) try
+    while _parent-alive(lease)
+        match http.accept(listener, 100) try
+            case Option.Some(exchange)
+                if mode != "quiet"
+                    let sent = http.header-values(exchange.request.headers, "authorization")
+                    file.write(text.join(sent, ", ") + "\n", log, true) try
+                _answer(exchange, mode, target)
+            case Option.None
+                pass

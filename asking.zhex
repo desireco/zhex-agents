@@ -1,0 +1,138 @@
+# Ask a service with a key how full a plan is. The key comes from the
+# environment or .env, is used once here, and is never kept or shown.
+
+use basics
+use sources
+use std/http
+use usage
+
+## What asking gave: a line for each window, and one message for the owner when
+## something was wrong.
+type Answer = record
+    lines: List<usage.Line>
+    message: String = ""
+
+const _most-bytes = 100_000
+const _hour-ms = 3_600_000
+
+word _key(name: String) -> Option<String>
+    let given = text.trim(basics.setting(name))
+    if given != ""
+        return Option.Some(given)
+    match basics.dotenv(file.read(".env") catch "")[name]
+        case Option.Some(value)
+            Option.Some(text.trim(value))
+        case Option.None
+            Option.None
+
+word _problem(service: String, what: String) -> Error
+    error.new("source-ask", service + " " + what)
+
+word _address(service: String) -> String
+    if service == "z-ai"
+        "https://api.z.ai/api/monitor/usage/quota/limit"
+    else
+        "https://opencode.ai/inference/go/v1/usage"
+
+# A key travels over https; http is for the stand-in service of the tests.
+word _safe(url: String) -> Bool
+    text.starts-with(url, "https://") or text.starts-with(url, "http://127.0.0.1:")
+
+word _fetch(service: String, url: String, key: String, timeout-ms: Int) -> String
+    if not _safe(url)
+        return err(_problem(service, "is only asked over https"))
+    let authorization = if service == "z-ai"
+        key
+    else
+        "Bearer " + key
+    let headers = http.header-set(http.headers-new(), "authorization", authorization)
+    let response = http.fetch(http.Request(url: url, headers: headers), timeout-ms) catch
+        return err(_problem(service, "did not answer"))
+    defer http.body-close(response.body)
+    # A redirect is not followed: the key is for this address alone.
+    if not http.is-ok(response)
+        return err(_problem(service, "answered with status " + response.status))
+    http.body-text(response.body, timeout-ms, _most-bytes) catch
+        return err(_problem(service, "sent an answer we could not read"))
+
+word _line(source: sources.Source, at: Instant, plan: String, resets: String) -> usage.Line
+    usage.Line(at, usage.label(source.agent), source.model, Option.None, plan, resets)
+
+word _go-line(source: sources.Source, windows: Json, field: String, window: String, now: Instant) -> usage.Line
+    let item = json.object(windows, field) try
+    let percent = json.int(item, "percent") try
+    let resets = json.text(item, "resetsAt") try
+    _line(source, now, window + " " + percent + "%", resets)
+
+word _go-lines(source: sources.Source, doc: Json, now: Instant) -> List<usage.Line>
+    let windows = json.object(doc, "usage") try
+    [
+        _go-line(source, windows, "rolling", "5h", now) try,
+        _go-line(source, windows, "weekly", "7d", now) try,
+        _go-line(source, windows, "monthly", "30d", now) try
+    ]
+
+# Z.AI tells one window that is ours, and not when it begins anew.
+word _zai-lines(source: sources.Source, doc: Json, now: Instant) -> Result<List<usage.Line>, Error>
+    for limit in json.list(json.object(doc, "data") try, "limits") try
+        if json.text(limit, "type") try == "TOKENS_LIMIT"
+            let percent = json.int(limit, "percentage") try
+            return ok([_line(source, now, "5h " + percent + "%", "")])
+    err(error.new("source-ask", "no TOKENS_LIMIT"))
+
+word _lines(source: sources.Source, raw: String, now: Instant) -> List<usage.Line>
+    let doc = json.parse(raw) try
+    if source.ask == "z-ai"
+        return _zai-lines(source, doc, now) try
+    _go-lines(source, doc, now) try
+
+word _path(folder: String, source: sources.Source) -> String
+    file.join(folder, ".asked/" + source.name + ".json")
+
+word _remember(folder: String, source: sources.Source, lines: List<usage.Line>, now: Instant) -> Unit
+    let path = _path(folder, source)
+    let saved = [Json.Object({"plan": Json.Text(line.plan), "resets": Json.Text(line.resets)}) for line in lines]
+    let doc = Json.Object({"service": Json.Text(source.ask), "at": Json.Text(instant.to-string(now)), "lines": Json.List(saved)})
+    file.make-folder-private(file.directory-of(path), true) try
+    basics.replace(path, json.encode(doc) try) try
+
+# The last answer of this service, when it is at most an hour old.
+word _remembered(folder: String, source: sources.Source, now: Instant) -> List<usage.Line>
+    let doc = json.parse(file.read(_path(folder, source)) try) try
+    let at = instant.parse(json.text(doc, "at") try) try
+    let age = duration.to-milliseconds(duration.between(at, now))
+    if json.text(doc, "service") try != source.ask or age < 0 or age > _hour-ms
+        return []
+    let lines: List<usage.Line> = []
+    for item in json.list(doc, "lines") try
+        list.append(lines, _line(source, at, json.text(item, "plan") try, json.text(item, "resets") try))
+    lines
+
+word _without-answer(folder: String, source: sources.Source, now: Instant, message: String) -> Answer
+    let last = _remembered(folder, source, now) catch []
+    if list.length(last) > 0
+        return Answer(last, message + "; using what was known last")
+    Answer([], message)
+
+## Ask the service a source names how full its plan is. `folder` is the folder
+## of the sources, where the last answer is kept too. A source without `ask`
+## asks nobody. `address` is for tests.
+word ask(source: sources.Source, now: Instant, folder: String, address: String = "", timeout-ms: Int = 10_000) -> Answer
+    if source.ask == ""
+        return Answer([])
+    let key = match _key(source.ask-key)
+        case Option.Some(value)
+            value
+        case Option.None
+            return Answer([], "set " + source.ask-key + " in the environment or .env")
+    let url = if address == ""
+        _address(source.ask)
+    else
+        address
+    let raw = _fetch(source.ask, url, key, timeout-ms) catch problem
+        return _without-answer(folder, source, now, error.message(problem))
+    let lines = _lines(source, raw, now) catch
+        return _without-answer(folder, source, now, source.ask + " sent an answer we do not know")
+    _remember(folder, source, lines, now) catch problem
+        return Answer(lines, "the answer could not be kept: " + error.message(problem))
+    Answer(lines)

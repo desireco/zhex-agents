@@ -1,0 +1,129 @@
+use ask-keys
+use asking
+use sources
+use std/process
+use test-support
+
+const _noon = "2026-12-25T12:00:00Z"
+const _half-past = "2026-12-25T12:30:00Z"
+const _past-one = "2026-12-25T13:01:00Z"
+
+word _service(root: String, mode: String, arg: String = "") -> test-support.Server
+    let lease-path = root + "/lease-" + mode
+    let port-path = root + "/port-" + mode
+    let log = root + "/requests-" + mode
+    let lease = file.lock(lease-path, false, false) try
+    let program = test-support.repo() try + "/testdata/source-server.zhex"
+    let no-env: Map<String, String> = {}
+    let child = proc.spawn([test-support.zhex(), "run", program, port-path, mode, log, arg, lease-path], ".", true, no-env, "inherit") try
+    let port = test-support.wait-file(port-path, 10_000) try
+    test-support.Server(child, "http://127.0.0.1:" + port, log, lease)
+
+word _source(service: String, key: String, name: String = "go") -> sources.Source
+    sources.parse(name, "---\nagent: opencode\nask: " + service + "\nask-key: " + key + "\n---\n") try
+
+word _at(moment: String) -> Instant
+    instant.parse(moment) try
+
+# A variable of this name, set for the test program.
+word _with-key(root: String, key: String, secret: String) -> Unit
+    file.write(key + "=" + secret + "\n", root + "/key.env") try
+    env.load(root + "/key.env") try
+    file.delete(root + "/key.env") try
+
+word test-each-window-is-a-line()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _with-key(root, "ZHEX_TEST_ASK_A", "secret-a") try
+    let go = _service(root, "ok") try
+    defer test-support.stop(go)
+    let answer = asking.ask(_source("opencode-go", "ZHEX_TEST_ASK_A") try, _at(_noon) try, root, go.address)
+    check.equal(answer.message, "")
+    check.equal([line.plan for line in answer.lines], ["5h 4%", "7d 36%", "30d 12%"])
+    check.equal([line.resets for line in answer.lines], ["2026-12-25T22:03:52.000Z", "2026-12-30T16:55:12.000Z", "2027-01-01T00:00:00.000Z"])
+    check.equal(text.trim(file.read(go.log) try), "Bearer secret-a")
+    let zai = _service(root, "zai") try
+    defer test-support.stop(zai)
+    let other = asking.ask(_source("z-ai", "ZHEX_TEST_ASK_A") try, _at(_noon) try, root, zai.address)
+    check.equal([line.plan for line in other.lines], ["5h 12%"])
+    check.equal(text.trim(file.read(zai.log) try), "secret-a")
+
+## A service that is silent for a while does not empty the row; after an hour
+## what it said last says nothing any more, and neither does another service's.
+word test-the-last-answer-holds-an-hour()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _with-key(root, "ZHEX_TEST_ASK_B", "secret-b") try
+    let source = _source("opencode-go", "ZHEX_TEST_ASK_B") try
+    let go = _service(root, "ok") try
+    asking.ask(source, _at(_noon) try, root, go.address)
+    test-support.stop(go)
+    check.false(text.contains(file.read(root + "/.asked/go.json") try, "secret-b"))
+    let gone = "http://127.0.0.1:1"
+    let soon = asking.ask(source, _at(_half-past) try, root, gone)
+    check.equal(list.length(soon.lines), 3)
+    check.equal(soon.message, "opencode-go did not answer; using what was known last")
+    let late = asking.ask(source, _at(_past-one) try, root, gone)
+    check.equal(list.length(late.lines), 0)
+    check.equal(late.message, "opencode-go did not answer")
+    let other = asking.ask(_source("z-ai", "ZHEX_TEST_ASK_B") try, _at(_half-past) try, root, gone)
+    check.equal(list.length(other.lines), 0)
+
+word test-what-goes-wrong-is-one-line()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _with-key(root, "ZHEX_TEST_ASK_C", "secret-c") try
+    let source = _source("opencode-go", "ZHEX_TEST_ASK_C") try
+    let target = _service(root, "ok") try
+    defer test-support.stop(target)
+    for row in [["missing", "sent an answer we do not know"], ["zai", "sent an answer we do not know"], ["unauthorized", "answered with status 401"], ["redirect", "answered with status 302"]]
+        let service = _service(root, row[0], target.address) try
+        let answer = asking.ask(source, _at(_noon) try, root, service.address)
+        test-support.stop(service)
+        check.equal(answer.message, "opencode-go " + row[1])
+        check.equal(list.length(answer.lines), 0)
+    let silent = _service(root, "silent") try
+    defer test-support.stop(silent)
+    check.equal(asking.ask(source, _at(_noon) try, root, silent.address, 300).message, "opencode-go did not answer")
+    check.equal(asking.ask(source, _at(_noon) try, root, "http://example.invalid").message, "opencode-go is only asked over https")
+    let no-key = asking.ask(_source("opencode-go", "ZHEX_TEST_ASK_NONE") try, _at(_noon) try, root, target.address)
+    check.equal(no-key.message, "set ZHEX_TEST_ASK_NONE in the environment or .env")
+    let off = asking.ask(sources.parse("plain", "---\nagent: codex\n---\n") try, _at(_noon) try, root, target.address)
+    check.equal(off.message, "")
+    check.false(file.exists(target.log), "a source that does not ask, or a redirect, reached the service")
+
+word test-hidden-from()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    file.write("---\nagent: opencode\nask: opencode-go\nask-key: OPENCODE_GO_KEY\n---\n", root + "/go.md") try
+    file.write("---\nagent: codex\nask: z-ai\nask-key: ZAI_KEY\n---\n", root + "/zai.md") try
+    file.write("---\nask-key: sk-live-1\n---\n", root + "/mistake.md") try
+    file.write("no source\n", root + "/broken.md") try
+    check.equal(ask-keys.hidden-from("opencode", root), ["ZAI_KEY"])
+    check.equal(ask-keys.hidden-from("codex", root), ["OPENCODE_GO_KEY"])
+    check.equal(ask-keys.hidden-from("pi", root), ["OPENCODE_GO_KEY", "ZAI_KEY"])
+    let nothing: List<String> = []
+    check.equal(ask-keys.hidden-from("pi", root + "/none"), nothing)
+
+## The key is in no output and no file, and an agent does not get it; what an
+## agent signs in with stays.
+word test-the-key-stays-private()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    test-support.copy-modules(root) try
+    file.write(file.read(test-support.repo() try + "/testdata/ask-probe.zhex.in") try, root + "/probe.zhex") try
+    let folder = root + "/home/.zhex-agents/sources"
+    file.make-folder(folder, true) try
+    file.write("---\nagent: opencode\nask: opencode-go\nask-key: ZHEX_TEST_ASK_D\n---\n", folder + "/go.md") try
+    let go = _service(root, "quiet") try
+    defer test-support.stop(go)
+    let vars = {"HOME": root + "/home", "ANTHROPIC_API_KEY": "keep-me", "ZHEX_TEST_ASK_D": "secret-d"}
+    let run = [test-support.zhex(), "run", root + "/probe.zhex", root, go.address, root + "/agent-env"]
+    let ran = process.run(run, process.ProcessOptions(workdir: root, env: vars, timeout-ms: 60_000)) try
+    check.equal(ran.stdout, "lines 3\nthe agent only wrote its environment\n", ran.stderr)
+    let shown = file.read(root + "/agent-env") try
+    check.true(text.contains(shown, "ANTHROPIC_API_KEY=keep-me"), "the agent lost its own key")
+    check.false(text.contains(shown, "ZHEX_TEST_ASK_D"), "the agent got the key")
+    check.false(text.contains(ran.stderr, "secret-d"), "the key was shown")
+    let kept = process.run(["grep", "-rl", "secret-d", root], process.ProcessOptions()) try
+    check.equal(kept.stdout, "", "the key is in a file")

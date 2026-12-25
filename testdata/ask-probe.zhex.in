@@ -1,0 +1,18 @@
+# Asks a stand-in service, then starts an agent that writes its environment.
+# Arguments: <folder> <address> <file for the environment>
+
+use asking
+use executor
+use known
+use sources
+
+word main() -> Unit
+    let root = console.arg(0) try
+    let folder = root + "/home/.zhex-agents/sources"
+    let source = sources.read(folder, "go") try
+    let answer = asking.ask(source, instant.parse("2026-12-25T12:00:00Z") try, folder, console.arg(1) try)
+    print("lines " + list.length(answer.lines) + answer.message)
+    let who = known.agent("sh -c env>" + (console.arg(2) try) + ";exit") try
+    executor.open(who, "", root) catch problem
+        print("the agent only wrote its environment")
+        return

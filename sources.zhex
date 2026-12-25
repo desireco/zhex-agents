@@ -2,6 +2,7 @@
 # with it and how far it may be used, and the usage file says how far it was.
 # How a service counts is known here and nowhere else.
 
+use ask-keys
 use basics
 use frontmatter
 use guide
@@ -25,6 +26,8 @@ type Source = record
     limits: Map<String, Limit> = {}
     turns-day: Int = 0
     about: String = ""
+    ask: String = ""
+    ask-key: String = ""
 
 ## How full one window is. `used` is a share or dollars, `percent` how much of
 ## the limit in dollars or of the plan, and `resets` when it begins anew. What
@@ -54,7 +57,9 @@ word fields() -> List<guide.Field>
         _field("limit-day", "empty", "The same for a day.", "20.00 dollars"),
         _field("limit-week", "empty", "The same for a week.", "80"),
         _field("limit-month", "empty", "The same for a month.", "200.00 dollars"),
-        _field("limit-turns-day", "none", "The most turns in 24 hours.", "50")
+        _field("limit-turns-day", "none", "The most turns in 24 hours.", "50"),
+        _field("ask", "none", "The service to ask how full the plan is: opencode-go or z-ai.", "opencode-go"),
+        _field("ask-key", "none", "The name of the variable, or .env entry, that holds the key; never the key itself.", "OPENCODE_GO_KEY")
     ]
 
 word _bad(field: String, what: String) -> Error
@@ -100,7 +105,15 @@ word parse(name: String, contents: String) -> Source
     let turns = text.to-int(get("limit-turns-day", "0")) catch -1
     if turns < 0 or (turns == 0 and map.contains(parts.fields, "limit-turns-day"))
         return err(_bad("limit-turns-day", "must be a whole number above 0"))
-    Source(name, agent, get("model", ""), get("thinking", ""), limits, turns, text.trim(parts.body))
+    let ask = get("ask", "")
+    let ask-key = get("ask-key", "")
+    if (ask == "") != (ask-key == "")
+        return err(_bad("ask", "and ask-key must both be given, or neither"))
+    if ask != "" and ask != "opencode-go" and ask != "z-ai"
+        return err(_bad("ask", "must be opencode-go or z-ai"))
+    if ask-key != "" and not ask-keys.is-variable(ask-key)
+        return err(_bad("ask-key", "must be the name of a variable, never the key"))
+    Source(name, agent, get("model", ""), get("thinking", ""), limits, turns, text.trim(parts.body), ask, ask-key)
 
 word _get(fields: Map<String, String>, name: String, fallback: String) -> String
     match fields[name]

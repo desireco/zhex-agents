@@ -3,6 +3,7 @@
 
 use agent
 use answers
+use asking
 use basics
 use board
 use building
@@ -253,13 +254,20 @@ word _sources() -> Unit
         print("no sources yet: put one file for each subscription into ~/.zhex-agents/sources")
         return
     let lines = usage.lines(31 * 86_400_000) try
+    let now = instant.now()
     var broken = false
     for name in names
         let source = sources.read(folder, name) catch problem
             print(name + "  " + error.message(problem))
             broken = true
             continue
-        print(sources.row(source, lines, instant.now()))
+        let asked = asking.ask(source, now, folder)
+        let all = list.append-all(list.slice(lines, 0, list.length(lines)), asked.lines)
+        let row = sources.row(source, all, now)
+        if asked.message == ""
+            print(row)
+        else
+            print(row + "  " + asked.message)
     if broken
         console.exit(1)
 

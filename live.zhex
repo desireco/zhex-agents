@@ -2,6 +2,7 @@
 # session with a turn's time limit, its failure codes, and questions answered
 # by the program.
 
+use basics
 use money
 use executor
 use std/acp
@@ -34,12 +35,30 @@ word _never(event: executor.Event) -> String
 ## permission mode the same way, and a harness that does not offer it is not
 ## started. `stop` looks at each usage report and returns why to stop, or ""
 ## to go on; a stopped turn is cancelled and fails with `limit-reached`.
-word new(name: String, command: List<String>, timeout-ms: Int = 1_800_000, model: String = "", thinking: String = "", events: (executor.Event) -> Unit = executor.ignore(_), mode: String = "", stop: (executor.Event) -> String = _never(_)) -> executor.Executor
-    let open = _open(command, timeout-ms, model, thinking, mode, events, stop, _, _)
+word new(name: String, command: List<String>, timeout-ms: Int = 1_800_000, model: String = "", thinking: String = "", events: (executor.Event) -> Unit = executor.ignore(_), mode: String = "", stop: (executor.Event) -> String = _never(_), hide-env: List<String> = []) -> executor.Executor
+    let open = _open(command, hide-env, timeout-ms, model, thinking, mode, events, stop, _, _)
     executor.Executor(name, true, open)
 
-word _open(command: List<String>, timeout-ms: Int, model: String, thinking: String, mode: String, events: (executor.Event) -> Unit, stop: (executor.Event) -> String, session: String, folder: String) -> Result<executor.Talk, Error>
-    let client = acp.spawn(command, folder, "inherit", timeout-ms) try
+# Whether the command can be started at all; `env` would hide that it cannot.
+word _found(name: String) -> Bool
+    if text.index-of(name, "/") >= 0
+        return file.exists(name)
+    for dir in text.split(basics.setting("PATH"), ":")
+        if file.exists(file.join(dir, name))
+            return true
+    false
+
+# The command, started without these variables.
+word _without(command: List<String>, names: List<String>) -> List<String>
+    if list.length(names) == 0 or list.length(command) == 0 or not _found(command[0])
+        return command
+    var out: List<String> = ["env"]
+    for name in names
+        list.append-all(out, ["-u", name])
+    list.append-all(out, command)
+
+word _open(command: List<String>, hide-env: List<String>, timeout-ms: Int, model: String, thinking: String, mode: String, events: (executor.Event) -> Unit, stop: (executor.Event) -> String, session: String, folder: String) -> Result<executor.Talk, Error>
+    let client = acp.spawn(_without(command, hide-env), folder, "inherit", timeout-ms) try
     let id = _open-session(client, session, folder, model, thinking, mode) catch problem
         acp.close(client)
         return err(_named(problem, timeout-ms))

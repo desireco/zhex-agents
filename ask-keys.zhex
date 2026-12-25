@@ -1,0 +1,38 @@
+# The variables that hold the owner's keys for asking a service, and which of
+# them an agent must not see. Read from the source files alone, so that the
+# place where agents are started can use it.
+
+use basics
+use frontmatter
+
+## Whether this can be the name of a variable. A key put there by mistake is
+## mostly not, and is then never used in a command.
+word is-variable(name: String) -> Bool
+    basics.valid-name(name) and not text.contains(name, "-") and not text.contains("0123456789", text.slice(name, 0, 1))
+
+word _field(fields: Map<String, String>, name: String) -> String
+    match fields[name]
+        case Option.Some(value)
+            text.trim(value)
+        case Option.None
+            ""
+
+## The names of the variables this agent is started without: those named by
+## `ask-key` in any source, except the ones a source of this agent names. A
+## file that cannot be read counts for nothing.
+word hidden-from(agent: String, folder: String) -> List<String>
+    let own: List<String> = []
+    let all: List<String> = []
+    for name in list.sort(file.list(folder) catch [])
+        if not text.ends-with(name, ".md")
+            continue
+        let parts = frontmatter.split(file.read(file.join(folder, name)) catch "") catch
+            continue
+        let key = _field(parts.fields, "ask-key")
+        if not is-variable(key)
+            continue
+        if _field(parts.fields, "agent") == agent
+            list.append(own, key)
+        elif not list.contains(all, key)
+            list.append(all, key)
+    [key for key in all if not list.contains(own, key)]
