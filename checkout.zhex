@@ -31,6 +31,88 @@ word plan(p: project.Project, number: String) -> Tree
     let base = git(p.repository, ["rev-parse", "--verify", "--end-of-options", p.base + "^{commit}"]) try
     Tree(p.repository, branch, file.join(p.worktrees, branch), base, random.uuid() try)
 
+## What changed in the worktree, as porcelain entries separated by NUL: two
+## status letters, a space, and the path.
+word status(folder: String) -> String
+    let result = run(folder, ["status", "--porcelain", "-z", "--untracked-files=all", "--no-renames"]) try
+    if result.exit-code != 0 or result.truncated
+        return err(error.new("git", "git status failed in " + folder + ": " + text.trim(result.stderr)))
+    result.stdout
+
+# The entries of porcelain output, with the empty tail dropped.
+word _paths(raw: String) -> List<String>
+    let nul = text.from-code-points([0])
+    [one for one in text.split(raw, nul) if one != ""]
+
+## The paths in the worktree that differ from its last commit.
+word changed-paths(folder: String) -> List<String>
+    [text.slice(entry, 3) for entry in _paths(status(folder) try)]
+
+## An untracked file a check made, and its contents when the check ended.
+type Stray = record
+    path: String
+    sum: String
+
+# The contents of a file, as a short fingerprint. What cannot be read, such as
+# a link that leads nowhere or a repository inside this one, has one of its own.
+word _hash(path: String) -> String
+    let data = file.read-bytes(path) catch
+        return "unreadable"
+    encoding.hex-encode(hash.sha256(data))
+
+word _strays(raw: String) -> List<Stray>
+    if text.trim(raw) == ""
+        return []
+    let none: List<Stray> = []
+    let found: List<Stray> = json.decode(raw, none) catch []
+    found
+
+# The contents saved for path, or "".
+word _saved-hash(list: List<Stray>, path: String) -> String
+    for one in list
+        if one.path == path
+            return one.sum
+    ""
+
+## Remember the contents of the files earlier checks made, before the checks
+## run again.
+word made(folder: String, saved: String) -> String
+    let there = [text.slice(entry, 3) for entry in _paths(status(folder) try)]
+    let out: List<Stray> = []
+    for one in _strays(saved)
+        if list.contains(there, one.path)
+            list.append(out, Stray(one.path, _hash(file.join(folder, one.path))))
+    json.encode(out) try
+
+## Add the untracked files that appeared while the checks ran to what earlier
+## checks made. A file the builder has changed since is dropped, because it is
+## the builder's now; a file a check changed just now keeps the new contents.
+word made-after(folder: String, dirty: String, saved: String, before: String) -> String
+    let old = _strays(saved)
+    let was = _strays(before)
+    let entries = _paths(status(folder) try)
+    let untracked = [text.slice(entry, 3) for entry in entries if text.starts-with(entry, "??")]
+    let built = [text.slice(entry, 3) for entry in _paths(dirty) if text.starts-with(entry, "??")]
+    let out: List<Stray> = []
+    let seen: List<String> = []
+    for one in old
+        if not list.contains(untracked, one.path)
+            continue
+        let prior = _saved-hash(was, one.path)
+        if prior != one.sum
+            continue
+        let now = _hash(file.join(folder, one.path))
+        if now == prior
+            list.append(out, one)
+        else
+            list.append(out, Stray(one.path, now))
+        list.append(seen, one.path)
+    for path in untracked
+        if list.contains(seen, path) or list.contains(built, path)
+            continue
+        list.append(out, Stray(path, _hash(file.join(folder, path))))
+    json.encode(out) try
+
 word _ref(tree: Tree) -> String
     "refs/heads/" + tree.branch
 
@@ -92,13 +174,66 @@ word prepare(tree: Tree, command: String, home: String) -> Unit
     if ran.exit-code != 0
         return err(error.new("prepare", command + " failed: " + text.trim(ran.stdout)))
 
-## Stage the worktree and commit only if it differs from HEAD. Read the subject on stdin.
-word commit(tree: Tree, subject: String) -> String
+# Copy a file, so a commit can stage into its own index.
+word _copy(source: String, target: String) -> Unit
+    let ran = process.run(["cp", "--", source, target]) try
+    if ran.exit-code != 0
+        return err(error.new("git", "cannot copy " + source + ": " + text.trim(ran.stderr)))
+
+## What a commit kept, and what the checks did that it left out.
+type Committed = record
+    head: String
+    stray: List<String>
+    changed: List<String>
+
+## Stage the worktree and commit only if it differs from HEAD. Read the subject
+## on stdin. `dirty` holds the worktree state the builder left, taken before
+## the checks ran: an untracked file that appeared later, or a tracked file the
+## builder had not changed, is left out and named in the result. `made` holds
+## the untracked files the checks made, with their contents: they stay out
+## until the builder changes them. `scratch` is a folder of this program for
+## the index the commit stages into, so a stop during the commit never locks
+## the worktree's own index.
+word commit(tree: Tree, subject: String, dirty: String, made: String, scratch: String) -> Committed
     verify(tree) try
-    git(tree.folder, ["add", "-A"]) try
-    let diff = run(tree.folder, ["diff", "--cached", "--quiet", "--no-ext-diff"]) try
+    let admin = _admin(tree) try
+    let index = scratch + "/index"
+    # A stop during an earlier commit can leave a lock behind on either index.
+    for lock in [admin + "/index.lock", index + ".lock"]
+        if file.exists(lock)
+            file.delete(lock) try
+    _copy(admin + "/index", index) try
+    let kept = [text.slice(entry, 3) for entry in _paths(dirty)]
+    let checked = _strays(made)
+    var stage: List<String> = []
+    var stray: List<String> = []
+    var changed: List<String> = []
+    for entry in _paths(status(tree.folder) try)
+        let path = text.slice(entry, 3)
+        if text.starts-with(entry, "??")
+            let recorded = _saved-hash(checked, path)
+            let now = _hash(file.join(tree.folder, path))
+            if list.contains(kept, path) and (recorded == "" or recorded != now)
+                list.append(stage, path)
+            else
+                list.append(stray, path)
+        elif not list.contains(kept, path)
+            list.append(changed, path)
+        elif text.code-at(entry, 1) != 32
+            list.append(stage, path)
+    if list.length(stage) > 0
+        let nul = text.from-code-points([0])
+        git(tree.folder, ["add", "-A", "--pathspec-from-file=-", "--pathspec-file-nul"], text.join(stage, nul), index) try
+    let diff = run(tree.folder, ["diff", "--cached", "--quiet", "--no-ext-diff"], "", index) try
     if diff.exit-code == 1
-        git(tree.folder, ["commit", "--no-gpg-sign", "--cleanup=verbatim", "-F", "-"], subject + "\n") try
+        git(tree.folder, ["commit", "--no-gpg-sign", "--cleanup=verbatim", "-F", "-"], subject + "\n", index) try
     elif diff.exit-code != 0
         return err(error.new("git", diff.stderr))
-    git(tree.folder, ["rev-parse", "HEAD"]) try
+    # The worktree's own index follows HEAD; what was left out stays in the
+    # worktree as it is.
+    git(tree.folder, ["reset", "-q"]) try
+    Committed(git(tree.folder, ["rev-parse", "HEAD"]) try, stray, changed)
+
+## The files that changed between two commits, one name each.
+word files(folder: String, range: String) -> List<String>
+    _paths(git(folder, ["diff", "--name-only", "-z", "--no-ext-diff", range]) try)

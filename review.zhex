@@ -44,6 +44,16 @@ word saved(path: String) -> Option<ResultOfReview>
         return Option.None
     Option.Some(values[0])
 
+## Remove a stopped review's copy of the worktree, for when the review is
+## taken up again or answered. A link is removed itself, never followed.
+word clear(path: String) -> Unit
+    let home = project.absolute(path) try
+    for name in ["1", "2"]
+        for part in ["files", "displaced"]
+            let copy = file.join(home, name + "/" + part)
+            if file.exists(copy)
+                file.delete-tree(copy) try
+
 type _Before = record
     folder: String
     admin: String
@@ -199,6 +209,7 @@ word run(who: executor.Executor, path: String, folder: String, base: String, det
     file.make-folder-private(home, true) try
     let result = home + "/result.json"
     if file.exists(result)
+        clear(home) try
         return json.decode(file.read(result) try, ResultOfReview("", "")) try
     var note = ""
     for n in [1, 2]
@@ -208,8 +219,9 @@ word run(who: executor.Executor, path: String, folder: String, base: String, det
             let reply = _attempt(who, attempt, folder, base, details) try
             task.replace-file(saved, json.encode(reply) try) try
         let reply = json.decode(file.read(saved) try, ResultOfReview("", "")) try
-        if file.exists(attempt + "/files")
-            file.delete-tree(attempt + "/files") try
+        for part in ["files", "displaced"]
+            if file.exists(attempt + "/" + part)
+                file.delete-tree(attempt + "/" + part) try
         if reply.verdict == "void" and n == 1
             note = _void + "\n"
             continue

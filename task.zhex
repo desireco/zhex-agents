@@ -44,6 +44,8 @@ type Task = record
     reason: String
     body: String
     reply: String = ""
+    dirty: String = ""
+    check-files: String = ""
 
 ## A document with frontmatter and a body.
 type Parts = record
@@ -52,7 +54,7 @@ type Parts = record
     body: String
 
 word _known() -> List<String>
-    ["id", "title", "status", "priority", "agent", "model", "thinking", "workdir", "machine", "permissions", "confine", "max-cost", "max-plan", "cost", "plan", "session-cost", "timeout-ms", "check-timeout-ms", "check-confine", "check-writable", "check-network", "step-limit", "session", "attempts", "reason", "reply", "checks"]
+    ["id", "title", "status", "priority", "agent", "model", "thinking", "workdir", "machine", "permissions", "confine", "max-cost", "max-plan", "cost", "plan", "session-cost", "timeout-ms", "check-timeout-ms", "check-confine", "check-writable", "check-network", "step-limit", "session", "attempts", "reason", "reply", "checks", "dirty", "check-files"]
 
 word _invalid(message: String) -> Error
     error.new("task-invalid", message)
@@ -92,7 +94,9 @@ word parse(contents: String) -> Task
         attempts: _number(fields, "attempts", 0, 0) try,
         reason: _get(fields, "reason", ""),
         body: parts.body,
-        reply: _get(fields, "reply", ""))
+        reply: _get(fields, "reply", ""),
+        dirty: _get(fields, "dirty", ""),
+        check-files: _get(fields, "check-files", ""))
     if task.status == ""
         return err(_invalid("the task has no status"))
     task

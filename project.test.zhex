@@ -37,6 +37,17 @@ word test-reviewer-me()
             continue
         check.fail(field)
 
+## The commit subject follows the project's own style.
+word test-commit-subject()
+    let p = project.parse(_sample) try
+    check.equal(p.subject, "{title} (#{number})")
+    let custom = text.replace(_sample, "reviewer: opencode", "reviewer: opencode\ncommit-subject: fix: {title} (desireco/zhex#{number})")
+    check.equal((project.parse(custom) try).subject, "fix: {title} (desireco/zhex#{number})")
+    project.parse(text.replace(custom, "commit-subject: fix: {title} (desireco/zhex#{number})", "commit-subject: {title}")) catch problem
+        check.true(text.contains(error.message(problem), "commit-subject"), error.message(problem))
+        return
+    check.fail("a subject without the number was accepted")
+
 ## The harness of this repository can build and review, and needs a model.
 word test-zhex-needs-a-model()
     let raw = text.replace(text.replace(_sample, "builder: codex", "builder: zhex"), "reviewer: opencode", "reviewer: zhex")

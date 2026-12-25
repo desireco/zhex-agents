@@ -19,8 +19,12 @@ type Project = record
     builder: Role
     reviewer: Role
     rounds: Int
+    subject: String
     instructions: String
     checks: List<String>
+
+## The first line of a commit, when the project does not name its own.
+const _default-subject = "{title} (#{number})"
 
 word _bad(message: String) -> Error
     error.new("project", message)
@@ -74,7 +78,7 @@ word _instructions(body: String) -> String
 ## Read project frontmatter and take checks only from the project's Done when list.
 word parse(contents: String) -> Project
     let parts = task.split(contents) try
-    let fields = ["repository", "base", "worktrees", "prepare", "rounds"]
+    let fields = ["repository", "base", "worktrees", "prepare", "rounds", "commit-subject"]
     for key in ["builder", "reviewer"]
         list.append-all(fields, [key, key + "-model", key + "-thinking", key + "-permissions"])
     for key in map.keys(parts.fields)
@@ -83,6 +87,9 @@ word parse(contents: String) -> Project
     let rounds = text.to-int(_field(parts, "rounds", "3")) catch 0
     if rounds < 1
         return err(_bad("rounds must be a positive whole number"))
+    let subject = _field(parts, "commit-subject", _default-subject)
+    if not text.contains(subject, "{number}") or not text.contains(subject, "{title}")
+        return err(_bad("commit-subject needs {number} and {title}"))
     let commands = checks.conditions(parts.body)
     if list.length(commands) == 0
         return err(_bad("list at least one check under ## Done when"))
@@ -94,6 +101,7 @@ word parse(contents: String) -> Project
         builder: _role(parts, "builder") try,
         reviewer: _role(parts, "reviewer") try,
         rounds: rounds,
+        subject: subject,
         instructions: _instructions(parts.body),
         checks: commands)
 
@@ -117,4 +125,4 @@ word read() -> Project
     let trees = absolute(p.worktrees) try
     if p.builder.name == p.reviewer.name and p.builder.model == p.reviewer.model
         console.err("note: builder and reviewer use the same agent and model")
-    Project(repo, p.base, trees, p.prepare, p.builder, p.reviewer, p.rounds, p.instructions, p.checks)
+    Project(repo, p.base, trees, p.prepare, p.builder, p.reviewer, p.rounds, p.subject, p.instructions, p.checks)

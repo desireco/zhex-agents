@@ -3,6 +3,7 @@
 # after every step.
 
 use checks
+use checkout
 use doctor
 use endpoint
 use executor
@@ -112,7 +113,7 @@ word _steps(path: String, job: task.Task, folder: String, talk: executor.Talk, t
     var failed = ""
     var refusals = 0
     for step in range(1, job.step-limit + 1)
-        let done = _step(path, job, talk, track, reply-to, words + "\n\n" + _report, job.attempts + step, on-write) try
+        let done = _step(path, job, folder, talk, track, reply-to, words + "\n\n" + _report, job.attempts + step, on-write) try
         if done.refused
             refusals = refusals + 1
             if refusals < _refusals and step < job.step-limit
@@ -153,10 +154,14 @@ word _was-checking(contents: String) -> Bool
             false
 
 # Run the checks and write what they gave. A pass and the review status go in
-# one write, so that a stop cannot come between them.
+# one write, so that a stop cannot come between them. What the checks made is
+# remembered with the job for as long as it is open.
 word _checked(path: String, job: task.Task, folder: String, conditions: List<String>, on-write: (String) -> Unit) -> checks.Verdict
+    let now = task.parse(file.read(path) try) try
+    let before = checkout.made(folder, now.check-files) try
     let verdict = checks.run(conditions, folder, job.check-timeout-ms, _check-rules(job) try) try
-    let changes = {"checks": task.quoted(verdict.summary) try}
+    let made = checkout.made-after(folder, now.dirty, now.check-files, before) try
+    let changes = {"checks": task.quoted(verdict.summary) try, "check-files": task.quoted(made) try}
     if verdict.passed
         map.put(changes, "status", "review")
     _write(path, changes, on-write) try
@@ -212,7 +217,7 @@ word answer-kind(setting: String) -> String
 
 # One turn, written to the file after it ends. The task stays in building:
 # the caller decides what the agent's report means.
-word _step(path: String, job: task.Task, talk: executor.Talk, track: List<usage.Track>, reply-to: (executor.Question) -> String, words: String, attempt: Int, on-write: (String) -> Unit) -> _Step
+word _step(path: String, job: task.Task, folder: String, talk: executor.Talk, track: List<usage.Track>, reply-to: (executor.Question) -> String, words: String, attempt: Int, on-write: (String) -> Unit) -> _Step
     usage.begin(track)
     let early = usage.before-turn(track)
     if early != ""
@@ -241,6 +246,9 @@ word _step(path: String, job: task.Task, talk: executor.Talk, track: List<usage.
     map.put(changes, "reply", task.quoted(tail) try)
     if said.status == "review"
         map.put(changes, "checks", _checking)
+        # What the builder left, kept before the checks run, so the commit
+        # knows it even when a stop comes between.
+        map.put(changes, "dirty", task.quoted(checkout.status(folder) try) try)
     _write(path, changes, on-write) try
     usage.log(job, track)
     let t = track[0]

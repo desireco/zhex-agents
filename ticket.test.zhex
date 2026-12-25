@@ -53,6 +53,22 @@ word _env(root: String) -> Map<String, String>
 word _command(root: String) -> List<String>
     [_zhex(), "run", _sh(["pwd"]) try + "/ticket.zhex", "-home", root + "/home"]
 
+## The test's own environment, with a git that takes its time over add first
+## in the PATH.
+word _path-env(root: String) -> Map<String, String>
+    let path = match env.get("PATH")
+        case Option.Some(value)
+            root + "/bin:" + value
+        case Option.None
+            root + "/bin"
+    map.put(_env(root), "PATH", path)
+
+## Name the session a job continues, as the runner writes it.
+word _name-session(root: String, id: Int, session: String) -> Unit
+    let path = root + "/home/jobs/" + int.to-string(id) + "-build.md"
+    let line = "session: " + task.quoted(session) try
+    file.write(text.replace(file.read(path) try, "session: scripted-1", line), path) try
+
 word _call(root: String, args: List<String>) -> String
     let ran = process.run(list.append-all(_command(root) try, args), process.ProcessOptions(workdir: root, env: _env(root), timeout-ms: 8000)) try
     check.equal(ran.exit-code, 0, ran.stderr)
@@ -648,6 +664,363 @@ word test-owner-busy-blocked()
     _call(root, ["change", "71", "use the old key"]) try
     _call(root, ["run"]) try
     check.equal([item.status for item in _items(root) try], ["waiting", "waiting"])
+
+## The commit holds what the builder left; a file a check writes stays out,
+## and the report lists the files the commit adds.
+word test-check-stray()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "extra") try
+    file.write("#!/bin/sh\necho stray >> stray.log\n", root + "/check") try
+    file.write("- sh " + root + "/check\n", root + "/project.md", true) try
+    let config = root + "/project.md"
+    file.write(text.replace(file.read(config) try, "reviewer: me", "reviewer: me\ncommit-subject: fix: {title} (desireco/zhex#{number})"), config) try
+    _call(root, ["tell", "481"]) try
+    _call(root, ["run"]) try
+    let item = (_items(root) try)[0]
+    check.equal(item.status, "waiting", item.result)
+    for part in ["files:\nbuilt\nextra", "Added after the build", "stray.log"]
+        check.true(text.contains(item.result, part), item.result)
+    let tree = root + "/trees/ticket-481"
+    check.equal(_sh(["git", "diff", "--name-only", "main", "HEAD"], tree) try, "built\nextra")
+    check.equal(_sh(["git", "log", "-1", "--format=%s"], tree) try, "fix: Fix $(touch bad) (desireco/zhex#481)")
+    check.equal(_sh(["git", "status", "--porcelain"], tree) try, "?? stray.log")
+    check.equal(file.read(tree + "/stray.log") try, "stray\n")
+
+## A tracked file a check changes is committed only when the builder had
+## changed it too.
+word test-check-edits-tracked()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "edit\ndone") try
+    file.write("#!/bin/sh\necho checked >> source\n", root + "/check") try
+    file.write("- sh " + root + "/check\n", root + "/project.md", true) try
+    for words in ["482", "483"]
+        _call(root, ["tell", words]) try
+    _call(root, ["run"]) try
+    let items = _items(root) try
+    check.equal([item.status for item in items], ["waiting", "waiting"], items[1].result)
+    let first = root + "/trees/ticket-482"
+    check.equal(_sh(["git", "diff", "--name-only", "main", "HEAD"], first) try, "source")
+    check.equal(_sh(["git", "show", "HEAD:source"], first) try, "edited\nchecked")
+    check.equal(_sh(["git", "status", "--porcelain"], first) try, "")
+    let second = root + "/trees/ticket-483"
+    check.equal(_sh(["git", "rev-list", "--count", "main..HEAD"], second) try, "0")
+    check.equal(_sh(["git", "status", "--porcelain"], second) try, "M source")
+    check.equal(file.read(second + "/source") try, "original\nchecked\n")
+    check.true(text.contains(items[1].result, "Changed after the build"), items[1].result)
+    check.true(text.contains(items[1].result, "source"), items[1].result)
+
+## A file a check made stays out of every later round, and is named each time.
+word test-check-stray-rounds()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build\nfix") try
+    file.write("#!/bin/sh\necho stray >> stray.log\n", root + "/check") try
+    file.write("- sh " + root + "/check\n", root + "/project.md", true) try
+    _call(root, ["tell", "492"]) try
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+    _call(root, ["change", "492", "again"]) try
+    _call(root, ["run"]) try
+    let item = (_items(root) try)[0]
+    check.equal(item.status, "waiting", item.result)
+    let tree = root + "/trees/ticket-492"
+    check.equal(_sh(["git", "diff", "--name-only", "main", "HEAD"], tree) try, "built\nfixed")
+    check.equal(_sh(["git", "status", "--porcelain"], tree) try, "?? stray.log")
+    check.true(text.contains(item.result, "stray.log"), item.result)
+
+## What a check leaves need not be a file that can be read: it stays out too.
+word test-check-odd-strays()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build\nfix") try
+    file.write("#!/bin/sh\nln -sf nowhere dangling\ngit init -q nested\necho x > nested/f\ntest -e secret || { echo x > secret; chmod 000 secret; }\n", root + "/check") try
+    file.write("- sh " + root + "/check\n", root + "/project.md", true) try
+    _call(root, ["tell", "498"]) try
+    _call(root, ["run"]) try
+    _call(root, ["change", "498", "again"]) try
+    _call(root, ["run"]) try
+    let item = (_items(root) try)[0]
+    check.equal(item.status, "waiting", item.result)
+    let tree = root + "/trees/ticket-498"
+    check.equal(_sh(["git", "diff", "--name-only", "main", "HEAD"], tree) try, "built\nfixed")
+    for name in ["dangling", "nested", "secret"]
+        check.true(text.contains(item.result, name), item.result)
+    # A finished worktree that still holds them is named, with the reason.
+    _call(root, ["approve", "498"]) try
+    _sh(["git", "-c", "core.hooksPath=/dev/null", "merge", "-q", "--no-edit", "ticket-498"], root + "/repo") try
+    let kept = _call(root, ["clean"]) try
+    check.true(text.contains(kept, "not committed: dangling"), kept)
+    _sh(["rm", "-rf", tree + "/dangling", tree + "/nested", tree + "/secret"]) try
+    let listed = _call(root, ["clean"]) try
+    let shown = text.slice(listed, text.index-of(listed, "would remove ") + 13)
+    let size = text.slice(shown, 0, text.index-of(shown, " with"))
+    let removed = _call(root, ["clean", "--", "--yes"]) try
+    check.true(text.contains(removed, "removed " + size), removed + size)
+
+## A file a failed check made stays out after the builder's next turn.
+word test-check-stray-failed()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build\ndone") try
+    file.write("#!/bin/sh\necho noise >> noise.log\ntest -f ../../once || { touch ../../once; exit 1; }\n", root + "/check") try
+    file.write("- sh " + root + "/check\n", root + "/project.md", true) try
+    _call(root, ["tell", "493"]) try
+    _call(root, ["run"]) try
+    let item = (_items(root) try)[0]
+    check.equal(item.status, "waiting", item.result)
+    let tree = root + "/trees/ticket-493"
+    check.equal(_sh(["git", "diff", "--name-only", "main", "HEAD"], tree) try, "built")
+    check.equal(_sh(["git", "status", "--porcelain"], tree) try, "?? noise.log")
+    check.true(text.contains(item.result, "noise.log"), item.result)
+
+## A check-made file the builder changes afterwards is the builder's.
+word test-check-stray-taken()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build\ntake") try
+    file.write("#!/bin/sh\necho noise >> noise.log\n", root + "/check") try
+    file.write("- sh " + root + "/check\n", root + "/project.md", true) try
+    _call(root, ["tell", "494"]) try
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+    let tree = root + "/trees/ticket-494"
+    check.equal(_sh(["git", "diff", "--name-only", "main", "HEAD"], tree) try, "built")
+    _call(root, ["change", "494", "mine now"]) try
+    _call(root, ["run"]) try
+    let item = (_items(root) try)[0]
+    check.equal(item.status, "waiting", item.result)
+    check.equal(_sh(["git", "diff", "--name-only", "main", "HEAD"], tree) try, "built\nnoise.log")
+    check.equal(_sh(["git", "show", "HEAD:noise.log"], tree) try, "mine\nnoise")
+    check.equal(_sh(["git", "status", "--porcelain"], tree) try, "")
+
+## A run stopped between the checks and the commit goes on with the state the
+## builder left, and leaves out what the checks added since.
+word test-stop-before-commit()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    file.write("#!/bin/sh\necho stray >> stray.log\n", root + "/check") try
+    file.write("- sh " + root + "/check\n", root + "/project.md", true) try
+    # A git that takes its time over add, so the stop lands in the commit.
+    file.make-folder(root + "/bin", true) try
+    let git-bin = _sh(["sh", "-c", "command -v git"]) try
+    file.write("#!/bin/sh\nfor a in \"$@\"; do\n  case $a in add) sleep 2;; esac\ndone\nexec " + git-bin + " \"$@\"\n", root + "/bin/git") try
+    file.set-mode(root + "/bin/git", 0o700) try
+    _call(root, ["tell", "484"]) try
+    let child = proc.spawn(list.append(_command(root) try, "run"), root, true, _path-env(root), "inherit") try
+    defer proc.kill(child)
+    var stopped = false
+    for i in range(0, 2000)
+        let progress = file.read(root + "/home/tickets/1/progress.json") catch ""
+        if text.contains(progress, "\"phase\":\"commit\"")
+            stopped = true
+            proc.kill(child)
+            break
+        duration.sleep(duration.from-milliseconds(5)) try
+    check.true(stopped, "the run never reached the commit")
+    let job = file.read(root + "/home/jobs/1-build.md") try
+    let saved = task.parse(job) try
+    check.true(text.contains(saved.dirty, "?? built"), job)
+    check.false(text.contains(saved.dirty, "stray.log"), job)
+    check.true(text.contains(saved.check-files, "stray.log"), job)
+    let again = proc.spawn(list.append(_command(root) try, "run"), root, true, _path-env(root), "inherit") try
+    check.equal(proc.wait(again) try, 0)
+    let item = (_items(root) try)[0]
+    check.equal(item.status, "waiting", item.result)
+    let tree = root + "/trees/ticket-484"
+    check.equal(_sh(["git", "diff", "--name-only", "main", "HEAD"], tree) try, "built")
+    check.equal(_sh(["git", "status", "--porcelain"], tree) try, "?? stray.log")
+    check.true(text.contains(item.result, "files:\nbuilt"), item.result)
+    check.true(text.contains(item.result, "stray.log"), item.result)
+
+## A finished ticket's zhex session keeps its conversation and loses its cache.
+word test-done-empties-cache()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    _call(root, ["tell", "491"]) try
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+    let session = root + "/zhex-sessions/s-491"
+    file.make-folder(session + "/context", true) try
+    file.write("turns", session + "/context/transcript.json") try
+    file.write("cost", session + "/meter.json") try
+    file.make-folder(session + "/tmp/cache", true) try
+    file.write("object", session + "/tmp/cache/blob") try
+    _name-session(root, 1, session) try
+    # Work that only waits keeps its cache.
+    _call(root, ["run"]) try
+    check.true(file.exists(session + "/tmp/cache/blob"))
+    _call(root, ["approve", "491"]) try
+    check.equal((_items(root) try)[0].status, "done")
+    check.false(file.exists(session + "/tmp/cache"))
+    check.true(file.exists(session + "/tmp"))
+    check.equal(file.read(session + "/context/transcript.json") try, "turns")
+    check.equal(file.read(session + "/meter.json") try, "cost")
+
+## A stopped review's copy of the worktree goes when the review is taken up
+## again or answered.
+word test-review-copy()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup(root, "build", "wait\napprove") try
+    _call(root, ["tell", "92"]) try
+    _kill(root, "review.waiting") try
+    let copy = root + "/home/tickets/1/review-1/1/files"
+    check.true(file.exists(copy), "a stopped review holds no copy")
+    _call(root, ["run"]) try
+    let item = (_items(root) try)[0]
+    check.equal(item.status, "done", item.result)
+    check.false(file.exists(copy))
+    check.equal(_sh(["git", "rev-list", "--count", "main..HEAD"], root + "/trees/ticket-92") try, "1")
+    # An answered review loses a copy a stop left behind, too.
+    file.make-folder(copy, true) try
+    file.write("kept", copy + "/source") try
+    let progress = root + "/home/tickets/1/progress.json"
+    file.write(text.replace(file.read(progress) try, "\"phase\":\"done\"", "\"phase\":\"review\""), progress) try
+    let state = root + "/home/state.json"
+    file.write(text.replace(file.read(state) try, "\"status\":\"done\"", "\"status\":\"next\""), state) try
+    file.delete(root + "/home/tickets/1/result.json") try
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "done")
+    check.false(file.exists(copy))
+
+## clean lists what finished work holds, with sizes, and removes it only
+## with --yes.
+word test-clean()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build\nbuild\nbuild\nedit\nbuild") try
+    for words in ["601", "602", "603", "604", "605"]
+        _call(root, ["tell", words]) try
+    _call(root, ["run"]) try
+    check.equal([item.status for item in _items(root) try], ["waiting", "waiting", "waiting", "waiting", "waiting"])
+    for words in ["601", "602", "603", "604"]
+        _call(root, ["approve", words]) try
+    let repo = root + "/repo"
+    for branch in ["ticket-601", "ticket-602", "ticket-603"]
+        _sh(["git", "-c", "core.hooksPath=/dev/null", "merge", "-q", "--no-edit", branch], repo) try
+    # 602 is taken up by a run again, so it is not finished work.
+    let state = root + "/home/state.json"
+    file.write(text.replace(file.read(state) try, "\"words\":\"602\",\"status\":\"done\"", "\"words\":\"602\",\"status\":\"next\""), state) try
+    # 603 changes after the merge.
+    file.write("late\n", root + "/trees/ticket-603/late") try
+    # A folder in the worktrees folder that this program did not make.
+    file.make-folder(root + "/trees/not-ours", true) try
+    file.write("keep", root + "/trees/not-ours/mine") try
+    # 601 built in a zhex session with a cache, and its review copy is a link
+    # that leads out. 603 built in one whose cache is a link that leads out.
+    # 604 names a folder that looks like its session but is not; 601 also has
+    # a job whose session is another agent's id.
+    let out = root + "/outside"
+    file.make-folder(out + "/cache", true) try
+    file.write("keep me", out + "/cache/blob") try
+    file.make-folder(out + "/precious", true) try
+    file.write("keep me", out + "/precious/file") try
+    let own = root + "/zhex-sessions/s-601"
+    file.make-folder(own + "/context", true) try
+    file.write("turns", own + "/context/transcript.json") try
+    file.write("cost", own + "/meter.json") try
+    file.make-folder(own + "/tmp/cache", true) try
+    file.write("object", own + "/tmp/cache/blob") try
+    _name-session(root, 1, own) try
+    file.write("---\nstatus: review\nsession: ses_abc123\n---\n\nx\n", root + "/home/jobs/1-review.md") try
+    let linked = root + "/zhex-sessions/s-603"
+    file.make-folder(linked + "/context", true) try
+    file.write("turns", linked + "/context/transcript.json") try
+    file.write("cost", linked + "/meter.json") try
+    _name-session(root, 3, linked) try
+    _sh(["ln", "-s", out + "/cache", linked + "/tmp"]) try
+    let fake = root + "/zhex-sessions/s-604"
+    file.make-folder(fake, true) try
+    file.write("keep me", fake + "/file") try
+    _name-session(root, 4, fake) try
+    file.make-folder(root + "/home/tickets/1/review-1/1", true) try
+    _sh(["ln", "-s", out + "/precious", root + "/home/tickets/1/review-1/1/files"]) try
+    # Nothing changes without --yes.
+    let listed = _call(root, ["clean"]) try
+    for part in ["cache", "review copy", "worktree", "not ours", "s-604", "--yes"]
+        check.true(text.contains(listed, part), listed)
+    check.false(text.contains(listed, "ticket-605"), listed)
+    check.false(text.contains(listed, "ses_abc123"), listed)
+    check.true(file.exists(root + "/trees/ticket-601"))
+    check.true(file.exists(own + "/tmp/cache/blob"))
+    # A run that is going is left alone, with everything else.
+    let held = file.lock(root + "/home/state.lock") try
+    let busy = _call(root, ["clean", "--", "--yes"]) try
+    check.true(text.contains(busy, "a run is going"), busy)
+    check.true(file.exists(root + "/trees/ticket-601"))
+    file.unlock(held)
+    let removed = _call(root, ["clean", "--", "--yes"]) try
+    check.true(text.contains(removed, "removed"), removed)
+    check.false(file.exists(root + "/trees/ticket-601"))
+    check.true(_sh(["git", "rev-parse", "--verify", "refs/heads/ticket-601"], repo) try != "")
+    for kept in ["ticket-602", "ticket-603", "ticket-604", "not-ours"]
+        check.true(file.exists(root + "/trees/" + kept), kept)
+    check.false(file.exists(own + "/tmp/cache"))
+    check.true(file.exists(own + "/tmp"))
+    check.equal(file.read(own + "/context/transcript.json") try, "turns")
+    check.equal(file.read(own + "/meter.json") try, "cost")
+    check.false(file.exists(linked + "/tmp"), removed)
+    check.equal(file.read(out + "/cache/blob") try, "keep me")
+    check.false(file.exists(root + "/home/tickets/1/review-1/1/files"))
+    check.equal(file.read(out + "/precious/file") try, "keep me")
+    check.equal(file.read(fake + "/file") try, "keep me")
+    let again = _call(root, ["clean"]) try
+    check.true(text.contains(again, "nothing to clean"), again)
+
+## clean counts what a path holds without following links, and does not hang
+## on a link that goes round.
+word test-clean-links()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    _call(root, ["tell", "495"]) try
+    _call(root, ["run"]) try
+    _call(root, ["approve", "495"]) try
+    let out = root + "/outside"
+    file.make-folder(out + "/big", true) try
+    file.write(text.repeat("x", 2_000_000), out + "/big/blob") try
+    let session = root + "/zhex-sessions/s-495"
+    file.make-folder(session + "/context", true) try
+    file.write("turns", session + "/context/transcript.json") try
+    file.write("cost", session + "/meter.json") try
+    file.make-folder(session + "/tmp/cache", true) try
+    file.write("small", session + "/tmp/cache/own") try
+    _sh(["ln", "-s", session + "/tmp/cache", session + "/tmp/cache/loop"]) try
+    _sh(["ln", "-s", out + "/big", session + "/tmp/cache/big"]) try
+    _name-session(root, 1, session) try
+    let listed = _call(root, ["clean"]) try
+    check.true(text.contains(listed, "cache: " + session + "/tmp"), listed)
+    check.false(text.contains(listed, "MB"), listed)
+    _call(root, ["clean", "--", "--yes"]) try
+    check.false(file.exists(session + "/tmp/cache"))
+    check.true(file.exists(session + "/tmp"))
+    check.equal(file.size(out + "/big/blob") try, 2_000_000)
+
+## When git refuses to remove a worktree, clean says why and goes on.
+word test-clean-refuses()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build\nedit") try
+    for words in ["496", "497"]
+        _call(root, ["tell", words]) try
+    _call(root, ["run"]) try
+    for words in ["496", "497"]
+        _call(root, ["approve", words]) try
+    let repo = root + "/repo"
+    for branch in ["ticket-496", "ticket-497"]
+        _sh(["git", "-c", "core.hooksPath=/dev/null", "merge", "-q", "--no-edit", branch], repo) try
+    _sh(["git", "worktree", "lock", root + "/trees/ticket-496"], repo) try
+    let said = _call(root, ["clean", "--", "--yes"]) try
+    check.true(text.contains(said, "locked"), said)
+    check.true(file.exists(root + "/trees/ticket-496"))
+    check.false(file.exists(root + "/trees/ticket-497"))
+    _sh(["git", "worktree", "unlock", root + "/trees/ticket-496"], repo) try
+    _call(root, ["clean", "--", "--yes"]) try
+    check.false(file.exists(root + "/trees/ticket-496"))
 
 ## A Markdown ticket is named by its file, and its base name works too.
 word test-owner-markdown-name()

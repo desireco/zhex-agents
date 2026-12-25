@@ -331,6 +331,16 @@ word _ticket(turn: acp.Turn, path: String, words: String) -> String
             "fixed"
         file.write(value + "\n", value) try
         return "done"
+    if order == "edit"
+        file.write("edited\n", "source") try
+        return "done"
+    if order == "take"
+        file.write("mine\n", "noise.log") try
+        return "done"
+    if order == "extra"
+        file.write("built\n", "built") try
+        file.write("extra\n", "extra") try
+        return "done"
     if order == "blocked"
         return "blocked: which key?"
     if order == "changes"

@@ -212,3 +212,14 @@ word again(context: agent.Context, item: agent.Item, work: Job, words: String) -
 word revision(context: agent.Context, item: agent.Item, work: Job) -> String
     let saved = task.parse(file.read(_path(context, item, work) try) try) try
     encoding.hex-encode(hash.sha256(bytes.from-utf8(saved.body)))
+
+## The worktree state the last builder turn left, taken before its checks ran.
+word dirty(context: agent.Context, item: agent.Item, work: Job) -> String
+    let saved = task.parse(file.read(_path(context, item, work) try) try) try
+    saved.dirty
+
+## The untracked files the checks made, with their contents, remembered for
+## the ticket.
+word check-files(context: agent.Context, item: agent.Item, work: Job) -> String
+    let saved = task.parse(file.read(_path(context, item, work) try) try) try
+    saved.check-files
