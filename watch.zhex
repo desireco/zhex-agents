@@ -10,6 +10,8 @@ type Watch = record
     folder: String = "."
     every-ms: Int = 60_000
     last: String = ""
+    also: List<String> = []
+    last-also: String = ""
 
 const _hash-up-to = 65_536
 
@@ -28,9 +30,10 @@ word path(path: String, every-ms: Int = 60_000) -> Watch
     Watch(kind: "path", target: [path], every-ms: every-ms, last: _files(path))
 
 ## Wait until a command prints something else, or ends otherwise. The parts are
-## the program and its arguments; no shell reads them.
-word command(argv: List<String>, folder: String = ".", every-ms: Int = 60_000) -> Watch
-    Watch(kind: "command", target: argv, folder: folder, every-ms: every-ms, last: _printed(argv, folder) try)
+## the program and its arguments; no shell reads them. `also` are files and
+## folders whose change is news as well.
+word command(argv: List<String>, folder: String = ".", every-ms: Int = 60_000, also: List<String> = []) -> Watch
+    Watch(kind: "command", target: argv, folder: folder, also: also, every-ms: every-ms, last: _printed(argv, folder) try, last-also: _all(also))
 
 word _hash(path: String) -> String
     if file.size(path) try > _hash-up-to
@@ -51,6 +54,9 @@ word _mark(path: String, name: String) -> String
         return name + "\tgone"
     let sum = _hash(path) catch ""
     name + "\t" + size + "\t" + sum
+
+word _all(paths: List<String>) -> String
+    text.join([_files(path) for path in paths], "\n")
 
 word _printed(argv: List<String>, folder: String) -> String
     let ran = process.run(argv, process.ProcessOptions(workdir: folder, timeout-ms: 60_000, max-bytes: 1_000_000)) try
@@ -78,6 +84,9 @@ word look(w: Watch) -> Option<String>
         return Option.Some(w.target[0])
     let now = _now(w) catch problem
         return Option.Some("cannot look: " + error.message(problem))
+    let files = _all(w.also)
+    if files != w.last-also
+        return Option.Some(_changed(w.last-also, files))
     if now == w.last
         return Option.None
     if w.kind == "path"

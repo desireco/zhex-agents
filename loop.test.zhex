@@ -269,7 +269,7 @@ word test-long-reply-keeps-its-end()
     defer test-support.clean(root)
     let path = given(root, "long") try
     loop.run(path) try
-    check.equal(text.length(json.decode(test-support.field(path, "reply") try, "") try), 2000)
+    check.equal(text.length(json.decode(test-support.field(path, "reply") try, "") try), 20_000)
 
 const _needs-fix = "\n## Done when\n\n- test -e start\n- test -e fixed\n"
 

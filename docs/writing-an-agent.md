@@ -108,7 +108,7 @@ word sort(context: agent.Context, state: agent.State, item: agent.Item) -> Resul
     ok(agent.Step(state, found.name + " " + decide.field(found, "words")))
 ```
 
-The model picks one way and gives its fields and a reason. **Nothing else it says has any effect.** `found.name`, `found.why` and `decide.field(found, "words")` give what was decided; every field you named is there and says something. An answer in another form is refused and asked for again, twice; then the step fails with the code `no-decision`. Each decision is a new conversation without permissions, so put all it needs into the question. A field is still text from a model: check it before it becomes a path or a command.
+The model picks one way and gives its fields and a reason. **Nothing else it says has any effect.** `found.name`, `found.why` and `decide.field(found, "words")` give what was decided; every field you named is there and says something. An answer in another form is refused and asked for again, twice; then the step fails with the code `no-decision`. With a word as the last argument, `decide.one(context, question, ways, allowed(_))`, your program refuses what is not allowed now: it returns what is wrong, or `""`, and the model is told. Each decision is a new conversation without permissions, so put all it needs into the question. A field is still text from a model: check it before it becomes a path or a command.
 
 ## Wait for something outside
 
@@ -122,7 +122,7 @@ word inbox(context: agent.Context, state: agent.State, item: agent.Item) -> Resu
     ok(agent.Step(state, "new: " + context.seen))
 ```
 
-`watch.path` waits for a change of a file, or of the files directly in a folder. `watch.command` waits until a command prints something else; its parts are given as a list and no shell reads them. `watch.after(duration.from-milliseconds(60_000))` waits for a length of time, and `watch.until` for an instant. Make the watch before you read what it watches, so that nothing is missed in between. For a file of more than 64 KB only a change of its size is seen.
+`watch.path` waits for a change of a file, or of the files directly in a folder. `watch.command` waits until a command prints something else; its parts are given as a list and no shell reads them. It can watch files beside it, as `also`. `watch.after(duration.from-milliseconds(60_000))` waits for a length of time, and `watch.until` for an instant. Make the watch before you read what it watches, so that nothing is missed in between. For a file of more than 64 KB only a change of its size is seen.
 
 `context.seen` says what is new and is never empty then: the names of the files, what was printed, or the time that has come.
 
@@ -195,7 +195,7 @@ word build(context: agent.Context, state: agent.State, item: agent.Item) -> Resu
 
 A job has a `name`, `instruction`, list of `checks` and `workdir`. Its `agent`, `model`, `thinking`, `permissions`, `step-limit` and `machine` have the same defaults as a task file. Put the commands in `checks`. The runner sends failures back to the builder with the output. The job's step limit counts turns of the builder. A job with a `machine` runs on that machine.
 
-`job.run` writes an ordinary task file in the agent's home at `jobs/<item id>-<name>.md` and runs it in the current process. The result has `status`, `reason` and `reply`, the last 2,000 characters of the answer. A task in `review` passed its checks. A `blocked` task needs an answer. A run that could not go on returns `building`. Returning an error from the step leaves the item ready to try again.
+`job.run` writes an ordinary task file in the agent's home at `jobs/<item id>-<name>.md` and runs it in the current process. The result has `status`, `reason` and `reply`, the last 20,000 characters of the answer. A task in `review` passed its checks. A `blocked` task needs an answer. A run that could not go on returns `building`. Returning an error from the step leaves the item ready to try again.
 
 Keep the item id and job name the same on a retry. The task file stores the full path to the top of the linked worktree. You can name any folder in that worktree. Changing the worktree, instruction, checks or machine under the same name is an error.
 

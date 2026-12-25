@@ -38,7 +38,8 @@ Modules are siblings in one folder.
 - `chat.zhex` — the terminal chat command and its worker.
 - `screen.zhex` — the pure words that decide what the chat screen draws.
 - `ticket.zhex` — the ticket agent. `project.zhex` reads its project file, `choose.zhex` picks a named project, `inbox.zhex` holds tickets told during a run, `status.zhex` makes the status lines, `checkout.zhex` makes its branches and worktrees, `land.zhex` takes an approved ticket to the base branch, `review.zhex` holds a review, and `trying.zhex` holds a try: an agent that did not build the ticket uses the finished change in a copy of the worktree.
-- `install.sh` — compiles `ticket.zhex` to one program and moves it into `~/.local/bin` or the folder given.
+- `install.sh` — compiles `ticket.zhex` and `lead.zhex` and moves them into `~/.local/bin` or the folder given.
+- `lead.zhex` — from a goal to finished work, with `ticket` as a program.
 - `reviewer.zhex` — the reviewer by itself.
 - `job.zhex` — tasks an agent hands out from a step.
 - `serve.zhex` — sessions, prompts and permissions over the Agent Client Protocol.

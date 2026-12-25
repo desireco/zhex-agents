@@ -23,7 +23,7 @@ use usage
 word commands() -> List<guide.Command>
     [
         guide.Command("status", "status [--all] [--json]", "ticket status --all", "Lists tickets newest first; --json prints one JSON document (version 1)."),
-        guide.Command("show", "show <ticket>", "ticket show 12", "Prints branch, worktree, checks, files, round, findings and git commands."),
+        guide.Command("show", "show <ticket> [--diff]", "ticket show 12 --diff", "Prints branch, worktree, checks, files, round, findings and git commands; --diff the whole change too."),
         guide.Command("try", "try <ticket>", "ticket try 12", "Gives a built ticket to the trier named in the project file; show lists its findings and change --findings sends them to the builder."),
         guide.Command("tell", "tell [project] <ticket or file>", "ticket tell app 12", "Adds a ticket by number or Markdown file; a run in progress keeps it in inbox."),
         guide.Command("run", "run [project]", "ticket run", "Works every project with work and ends when nothing is left to do."),
@@ -1051,8 +1051,9 @@ word _check-head(tree: checkout.Tree, at: _Progress) -> Unit
         return err(error.new("ticket", "branch " + tree.branch + " changed since the build; expected " + at.start + ", found " + ref))
 
 word _show-command(p: project.Project, home: String, args: List<String>) -> Unit
-    if list.length(args) != 1
-        return err(error.new("usage", "expected show <ticket>"))
+    let whole = list.length(args) == 2 and (args[1] == "--diff" or args[1] == "-diff")
+    if list.length(args) != 1 and not whole
+        return err(error.new("usage", "expected show <ticket> [--diff]"))
     # A reader takes no lock: state.json and progress.json are replaced whole.
     let state = _read-state(home) try
     let item = _one-ticket(state.items, args[0]) try
@@ -1096,6 +1097,13 @@ word _show-command(p: project.Project, home: String, args: List<String>) -> Unit
     if at.round > 1 and at.previous != ""
         print("since last review:")
         print("git diff " + at.previous + ".." + tree.branch)
+    if whole
+        let change = checkout.run(tree.folder, ["diff", "--no-ext-diff", "--no-textconv", "--no-color", range]) try
+        if change.exit-code != 0
+            return err(error.new("git", "git diff failed: " + text.trim(change.stderr)))
+        print("\n" + change.stdout)
+        if change.truncated
+            print("[the change is longer; read the rest in the worktree]")
 
 ## Take an answer in at once, or leave it for the next run when one is going.
 word _status-entries(folder: String) -> List<String>
@@ -1294,8 +1302,7 @@ word _try-command(p: project.Project, home: String, args: List<String>) -> Unit
         return err(error.new("try", next.reason))
 
 # Send the words to the builder, as the next round. A ticket that failed
-# before its first build goes on at the step that failed; one that waits at its
-# last round is blocked with them.
+# before its first build goes on at the step that failed.
 word _send-back(p: project.Project, home: String, words: String, instructions: Bool, ticket: String, state: agent.State, item: agent.Item, before: _Progress) -> Result<Unit, Error>
     var at = before
     if instructions
@@ -1316,14 +1323,6 @@ word _send-back(p: project.Project, home: String, words: String, instructions: B
     _clean-tree(planned, item) try
     let base = _on-its-base(p, ticket, planned) try
     let tree = _saved-tree(ticket) try
-    if at.phase == "waiting" and at.round >= p.rounds
-        review.answer(_review-home(ticket, at), "changes needed", findings) try
-        let blocked = _with-reason(_kept(at, _Progress(phase: "blocked", round: at.round, start: at.start, findings: findings, notes: at.notes, previous: at.previous, since: at.since, files: at.files)), findings)
-        basics.replace(ticket + "/progress.json", json.encode(blocked) try) try
-        _set-item(state, item.id, "blocked", _report(tree, blocked))
-        _save-state(home, state) try
-        print("blocked " + item.words + "\n" + _report(tree, blocked))
-        return ok()
     if at.phase == "waiting"
         review.answer(_review-home(ticket, at), "changes needed", findings) try
     let work = _work(p, ticket, item) try
@@ -1488,7 +1487,7 @@ word _status-named(root: String, all: Bool, project: String, as-json: Bool) -> U
 
 word _guide-documents() -> List<guide.Doc>
     [
-        guide.Doc("status --json", "1", "prints", "version, tickets[{project, id, number, state, round, elapsed, cost, title, reason, since}]"),
+        guide.Doc("status --json", "1", "prints", "version, tickets[{project, id, number, state, round, cost, title, words, reason, since}]"),
         guide.Doc("state.json", "2", "reads and writes", "version, items[{id, words, status, result}], notes{name: text}, session, told"),
         guide.Doc("progress.json", "none", "reads and writes", "phase, round, start, findings, revision, notes, previous, since, failed, files, instructions, checks, reason"),
         guide.Doc("issue.json", "none", "reads and writes", "number, title, body"),

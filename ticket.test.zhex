@@ -396,7 +396,8 @@ word test-owner-file()
     check.equal((_items(root) try)[0].status, "done")
     check.equal(_sh(["git", "rev-list", "--count", "main..ticket-438"], root + "/repo") try, "2")
 
-## The last allowed round blocks, and change takes a blocked ticket up again.
+## The owner's words go to the builder also past the last round: the limit is
+## for agents that review each other.
 word test-owner-limits()
     let root = _sh(["mktemp", "-d"]) try
     defer _clean(root)
@@ -404,14 +405,10 @@ word test-owner-limits()
     _call(root, ["tell", "436"]) try
     _call(root, ["run"]) try
     _call(root, ["change", "436", "missing case 1"]) try
-    let blocked = (_items(root) try)[0]
-    check.equal(blocked.status, "blocked", blocked.result)
-    check.true(text.contains(blocked.result, "missing case 1"), blocked.result)
-    _call(root, ["change", "436", "try again"]) try
     check.equal((_items(root) try)[0].status, "next")
     _call(root, ["run"]) try
     check.equal((_items(root) try)[0].status, "waiting")
-    check.true(text.contains(file.read(root + "/build.1") try, "try again"))
+    check.true(text.contains(file.read(root + "/build.1") try, "missing case 1"))
     _call(root, ["approve", "436"]) try
     check.equal((_items(root) try)[0].status, "done")
     check.equal(_sh(["git", "rev-list", "--count", "main..ticket-436"], root + "/repo") try, "2")

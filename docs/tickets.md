@@ -103,7 +103,7 @@ Without a name, a command takes the only project with that ticket. Else it takes
 
 What happens now is `waiting to start`, `preparing`, `building`, `checking`, `in review`, `trying`, `waiting for you`, `blocked`, `done`, or `stopped` when the ticket is in the middle of its work and no run holds the folder. Finished tickets show for two days; `ticket status --all` shows the rest. A blocked ticket has its reason on a second line, cut to the width of the screen. `status` reads the files that are there, without a lock, so it answers while a run is going.
 
-`ticket status --json` prints one JSON document for a caller that wants data: `version` is 1, and `tickets` has one entry per row with `project`, `id`, `number`, `state`, `round`, `elapsed`, `cost`, `title`, `reason` and `since`. `cost` is decimal text or null and `since` is an instant or null; `--all` adds finished tickets.
+`ticket status --json` prints one JSON document for a caller that wants data: `version` is 1, and `tickets` has one entry per row with `project`, `id`, `number`, `state`, `round`, `cost`, `title`, `words`, `reason` and `since`. `cost` is decimal text or null and `since` is an instant or null; `--all` adds finished tickets.
 
 `ticket --llm` prints one page for another agent, and `ticket --llm config`, `serve`, `json` and `files` print one longer page at a time. It needs no project or state and changes nothing; under `zhex run`, write `ticket ... llm`.
 
@@ -153,7 +153,7 @@ You can answer a ticket that waits, one that is blocked, and one whose landing s
 
 `approve` says that the commit the branch is at now is good, prints it, and finishes the item as `done`. When that is not the commit that was built and checked, because you mended something yourself and committed it, the checks of the project run on it first. It is refused when a check fails, when a tracked file has a change that is not committed, or when a blocked ticket has no commit.
 
-`change` sends the words, or the text of `--file <path>`, to the builder in its own conversation, and the next `run` builds the next round from the commit the branch is at now. A ticket that failed before its first build goes on at the step that failed. A waiting ticket at its last round is blocked with your words; a blocked one goes on past the last round. It is refused when a tracked file has a change that is not committed.
+`change` sends the words, or the text of `--file <path>`, to the builder in its own conversation, and the next `run` builds the next round from the commit the branch is at now. A ticket that failed before its first build goes on at the step that failed. It does so past the last round too: `rounds` limits how often agents review each other, not you. It is refused when a tracked file has a change that is not committed.
 
 While a run is going, an answer for a waiting ticket is saved and the run takes it up; for the others, wait until it has ended. An answer for a round that was already answered is refused and changes nothing. Your answer is kept in the review folder's `result.json`, as an agent's is.
 
@@ -188,7 +188,7 @@ Git hooks of the repository are off here, as in all of the agent's git, so what 
 The steps are:
 
 1. **Ready?** The ticket must be `done` (approved), the branch where it was approved, and the worktree clean. Otherwise it refuses and says which.
-2. **On top of the base.** It fetches the remote and rebases the branch in its worktree. At a conflict it aborts the rebase, leaves the branch as it was, names the files, and stops with commands you can use.
+2. **On top of the base.** It fetches the remote and rebases the branch in its worktree. The commits of several rounds become one, with the message of the first. At a conflict it aborts the rebase, leaves the branch as it was, names the files, and stops with commands you can use.
 3. **Checks.** It runs `## Done when`, then `## Before landing`, in the worktree. At a red check it stops, shows the command and the end of its output, and pushes nothing.
 4. **Nothing moved.** It checks that the commit is the one checked and the worktree is clean, then fetches again. When the base moved it goes back to step 2, at most three times.
 5. **Push.** It pushes exactly the checked commit to the branch of the base, never with force. When the push is refused because the base moved, it goes back to step 2 within the same three times.

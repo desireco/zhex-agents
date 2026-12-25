@@ -87,9 +87,14 @@ word ask(state: State, question: String, choices: List<String> = [], data: Strin
     Step(state: state, result: question, status: "asking", choices: choices, data: data)
 
 ## Wait for something outside, such as `watch.path`. The step is called again
-## with what is new in `context.seen`. No model is asked meanwhile.
-word until(state: State, what: watch.Watch, data: String = "") -> Step
-    Step(state: state, result: "waits " + watch.shown(what), status: "watching", watch: json.encode(what) try, data: data)
+## with what is new in `context.seen`. No model is asked meanwhile. `words` tell
+## the owner what it waits for, when the watch does not say it well.
+word until(state: State, what: watch.Watch, data: String = "", words: String = "") -> Step
+    let shown = if words == ""
+        "waits " + watch.shown(what)
+    else
+        words
+    Step(state: state, result: shown, status: "watching", watch: json.encode(what) try, data: data)
 
 ## Save the work so far and go on with the next phase of the same item. The
 ## step is called again with both in `context.phase` and `context.data`.

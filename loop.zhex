@@ -21,7 +21,7 @@ type Outcome = record
     status: String
     reason: String = ""
 
-const _reply-limit = 2000
+const _reply-limit = 20_000
 
 const _report = "When you stop, end your reply with one line that says how the task stands. Write `done` if every part of it is finished. Write `blocked: ` and the reason if you cannot go on without the owner. If work remains that you can do, write `continue`."
 

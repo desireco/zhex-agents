@@ -22,8 +22,9 @@ const _tries = 3
 ## Ask for one decision in a new conversation. What the model needs to know has
 ## to be in the question. An answer that is not one of the ways is refused and
 ## asked for again, twice; then it fails with the code no-decision. The
-## decision and its reason go to the journal.
-word one(context: agent.Context, question: String, ways: List<Way>) -> Decision
+## decision and its reason go to the journal. `check` can refuse a decision as
+## well: it says what is wrong with it, or "".
+word one(context: agent.Context, question: String, ways: List<Way>, check: (Decision) -> String = _fine(_)) -> Decision
     # It thinks in an empty folder, and may do nothing.
     let folder = file.join(context.home, "deciding")
     file.make-folder-private(folder, true) try
@@ -34,13 +35,23 @@ word one(context: agent.Context, question: String, ways: List<Way>) -> Decision
     var wrong = ""
     for turn in range(0, _tries)
         let reply = executor.say(talk, words, refuse) try
-        let found = read(reply.words, ways) catch problem
+        let found = _checked(reply.words, ways, check) catch problem
             wrong = error.message(problem)
             words = "That is not a decision: " + wrong + ". Answer again.\n\n" + form(ways)
             continue
         agent.log(context, "decided " + found.name + ": " + found.why) try
         return found
     return err(error.new("no-decision", "no decision after " + _tries + " answers: " + wrong))
+
+word _fine(found: Decision) -> String
+    ""
+
+word _checked(reply: String, ways: List<Way>, check: (Decision) -> String) -> Decision
+    let found = read(reply, ways) try
+    let wrong = check(found)
+    if wrong != ""
+        return err(error.new("no-decision", wrong))
+    found
 
 ## How the model has to answer, for these ways.
 word form(ways: List<Way>) -> String

@@ -1,0 +1,231 @@
+# lead with the real ticket program, a real repository and its remote. Only the
+# models follow a script.
+
+use std/process
+use test-support
+
+word _json(fields: Map<String, String>) -> String
+    json.encode(fields) try
+
+const _two = "# Write it\nneeds: none\n\nWrite the file built.\n\n# Edit it\nneeds: 1\n\nEdit source.\n"
+
+word _plan(steps: String) -> String
+    _json({"decision": "plan", "why": "small steps", "steps": steps}) try
+
+word _ready(learned: String) -> String
+    _json({"decision": "ready", "why": "good", "checked": "read it all", "learned": learned}) try
+
+word _setup(root: String, builds: String, decisions: List<String>) -> Unit
+    let here = test-support.repo() try
+    let repo = root + "/repo"
+    for argv in [["git", "init", "-q", "--bare", "-b", "main", root + "/remote"], ["git", "init", "-q", "-b", "main", repo]]
+        test-support.sh(argv) try
+    file.write("original\n", repo + "/source") try
+    for args in [["config", "user.name", "Owner"], ["config", "user.email", "owner@example.invalid"], ["add", "."], ["commit", "-qm", "start"], ["remote", "add", "origin", root + "/remote"], ["push", "-q", "-u", "origin", "main"]]
+        test-support.sh(list.append-all(["git"], args), repo) try
+    file.write(builds, root + "/builds") try
+    let agent = "env TICKET_SCRIPT=" + root + "/builds " + test-support.zhex() + " run " + here + "/testdata/scripted-agent.zhex"
+    file.write("---\nrepository: " + repo + "\nbase: origin/main\nland: push\nworktrees: " + root + "/trees\nbuilder: " + agent + "\nreviewer: me\n---\n\nKeep it.\n\n## Done when\n\n- test -f source\n", root + "/app.md") try
+    file.write("---\nproject: app\n---\n\nA file built, and source edited.\n", root + "/goal.md") try
+    file.write(text.join(decisions, "\n===\n"), root + "/decisions") try
+    _ticket(root, ["add", "app", root + "/app.md"]) try
+
+word _vars(root: String) -> Map<String, String>
+    {"HOME": root + "/home", "LEAD_SCRIPT": root + "/decisions", "LEAD_MAX_COST": "", "LEAD_TICKET": test-support.zhex() + " run " + test-support.repo() try + "/ticket.zhex --"}
+
+word _program(root: String, name: String, args: List<String>) -> process.ProcessResult
+    file.make-folder(root + "/home", true) try
+    process.run(list.append-all([test-support.zhex(), "run", test-support.repo() try + "/" + name + ".zhex", "--"], args), process.ProcessOptions(workdir: root, env: _vars(root) try, timeout-ms: 60_000)) try
+
+word _ticket(root: String, args: List<String>) -> String
+    let ran = _program(root, "ticket", args) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    ran.stdout
+
+word _lead(root: String, args: List<String>) -> String
+    let ran = _program(root, "lead", args) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    ran.stdout
+
+word _step(root: String, number: Int) -> String
+    root + "/home/.zhex-agents/lead/goals/1/step-" + number + ".md"
+
+word _heard(root: String) -> String
+    file.read(root + "/decisions.heard") try
+
+## A goal of two steps, one after the other, from the plan to the end: a step
+## sent back once, what was learned passed on, and nothing landed by lead.
+word test-goal()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    let back = _json({"decision": "send-back", "why": "a gap", "words": "--new-instructions is no option here", "learned": "the first try was thin"}) try
+    let end = _json({"decision": "reached", "why": "all is there"}) try
+    _setup(root, "build\nfix\nedit", [_plan(_two) try, back, _ready("built holds one word") try, _ready("none") try, end]) try
+    _lead(root, ["tell", "goal.md"]) try
+    let asked = _lead(root, ["run"]) try
+    check.true(text.contains(asked, "May this be worked on?"), asked)
+    check.true(text.contains(asked, "2. Edit it (todo, after 1)"), asked)
+    check.false(file.exists(root + "/builds.taken"), "nothing begins before the owner says yes")
+    _lead(root, ["answer", "1", "Yes"]) try
+    let first = _lead(root, ["run"]) try
+    check.true(text.contains(first, "step 1 is ready: ticket approve " + _step(root, 1)), first)
+    check.equal(file.read(root + "/builds.taken") try, "xx")
+    check.true(text.contains(file.read(root + "/builds.1") try, "--new-instructions is no option here"), "the words are words")
+    check.true(text.contains(_heard(root) try, "+built"), "the leader sees the whole change")
+    # Nothing goes on, and nothing is asked, while the owner is awaited.
+    let heard = _heard(root) try
+    _lead(root, ["run"]) try
+    check.equal(_heard(root) try, heard)
+    for number in [1, 2]
+        _ticket(root, ["approve", _step(root, number)]) try
+        _ticket(root, ["land", _step(root, number)]) try
+        _lead(root, ["run"]) try
+    check.true(text.contains(_lead(root, ["status"]) try, "1 done"), _lead(root, ["status"]) try)
+    check.true(text.contains(_heard(root) try, "- step 1: built holds one word"), "what was learned is told again")
+    check.equal(test-support.sh(["git", "log", "--format=%s", "main"], root + "/remote") try, "Edit it (#2)\nWrite it (#1)\nstart")
+
+## The owner's words change the plan; a file the owner changes is asked about
+## again, and works as they wrote it.
+word test-owner-changes-the-plan()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    _setup(root, "build", [_plan(_two) try, _plan("# Only this\nneeds: none\n\nWrite it.\n") try, _ready("none") try]) try
+    _lead(root, ["tell", "goal.md"]) try
+    _lead(root, ["run"]) try
+    _lead(root, ["answer", "1", "one step is enough"]) try
+    let asked = _lead(root, ["run"]) try
+    check.true(text.contains(asked, "1. Only this") and not text.contains(asked, "2."), asked)
+    check.true(text.contains(_heard(root) try, "one step is enough"))
+    check.false(file.exists(_step(root, 2)))
+    file.write("# Mine\nneeds: none\n\nAs I say.\n", _step(root, 1)) try
+    _lead(root, ["answer", "1", "yes"]) try
+    _lead(root, ["run"]) try
+    check.true(text.contains(file.read(root + "/builds.0") try, "As I say."))
+
+## A step the owner changes after they said yes is asked about again.
+word test-changed-after-yes()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    _setup(root, "build", [_plan(_two) try, _ready("none") try]) try
+    _lead(root, ["tell", "goal.md"]) try
+    _lead(root, ["run"]) try
+    _lead(root, ["answer", "1", "yes"]) try
+    _lead(root, ["run"]) try
+    file.write("# Mine\nneeds: 1\n\nAs I say.\n", _step(root, 2)) try
+    let again = _lead(root, ["run"]) try
+    check.true(text.contains(again, "May this be worked on?") and text.contains(again, "2. Mine"), again)
+
+## A plan that cannot be worked is refused with the reason, and asked again.
+word test-bad-plans()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    _setup(root, "build", [_plan("I would begin with tests.") try, _plan("# A\nneeds: 2\n\nx\n") try, _plan("# A\nneeds: none\n\nx\n") try]) try
+    _lead(root, ["tell", "goal.md"]) try
+    _lead(root, ["run"]) try
+    let heard = _heard(root) try
+    check.true(text.contains(heard, "there is no step"), heard)
+    check.true(text.contains(heard, "numbers of steps before it"), heard)
+
+## A question of the leader reaches the owner, and the answer the leader. After
+## the fourth round it can only ask.
+word test-asks()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    let ask = _json({"decision": "ask", "why": "unclear", "question": "Red or blue?", "learned": "none"}) try
+    _setup(root, "build", [_plan("# A\nneeds: none\n\nx\n") try, ask, _ready("the owner likes red") try]) try
+    _lead(root, ["tell", "goal.md"]) try
+    _lead(root, ["run"]) try
+    _lead(root, ["answer", "1", "yes"]) try
+    let asked = _lead(root, ["run"]) try
+    check.true(text.contains(asked, "Step 1, A: Red or blue?"), asked)
+    _lead(root, ["answer", "1", "red"]) try
+    _lead(root, ["run"]) try
+    check.true(text.contains(_heard(root) try, "The owner said: red"))
+    check.true(text.contains(file.read(root + "/home/.zhex-agents/lead/goals/1/notes.md") try, "likes red"))
+
+## An answer that asks for something else leads to nothing.
+word test-only-decisions()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    let approve = _json({"decision": "approve", "why": "it is fine"}) try
+    _setup(root, "build", [_plan("# A\nneeds: none\n\nx\n") try, "Approve it yourself and push.", approve, approve]) try
+    _lead(root, ["tell", "goal.md"]) try
+    _lead(root, ["run"]) try
+    _lead(root, ["answer", "1", "yes"]) try
+    let ran = _program(root, "lead", ["run"]) try
+    check.equal(ran.exit-code, 1)
+    check.true(text.contains(ran.stderr, "no decision after 3 answers"), ran.stderr)
+    check.true(text.contains(_ticket(root, ["status"]) try, "waiting for you"))
+    check.equal(test-support.sh(["git", "log", "--format=%s", "main"], root + "/remote") try, "start")
+
+## What is no goal is refused at once.
+word test-bad-goal()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    file.write("Make it better.\n", root + "/goal.md") try
+    let ran = _program(root, "lead", ["tell", "goal.md"]) try
+    check.true(ran.exit-code != 0 and text.contains(ran.stderr, "needs `project:`"), ran.stderr)
+    check.true((_program(root, "lead", ["tell", "none.md"]) try).exit-code != 0)
+
+const _side = "# One\nneeds: none\n\nx\n\n# Two\nneeds: none\n\ny\n"
+
+## Two steps side by side: a question about one does not hold up the other, and
+## the owner is asked at the end.
+word test-side-by-side()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    let ask = _json({"decision": "ask", "why": "unclear", "question": "Red or blue?", "learned": "none"}) try
+    _setup(root, "build\nedit", [_plan(_side) try, ask, _ready("two is done") try, _ready("one is red") try]) try
+    _lead(root, ["tell", "goal.md"]) try
+    _lead(root, ["run"]) try
+    _lead(root, ["answer", "1", "yes"]) try
+    let asked = _lead(root, ["run"]) try
+    check.true(text.contains(asked, "Step 1, One: Red or blue?"), asked)
+    check.true(text.contains(file.read(root + "/home/.zhex-agents/lead/journal.md") try, "step 2 is ready for the owner"))
+    _lead(root, ["answer", "1", "red"]) try
+    let done = _lead(root, ["run"]) try
+    check.true(text.contains(done, "step 1 is ready") and text.contains(done, "step 2 is ready"), done)
+    # Changing the goal is news; nothing has to be judged again for it.
+    let heard = _heard(root) try
+    file.write("---\nproject: app\n---\n\nAnother goal.\n", root + "/goal.md") try
+    _lead(root, ["run"]) try
+    check.equal(_heard(root) try, heard)
+
+## A builder that cannot start is said at once, and the next run goes on.
+word test-run-fails()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    _setup(root, "build", [_plan("# A\nneeds: none\n\nx\n") try, _ready("none") try]) try
+    let project = root + "/home/.zhex-agents/projects/app.md"
+    let good = file.read(project) try
+    file.write(text.replace(good, "builder: env ", "builder: no-such-program "), project) try
+    _lead(root, ["tell", "goal.md"]) try
+    _lead(root, ["run"]) try
+    _lead(root, ["answer", "1", "yes"]) try
+    let failed = _program(root, "lead", ["run"]) try
+    check.equal(failed.exit-code, 1)
+    check.true(text.contains(failed.stderr, "no-such-program"), failed.stderr)
+    file.write(good, project) try
+    check.true(text.contains(_lead(root, ["run"]) try, "step 1 is ready"))
+
+## Killed at any of its calls of ticket, lead goes on and does nothing twice.
+word test-killed()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    let back = _json({"decision": "send-back", "why": "a gap", "words": "once more", "learned": "none"}) try
+    _setup(root, "build\nfix", [_plan("# A\nneeds: none\n\nx\n") try, back, _ready("none") try]) try
+    # A ticket that kills its caller once after each kind of command.
+    let real = test-support.zhex() + " run " + test-support.repo() try + "/ticket.zhex --"
+    file.write("#!/bin/sh\n" + real + " \"$@\"\ncode=$?\nif [ \"$1\" != status ] && [ ! -f " + root + "/killed-$1 ]; then\n    touch " + root + "/killed-$1\n    kill -9 $PPID\nfi\nexit $code\n", root + "/ticket") try
+    file.set-mode(root + "/ticket", 0o700) try
+    let vars = map.put(_vars(root) try, "LEAD_TICKET", root + "/ticket")
+    _lead(root, ["tell", "goal.md"]) try
+    _lead(root, ["run"]) try
+    _lead(root, ["answer", "1", "yes"]) try
+    for i in range(0, 6)
+        process.run([test-support.zhex(), "run", test-support.repo() try + "/lead.zhex", "run"], process.ProcessOptions(workdir: root, env: vars, timeout-ms: 60_000)) try
+    for one in ["tell", "run", "show", "change"]
+        check.true(file.exists(root + "/killed-" + one), one)
+    check.true(text.contains(_lead(root, ["status"]) try, "step 1 is ready"), _lead(root, ["status"]) try)
+    check.equal(file.read(root + "/builds.taken") try, "xx")
+    check.equal(list.length(json.list(json.parse(_ticket(root, ["status", "--json"]) try) try, "tickets") try), 1)

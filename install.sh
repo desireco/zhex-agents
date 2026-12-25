@@ -1,6 +1,6 @@
 #!/bin/sh
-# Build ticket.zhex as one native program and move it into ~/.local/bin or the
-# folder given as the first argument.
+# Build ticket.zhex and lead.zhex as native programs and move them into
+# ~/.local/bin or the folder given as the first argument.
 set -eu
 
 if [ "$#" -gt 1 ]; then
@@ -16,6 +16,10 @@ mkdir -p "$target"
 tmp=$(mktemp -d "$target/.ticket-install.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 
-"$zhex" compile --target=native -o "$tmp/ticket" "$here/ticket.zhex"
-chmod 755 "$tmp/ticket/ticket"
-mv "$tmp/ticket/ticket" "$target/ticket"
+for name in ticket lead; do
+    "$zhex" compile --target=native -o "$tmp/$name" "$here/$name.zhex"
+    chmod 755 "$tmp/$name/$name"
+done
+for name in ticket lead; do
+    mv "$tmp/$name/$name" "$target/$name"
+done

@@ -577,8 +577,10 @@ word test-owner-mends-red-check()
     let out = _call(root, ["land", "12"]) try
     check.true(text.contains(out, "landed"), out)
     let doc = _land-doc(root) try
-    check.equal(json.text(doc, "landed") try, head)
-    check.equal(_remote-head(root) try, head)
+    # What landed is what was approved, as one commit.
+    let landed = json.text(doc, "landed") try
+    check.equal(test-support.sh(["git", "diff", head, landed], root + "/repo") try, "")
+    check.equal(test-support.sh(["git", "rev-list", "--count", base + ".." + landed], root + "/repo") try, "1")
     check.true(file.exists(root + "/closed"))
 
 ## The owner resolves a conflict by hand and commits; approve takes that commit

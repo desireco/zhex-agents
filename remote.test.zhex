@@ -451,7 +451,7 @@ word test-long-state-with-busy-log()
     check.equal(test-support.field(path, "status") try, "review")
     check.equal(test-support.field(path, "attempts") try, "1")
     let saved = task.parse(file.read(path) try) try
-    check.equal(text.length(saved.reply), 2000)
+    check.equal(text.length(saved.reply), 20_000)
     check.true(text.index-of(saved.reply, "aaa") >= 0)
     wait-no-processes(root, 20000) try
 

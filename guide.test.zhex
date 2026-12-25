@@ -229,7 +229,7 @@ word test-status-json()
     check.equal(json.text(one, "title") try, "Greet people")
     check.equal(json.text(one, "since") try, since)
     let _when = instant.parse(json.text(one, "since") try) try
-    check.not-equal(json.text(one, "elapsed") try, "")
+    check.equal(json.text(one, "words") try, "12")
     # No state yet and a damaged state still answer.
     let empty = root + "/empty"
     file.make-folder(empty, true) try

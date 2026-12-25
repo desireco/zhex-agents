@@ -262,6 +262,17 @@ word _ready(p: project.Project, home: String, item: agent.Item, at: Land, tree: 
         return _stop(base-at, "ready", "worktree is not clean: " + text.join(bad, ", "))
     Land(phase: "rebase", step: "", reason: "", commit: progress.start, onto: tree.base, landed: at.landed, moves: at.moves, files: at.files, made: at.made)
 
+# A ticket is one commit on the base, however many rounds it took. It keeps the
+# message of its first commit.
+word _one-commit(tree: checkout.Tree, target: String) -> Unit
+    let commits = text.split(checkout.git-output(tree.folder, ["rev-list", "--reverse", target + "..HEAD"]) try, "\n")
+    if list.length(commits) < 2
+        return
+    # The new commit is whole before the branch moves to it.
+    let message = checkout.git-output(tree.folder, ["log", "-1", "--format=%B", commits[0]]) try
+    let one = checkout.git-output(tree.folder, ["commit-tree", "--no-gpg-sign", "-p", target, "-F", "-", "HEAD^{tree}"], message + "\n") try
+    checkout.git-output(tree.folder, ["reset", "-q", "--soft", one]) try
+
 word _rebase(p: project.Project, home: String, item: agent.Item, at: Land, tree: checkout.Tree) -> Land
     let remote = _remote(p) try
     _fetch(p, remote) try
@@ -282,8 +293,10 @@ word _rebase(p: project.Project, home: String, item: agent.Item, at: Land, tree:
         let merge = _merge-base(tree.repository, target, head) try
         let now-patch = _patch-id(tree.folder, merge, head) try
         if head == ref and saved == now-patch
-            _align(tree, home, item, head, merge) try
-            return Land(phase: "checks", step: "", reason: "", commit: head, onto: merge, landed: at.landed, moves: at.moves, files: at.files, made: at.made)
+            _one-commit(tree, merge) try
+            let one = checkout.git-output(tree.folder, ["rev-parse", "HEAD"]) try
+            _align(tree, home, item, one, merge) try
+            return Land(phase: "checks", step: "", reason: "", commit: one, onto: merge, landed: at.landed, moves: at.moves, files: at.files, made: at.made)
         return _stop(at, "rebase", "branch " + tree.branch + " is at " + short(ref) + ", not the saved commit " + short(at.commit) + _ways(tree, item))
     let before = head
     let rebased = checkout.run(tree.folder, ["rebase", target]) try
@@ -303,6 +316,7 @@ word _rebase(p: project.Project, home: String, item: agent.Item, at: Land, tree:
             return Land(phase: at.phase, step: "rebase", reason: "conflict in " + named + " while rebasing onto " + p.base + help, commit: at.commit, onto: at.onto, landed: at.landed, moves: at.moves, files: named, made: at.made)
         let said = text.trim(rebased.stderr + " " + rebased.stdout)
         return _stop(at, "rebase", "rebase onto " + p.base + " failed: " + said)
+    _one-commit(tree, target) try
     let head2 = checkout.git-output(tree.folder, ["rev-parse", "HEAD"]) try
     _align(tree, home, item, head2, target) try
     Land(phase: "checks", step: "", reason: "", commit: head2, onto: target, landed: at.landed, moves: at.moves, files: at.files, made: at.made)

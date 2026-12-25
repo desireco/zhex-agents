@@ -17,6 +17,7 @@ type Row = record
     elapsed: String = ""
     cost: String = ""
     title: String = ""
+    words: String = ""
     reason: String = ""
     since: String = ""
     order: Int = 0
@@ -361,6 +362,7 @@ word rows-at(home: String, name: String, all: Bool) -> List<Row>
             elapsed: elapsed,
             cost: _cost(home, item.id),
             title: _title(home, item),
+            words: item.words,
             reason: desc.reason,
             since: since,
             order: newest,
@@ -470,9 +472,9 @@ word _row-json(row: Row) -> Json
         "number": Json.Text(row.number),
         "state": Json.Text(row.state),
         "round": Json.Number(int.to-string(row.round)),
-        "elapsed": Json.Text(row.elapsed),
         "cost": _cost-json(row.cost),
         "title": Json.Text(row.title),
+        "words": Json.Text(row.words),
         "reason": Json.Text(row.reason),
         "since": _since-json(row.since)
     })

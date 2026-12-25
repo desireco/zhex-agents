@@ -90,7 +90,7 @@ word test-building()
     check.true(refused)
     let finished = job.run(context, item, work) try
     check.equal(finished.status, "review")
-    check.equal(text.length(finished.reply), 2000)
+    check.equal(text.length(finished.reply), 20_000)
     check.equal(file.read(root + "/work/loads") try, "x")
 
 ## A timed out turn can resume its scripted session and keep its worktree edit.
