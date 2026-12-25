@@ -302,12 +302,17 @@ word _results(calls: List<executor.ToolCall>, setup: endpoint.Setup, settings: S
         list.append(results, endpoint.Message(role: "tool", content: result, tool-call-id: call.id))
     ok(results)
 
-word _finish-answer(home: String, state: _Edit, reply: executor.Reply, meter: _Meter) -> executor.Reply
+word _finish-answer(home: String, state: _Edit, reply: executor.Reply, meter: _Meter, cost-before: Int) -> executor.Reply
     list.append(state.messages, _note(_meter-line(meter, reply.tokens)))
     _save-transcript(home, state.messages) try
     _save-last-good(home, state.messages) try
     _save-meter(home, meter) try
-    executor.Reply(reply.words, "done", reply.tokens, reply.cost)
+    # A turn can take many calls. Its cost is that of all of them.
+    let cost = if reply.cost == "" and meter.cost == cost-before
+        ""
+    else
+        dollars(meter.cost - cost-before)
+    executor.Reply(reply.words, "done", reply.tokens, cost)
 
 word _saved-turn(home: String, transcript: String, state: _Edit, meter: _Meter, context: Int) -> _Edit
     list.append(state.messages, _note(_meter-line(meter, context)))
@@ -330,6 +335,7 @@ word _say(kept: List<endpoint.Setup>, settings: Settings, home: String, work: St
     var meter = _load-meter(home) try
     let started = instant.now()
     let base-ms = meter.elapsed-ms
+    let cost-before = meter.cost
     let tools = _tools(work)
     let events = settings.events
     while true
@@ -355,7 +361,7 @@ word _say(kept: List<endpoint.Setup>, settings: Settings, home: String, work: St
             elapsed-ms: meter.elapsed-ms)
         if list.length(reply.tool-calls) == 0
             meter = _Meter(turn: meter.turn, tokens: meter.tokens, cost: meter.cost, elapsed-ms: base-ms + _elapsed(started))
-            let finished = _finish-answer(home, state, reply, meter) try
+            let finished = _finish-answer(home, state, reply, meter, cost-before) try
             events(executor.Event.Usage(reply.tokens, meter.tokens, format-cost(meter.cost), meter.elapsed-ms))
             return ok(finished)
         let results = _results(reply.tool-calls, setup, settings, home, work, meter.turn) try

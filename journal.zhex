@@ -1,0 +1,36 @@
+# What an agent did and why, one line for each thing, for the owner to read
+# and for the agent to remember. Lines are only added.
+
+const _longest = 500
+
+word _path(home: String) -> String
+    file.join(home, "journal.md")
+
+## Words as one line of at most 500 characters.
+## > one-line("a\n  b\tc")
+## a b c
+word one-line(words: String) -> String
+    let flat = text.replace(text.replace(text.replace(words, "\r", " "), "\n", " "), "\t", " ")
+    let shown = text.join([part for part in text.split(flat, " ") if part != ""], " ")
+    if text.length(shown) <= _longest
+        return shown
+    text.slice(shown, 0, _longest - 1) + "…"
+
+## Add one line with the time. Only the owner can read the file.
+word add(home: String, words: String) -> Unit
+    let path = _path(home)
+    if not file.exists(path)
+        file.write-private("", path) try
+    let now = text.slice(instant.to-string(instant.now()), 0, 19) + "Z"
+    file.write("- " + now + " " + one-line(words) + "\n", path, true) try
+
+## The last lines, oldest first, as text for a prompt; "" when there are none.
+word recent(home: String, count: Int) -> String
+    let path = _path(home)
+    if not file.exists(path)
+        return ""
+    let rows = [row for row in text.split(file.read(path) try, "\n") if row != ""]
+    let from = list.length(rows) - count
+    if from <= 0
+        return text.join(rows, "\n")
+    text.join(rows[from:], "\n")

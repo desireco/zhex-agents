@@ -4,7 +4,8 @@
 use executor
 
 ## A scripted executor. `replies` are used one after the other, over all of its
-## conversations; "fail: <words>" fails that turn. What it is told is added to
+## conversations; "fail: <words>" fails that turn, and "cost 0.10: <words>"
+## says what the turn cost. What it is told is added to
 ## `heard`. `events` receives each reply as text.
 word new(replies: List<String>, heard: List<String>, events: (executor.Event) -> Unit = executor.ignore(_)) -> executor.Executor
     let open = _open(replies, heard, events, _, _)
@@ -43,6 +44,11 @@ word _say(replies: List<String>, heard: List<String>, events: (executor.Event) -
     list.remove-at(replies, 0)
     if text.starts-with(next, "fail: ")
         return err(error.new("turn-failed", text.slice(next, 6)))
+    let colon = text.index-of(next, ": ")
+    if text.starts-with(next, "cost ") and colon > 0
+        let words = text.slice(next, colon + 2)
+        events(executor.Event.Text(words))
+        return ok(executor.Reply(words: words, cost: text.slice(next, 5, colon)))
     if next != ""
         events(executor.Event.Text(next))
     ok(executor.Reply(next))

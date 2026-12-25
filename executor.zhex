@@ -17,15 +17,17 @@ type ToolCall = record
     arguments: String = ""
 
 ## What came back from one turn. `ended` is "done" when the turn ended by
-## itself. `tokens` is 0 when the executor does not say. `cost` is the
-## service's own decimal text, or "" when it gives none. `tool-calls` holds
-## what the model asked to call, without running it.
+## itself. `tokens` is 0 when the executor does not say. `cost` is what this
+## turn cost, as decimal text, or "" when the executor does not say. One that
+## only knows the total of its whole session gives it as `session-cost`.
+## `tool-calls` holds what the model asked to call, without running it.
 type Reply = record
     words: String
     ended: String = "done"
     tokens: Int = 0
     cost: String = ""
     tool-calls: List<ToolCall> = []
+    session-cost: String = ""
 
 ## Something an executor reports while it works. `Text` is words as they
 ## arrive. `CommandStarted` names a command it began. `CommandEnded` gives the

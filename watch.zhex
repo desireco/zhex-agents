@@ -1,0 +1,103 @@
+# Something outside that an agent waits for: a time, a file or folder, or what
+# a command prints. Looking costs no model.
+
+use std/process
+
+## What to look at, how often, and what was there when the watch was made.
+type Watch = record
+    kind: String
+    target: List<String>
+    folder: String = "."
+    every-ms: Int = 60_000
+    last: String = ""
+
+const _hash-up-to = 65_536
+
+## Wait until a time.
+word until(when: Instant) -> Watch
+    Watch(kind: "time", target: [instant.to-string(when)], every-ms: 1000)
+
+## Wait for a length of time from now.
+word after(length: Duration) -> Watch
+    until(instant.add-duration(instant.now(), length))
+
+## Wait until a file changes, or a file directly in a folder is added, removed
+## or changed. Make the watch before reading them, so that nothing that comes
+## in between is missed.
+word path(path: String, every-ms: Int = 60_000) -> Watch
+    Watch(kind: "path", target: [path], every-ms: every-ms, last: _files(path))
+
+## Wait until a command prints something else, or ends otherwise. The parts are
+## the program and its arguments; no shell reads them.
+word command(argv: List<String>, folder: String = ".", every-ms: Int = 60_000) -> Watch
+    Watch(kind: "command", target: argv, folder: folder, every-ms: every-ms, last: _printed(argv, folder) try)
+
+word _hash(path: String) -> String
+    if file.size(path) try > _hash-up-to
+        return ""
+    encoding.hex-encode(hash.sha256(file.read-bytes(path) try))
+
+# One line for each file: its name, its size, and its contents when small.
+word _files(path: String) -> String
+    if not file.exists(path)
+        return "missing"
+    let names = file.list(path) catch
+        return _mark(path, file.base(path))
+    text.join([_mark(file.join(path, name), name) for name in names], "\n")
+
+# A file can go away while it is looked at, and a folder has no contents.
+word _mark(path: String, name: String) -> String
+    let size = file.size(path) catch
+        return name + "\tgone"
+    let sum = _hash(path) catch ""
+    name + "\t" + size + "\t" + sum
+
+word _printed(argv: List<String>, folder: String) -> String
+    let ran = process.run(argv, process.ProcessOptions(workdir: folder, timeout-ms: 60_000, max-bytes: 1_000_000)) try
+    "exit " + ran.exit-code + "\n" + ran.stdout
+
+word _changed(before: String, now: String) -> String
+    let old = text.split(before, "\n")
+    let new = text.split(now, "\n")
+    let names: List<String> = []
+    for row in list.append-all([row for row in new if not list.contains(old, row)], [row for row in old if not list.contains(new, row)])
+        let name = text.split(row, "\t")[0]
+        if name != "" and not list.contains(names, name)
+            list.append(names, name)
+    text.join(names, "\n")
+
+## Look once. The answer is what is new, when there is something, and never "":
+## the time that has come, the names of the files, or what the command printed. A look that fails
+## is news too, so that nobody waits for ever.
+word look(w: Watch) -> Option<String>
+    if w.kind == "time"
+        let when = instant.parse(w.target[0]) catch problem
+            return Option.Some("cannot look: " + error.message(problem))
+        if duration.to-milliseconds(duration.between(instant.now(), when)) > 0
+            return Option.None
+        return Option.Some(w.target[0])
+    let now = _now(w) catch problem
+        return Option.Some("cannot look: " + error.message(problem))
+    if now == w.last
+        return Option.None
+    if w.kind == "path"
+        return Option.Some(_changed(w.last, now))
+    let at = text.index-of(now, "\n")
+    let printed = text.slice(now, at + 1)
+    if text.trim(printed) == ""
+        return Option.Some(text.slice(now, 0, at) + ", nothing printed")
+    Option.Some(printed)
+
+word _now(w: Watch) -> String
+    if w.kind == "path"
+        return _files(w.target[0])
+    _printed(w.target, w.folder) try
+
+## What is waited for, in words.
+word shown(w: Watch) -> String
+    if w.kind == "time"
+        "until " + w.target[0]
+    elif w.kind == "path"
+        "for a change in " + w.target[0]
+    else
+        "for news from " + text.join(w.target, " ")

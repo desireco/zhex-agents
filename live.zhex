@@ -67,7 +67,7 @@ word _say(client: acp.Client, session: String, timeout-ms: Int, events: (executo
     let tokens = _tokens(result.usage)
     let elapsed = duration.to-milliseconds(duration.between(watch.started, instant.now()))
     events(executor.Event.Usage(tokens, tokens, watch.last-cost[0], elapsed))
-    ok(executor.Reply(_tidy(buffer.to-text(watch.reply) try), "done", tokens))
+    ok(executor.Reply(words: _tidy(buffer.to-text(watch.reply) try), tokens: tokens, session-cost: watch.last-cost[0]))
 
 word _close(client: acp.Client, reason: String) -> Unit
     acp.close(client)

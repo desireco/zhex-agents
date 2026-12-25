@@ -1,0 +1,133 @@
+# One limit for everything an agent pays for, over all its conversations and
+# runs. What was used is kept in the agent's home.
+
+use executor
+use harness
+use whole
+
+## The most an agent may use; "" and 0 are no limit. Hours count the time in
+## turns, not the time it waits.
+type Limits = record
+    max-cost: String = ""
+    max-hours: Int = 0
+    max-turns: Int = 0
+
+## What was used. `sessions` holds the last total of each conversation whose
+## agent reports a total and not the cost of a turn.
+type Spent = record
+    cost: Int = 0
+    turns: Int = 0
+    ms: Int = 0
+    sessions: Map<String, Int> = {}
+
+word _path(home: String) -> String
+    file.join(home, "spent.json")
+
+## What the agent in this home has used so far.
+word spent(home: String) -> Spent
+    let path = _path(home)
+    if not file.exists(path)
+        return Spent()
+    json.decode(file.read(path) try, Spent()) catch problem
+        return err(error.new("budget", path + ": " + error.message(problem)))
+
+## What was used, in words.
+word shown(used: Spent) -> String
+    let cost = if used.cost == 0
+        "cost not reported"
+    else
+        harness.format-cost(used.cost)
+    cost + ", " + used.turns + " turns, " + used.ms / 60_000 + " min"
+
+## The limits, in words.
+word named(limits: Limits) -> String
+    let parts: List<String> = []
+    if limits.max-cost != ""
+        list.append(parts, "max-cost $" + limits.max-cost)
+    if limits.max-turns > 0
+        list.append(parts, "max-turns " + limits.max-turns)
+    if limits.max-hours > 0
+        list.append(parts, "max-hours " + limits.max-hours)
+    text.join(parts, ", ")
+
+## True when there is any limit.
+word any(limits: Limits) -> Bool
+    limits.max-cost != "" or limits.max-hours > 0 or limits.max-turns > 0
+
+# Why no other turn may start, or "".
+word _over(limits: Limits, used: Spent) -> String
+    if limits.max-cost != "" and used.cost >= harness.cost(limits.max-cost)
+        return "the agent has used " + harness.format-cost(used.cost) + " of its " + harness.format-cost(harness.cost(limits.max-cost))
+    if limits.max-turns > 0 and used.turns >= limits.max-turns
+        return "the agent has used its " + limits.max-turns + " turns"
+    if limits.max-hours > 0 and used.ms >= limits.max-hours * 3_600_000
+        return "the agent has used its " + limits.max-hours + " hours"
+    ""
+
+## The same executor, counted and stopped at the limits. A limit is looked at
+## between turns, so one turn can go past it.
+word over(who: executor.Executor, home: String, limits: Limits) -> executor.Executor
+    if limits.max-cost != "" and harness.cost(limits.max-cost) <= 0
+        return err(error.new("budget", "max-cost must be dollars above 0, such as 0.50, found \"" + limits.max-cost + "\""))
+    executor.Executor(who.name, who.edits-files, _open(who, home, limits, _, _))
+
+word _open(who: executor.Executor, home: String, limits: Limits, session: String, folder: String) -> Result<executor.Talk, Error>
+    let why = _over(limits, spent(home) try)
+    if why != ""
+        return err(error.new("limit-reached", why))
+    ok(guard(executor.open(who, session, folder) try, home, limits))
+
+## The same conversation, counted and stopped at the limits.
+word guard(talk: executor.Talk, home: String, limits: Limits) -> executor.Talk
+    executor.Talk(
+        session: talk.session,
+        say: _say(talk, home, limits, _, _),
+        close: talk.close,
+        choices: talk.choices,
+        choose: talk.choose,
+        ask-plan: talk.ask-plan)
+
+word _say(talk: executor.Talk, home: String, limits: Limits, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+    let why = _over(limits, spent(home) try)
+    if why != ""
+        return err(error.new("limit-reached", why))
+    let started = instant.now()
+    # A turn that failed was paid for as well: count it before passing it on.
+    let reply = executor.say(talk, words, answer) catch problem
+        _keep(home, talk, Option.None, started) try
+        return err(problem)
+    _keep(home, talk, Option.Some(reply), started) try
+    if reply.cost == "" and reply.session-cost == "" and limits.max-cost != ""
+        return err(error.new("limit-unknown", "this executor does not say what a turn costs, so max-cost cannot hold; use max-turns or max-hours"))
+    ok(reply)
+
+# Several conversations can end a turn at once, in one program or in two, so
+# what was used is read again under a lock.
+word _keep(home: String, talk: executor.Talk, reply: Option<executor.Reply>, started: Instant) -> Unit
+    let ms = duration.to-milliseconds(duration.between(started, instant.now()))
+    let lock = file.lock(_path(home) + ".lock", false, true) try
+    defer file.unlock(lock)
+    let before = spent(home) try
+    let cost = match reply
+        case Option.Some(said)
+            _cost(before, talk, said)
+        case Option.None
+            0
+    let now = Spent(cost: before.cost + cost, turns: before.turns + 1, ms: before.ms + ms, sessions: before.sessions)
+    whole.write(_path(home), json.encode(now) try) try
+
+word _cost(before: Spent, talk: executor.Talk, reply: executor.Reply) -> Int
+    if reply.session-cost == ""
+        if reply.cost == ""
+            return 0
+        return harness.cost(reply.cost)
+    let total = harness.cost(reply.session-cost)
+    let last = match before.sessions[talk.session]
+        case Option.Some(known)
+            known
+        case Option.None
+            0
+    map.put(before.sessions, talk.session, total)
+    if total >= last
+        return total - last
+    total

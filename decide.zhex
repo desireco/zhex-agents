@@ -1,0 +1,98 @@
+# One decision from a model: it picks one of a few ways, and nothing else in
+# its answer has any effect.
+
+use agent
+use executor
+
+## One thing the model may choose. `meaning` tells it when. `fields` are the
+## texts it has to give with it, each with what belongs in it.
+type Way = record
+    name: String
+    meaning: String
+    fields: Map<String, String> = {}
+
+## What was chosen, why, and the texts that came with it.
+type Decision = record
+    name: String
+    why: String
+    fields: Map<String, String>
+
+const _tries = 3
+
+## Ask for one decision in a new conversation. What the model needs to know has
+## to be in the question. An answer that is not one of the ways is refused and
+## asked for again, twice; then it fails with the code no-decision. The
+## decision and its reason go to the journal.
+word one(context: agent.Context, question: String, ways: List<Way>) -> Decision
+    # It thinks in an empty folder, and may do nothing.
+    let folder = file.join(context.home, "deciding")
+    file.make-folder-private(folder, true) try
+    let talk = executor.open(context.executor, "", folder) try
+    defer executor.close(talk)
+    let refuse = executor.choose("reject_once", _)
+    var words = question + "\n\n" + form(ways)
+    var wrong = ""
+    for turn in range(0, _tries)
+        let reply = executor.say(talk, words, refuse) try
+        let found = read(reply.words, ways) catch problem
+            wrong = error.message(problem)
+            words = "That is not a decision: " + wrong + ". Answer again.\n\n" + form(ways)
+            continue
+        agent.log(context, "decided " + found.name + ": " + found.why) try
+        return found
+    return err(error.new("no-decision", "no decision after " + _tries + " answers: " + wrong))
+
+## How the model has to answer, for these ways.
+word form(ways: List<Way>) -> String
+    let rows = ["Decide on exactly one of these:", ""]
+    for way in ways
+        list.append(rows, "- " + way.name + ": " + way.meaning)
+        for name, meaning in way.fields
+            list.append(rows, "  - with \"" + name + "\": " + meaning)
+    list.append-all(rows, ["", "Answer with one JSON object and nothing else, such as {\"decision\": \"NAME\", \"why\": \"ONE SENTENCE\"}, and with the fields of your decision as texts beside these two."])
+    text.join(rows, "\n")
+
+# A model often puts its object in a code block.
+word _bare(reply: String) -> String
+    let clean = text.trim(reply)
+    if not text.starts-with(clean, "```") or not text.ends-with(clean, "```")
+        return clean
+    let start = text.index-of(clean, "\n")
+    if start < 0
+        return clean
+    text.trim(text.slice(clean, start, text.length(clean) - 3))
+
+## Read an answer strictly as one of the ways: one object, the fields of that
+## way, each a text that says something, and no others.
+word read(reply: String, ways: List<Way>) -> Decision
+    let doc = json.parse(_bare(reply)) catch
+        return err(error.new("no-decision", "the answer is not one JSON object"))
+    let fields = match doc
+        case Json.Object(found)
+            found
+        case _
+            return err(error.new("no-decision", "the answer is not one JSON object"))
+    let name = json.text(doc, "decision") catch ""
+    let same = [way for way in ways if way.name == name]
+    if list.length(same) == 0
+        return err(error.new("no-decision", "\"" + name + "\" is none of " + text.join([way.name for way in ways], ", ")))
+    let given: Map<String, String> = {}
+    for wanted in list.append-all(["why"], map.keys(same[0].fields))
+        let value = text.trim(json.text(doc, wanted) catch "")
+        if value == ""
+            return err(error.new("no-decision", name + " needs the text \"" + wanted + "\""))
+        map.put(given, wanted, value)
+    for key in map.keys(fields)
+        if key != "decision" and not map.contains(given, key)
+            return err(error.new("no-decision", name + " takes no \"" + key + "\""))
+    let why = json.text(doc, "why") try
+    map.remove(given, "why")
+    Decision(name, why, given)
+
+## A text that came with the decision; "" when there is none.
+word field(found: Decision, name: String) -> String
+    match found.fields[name]
+        case Option.Some(value)
+            value
+        case Option.None
+            ""

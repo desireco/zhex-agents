@@ -413,3 +413,27 @@ word test-the-model-choice-can-be-switched-off()
     check.equal(list.length(acp.config-options(client, id)), 0)
     let result = acp.prompt(client, id, acp.text-prompt("hello"), acp.ignore-update(_), _refuse(_), acp.reject-reverse(_)) try
     check.equal(result.stop-reason, "end_turn")
+
+## The limit of an agent holds over all its served conversations, and its
+## journal and what it used are in its own home.
+word test-limits-over-conversations()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let client = start(root, text.join([
+        "use agent",
+        "use budget",
+        "use scripted",
+        "",
+        "word main()",
+        "    agent.start(agent.Agent(name: \"clerk\", executor: scripted.new([\"one\", \"two\"], []), limits: budget.Limits(max-turns: 1), choose-model: false))"
+    ], "\n")) try
+    defer acp.close(client)
+    let one = acp.new-session(client, root) try
+    acp.prompt(client, one, acp.text-prompt("hello"), acp.ignore-update(_), _refuse(_), acp.reject-reverse(_)) try
+    check.true(file.exists(root + "/home/spent.json"))
+    check.true(file.exists(root + "/home/journal.md"))
+    let two = acp.new-session(client, root) try
+    acp.prompt(client, two, acp.text-prompt("hello"), acp.ignore-update(_), _refuse(_), acp.reject-reverse(_)) catch problem
+        check.true(text.contains(error.message(problem), "has used its 1 turns"), error.message(problem))
+        return
+    check.fail("a second conversation went past the limit")

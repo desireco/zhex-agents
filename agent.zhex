@@ -1,10 +1,14 @@
+use budget
 use executor
 use guide
+use journal
+use mail
 use memory
 use skills
 use serve
 use whole
 use home
+use watch
 
 ## One request. A blocked item's result says why it stopped.
 type Item = record
@@ -13,6 +17,20 @@ type Item = record
     status: String = "next"
     result: String = ""
 
+## What an item keeps between its steps, by the item's number. `data` and
+## `phase` are the step's own. `question`, `choices` and `answer` belong to the
+## owner, and `asked` counts the questions. `watch` is what it waits for, and
+## `seen` what came of it.
+type More = record
+    data: String = ""
+    phase: String = ""
+    question: String = ""
+    choices: List<String> = []
+    asked: Int = 0
+    answer: String = ""
+    watch: String = ""
+    seen: String = ""
+
 ## The whole contents of state.json.
 type State = record
     version: Int = 2
@@ -20,8 +38,12 @@ type State = record
     notes: Map<String, String> = {}
     session: String = ""
     told: String = ""
+    more: Map<String, More> = {}
+    taken: List<String> = []
 
-## What a step needs besides the saved state and the item.
+## What a step needs besides the saved state and the item. `answer` is what the
+## owner said to `question`, `seen` what a watch saw, and `phase` and `data`
+## what the step before this one gave to `agent.next`; each is "" otherwise.
 type Context = record
     executor: executor.Executor
     instructions: String
@@ -31,12 +53,65 @@ type Context = record
     turn: Option<serve.Turn> = Option.None
     runner: List<String> = []
     remaining: Int = 1
+    question: String = ""
+    answer: String = ""
+    seen: String = ""
+    phase: String = ""
+    data: String = ""
+    limits: budget.Limits = budget.Limits()
+    books: String = ""
 
-## A completed step returns the changed state and a result for the item.
+## A completed step returns the changed state and a result for the item. The
+## other fields are filled in by `ask`, `until` and `next`.
 type Step = record
     state: State
     result: String
     status: String = "done"
+    choices: List<String> = []
+    watch: String = ""
+    phase: String = ""
+    data: String = ""
+
+## A command of the agent's own. `call` gets the words after its name and
+## returns the state. With `writes`, the state is locked and saved.
+type Action = record
+    name: String
+    usage: String
+    returns: String
+    call: (Context, State, List<String>) -> Result<State, Error>
+    writes: Bool = false
+    example: String = ""
+
+## Wait for the owner. The step is called again with what they say in
+## `context.answer`. With choices, nothing else is taken for an answer.
+word ask(state: State, question: String, choices: List<String> = [], data: String = "") -> Step
+    Step(state: state, result: question, status: "asking", choices: choices, data: data)
+
+## Wait for something outside, such as `watch.path`. The step is called again
+## with what is new in `context.seen`. No model is asked meanwhile.
+word until(state: State, what: watch.Watch, data: String = "") -> Step
+    Step(state: state, result: "waits " + watch.shown(what), status: "watching", watch: json.encode(what) try, data: data)
+
+## Save the work so far and go on with the next phase of the same item. The
+## step is called again with both in `context.phase` and `context.data`.
+word next(state: State, phase: String, data: String = "") -> Step
+    Step(state: state, result: phase, status: "next", phase: phase, data: data)
+
+## Add a line to the agent's journal.
+word log(context: Context, words: String) -> Unit
+    journal.add(_books(context), words) try
+
+# A served conversation has a home of its own inside the agent's; the journal
+# and what was used are the agent's.
+word _books(context: Context) -> String
+    if context.books == ""
+        context.home
+    else
+        context.books
+
+## The last lines of the journal, for a prompt.
+word recent(context: Context, count: Int = 20) -> String
+    journal.recent(_books(context), count) try
 
 ## An agent and the six events it handles. `choose-model` lets a client that
 ## serves the agent see and change its model and thinking level; false keeps
@@ -56,14 +131,18 @@ type Agent = record
     runner: List<String> = []
     choose-model: Bool = true
     guide: guide.Guide = guide.Guide()
+    limits: budget.Limits = budget.Limits()
+    commands: List<Action> = []
+    books: String = ""
 
 ## The commands every agent program takes.
 word commands() -> List<guide.Command>
     [
         guide.Command("init", "init", "{name} init", "Creates state.json if missing."),
         guide.Command("tell", "tell <words>", "{name} tell \"File the receipt\"", "Adds a next item with the words."),
-        guide.Command("run", "run [--step-limit <n>]", "{name} run --step-limit 5", "Runs next items up to the limit (20 by default), printing each result; under zhex run use -step-limit."),
-        guide.Command("status", "status [--json]", "{name} status --json", "Prints items and note names; --json prints version 1 data."),
+        guide.Command("run", "run [--step-limit <n>] [--stay]", "{name} run --stay", "Runs next items up to the limit (20 by default), printing each result; --stay goes on while an item waits; under zhex run use one dash."),
+        guide.Command("answer", "answer <item> <words>", "{name} answer 3 yes", "Answers a question an item waits with, also during a run; the next run goes on."),
+        guide.Command("status", "status [--json]", "{name} status --json", "Prints items, questions and note names; --json prints version 1 data."),
         guide.Command("serve", "serve", "{name} serve", "Speaks the Agent Client Protocol on stdin and stdout."),
         guide.Command("--llm", "--llm [config|serve|json|files]", "{name} --llm config", "Prints one guide page; under zhex run use llm.")
     ]
@@ -90,14 +169,18 @@ word exits() -> List<guide.Exit>
 
 word _guide-documents() -> List<guide.Doc>
     [
-        guide.Doc("status --json", "1", "prints", "version, items[{id, words, status, result}], notes[names]"),
-        guide.Doc("state.json", "2", "reads and writes", "version, items[{id, words, status, result}], notes{name: text}, session, told"),
+        guide.Doc("status --json", "1", "prints", "version, items[{id, words, status, result, question, choices}], notes[names]"),
+        guide.Doc("state.json", "2", "reads and writes", "version, items[{id, words, status, result}], notes{name: text}, session, told, more{id: what an item keeps}, taken"),
         guide.Doc("sessions/<id>/model.json", "none", "serve reads and writes", "session, model, thinking, note")
     ]
 
 word _guide-files(definition: Agent) -> List<guide.Place>
     [
         guide.Place("~/.zhex-agents/{name}/state.json", "items, notes and session", "written whole by the program; readable only by the owner"),
+        guide.Place("~/.zhex-agents/{name}/journal.md", "one line for everything that happened, with its reason", "program adds; read it to learn what was done"),
+        guide.Place("~/.zhex-agents/{name}/spent.json", "cost, turns and time used, when the agent has a limit", "program only"),
+        guide.Place("~/.zhex-agents/{name}/mail/, mail-new/", "tell and answer during a run, until it takes them up", "program only"),
+        guide.Place("~/.zhex-agents/{name}/deciding/", "an empty folder for a model that decides", "program only"),
         guide.Place("~/.zhex-agents/{name}/state.lock", "the run lock", "program only; status and --llm take no lock"),
         guide.Place("~/.zhex-agents/{name}/sessions/<id>/", "a served session's state.json and model.json", "program only; keep for the session")
     ]
@@ -119,7 +202,7 @@ word _guide-state(definition: Agent, given: String, hint: String) -> List<String
         return ["No state yet."]
     let path = home + "/state.json"
     if not file.exists(path)
-        return ["No state yet for " + definition.name + "."]
+        return list.append-all(["No state yet for " + definition.name + "."], _guide-limits(definition, home))
     let raw = file.read(path) catch problem
         return ["State unreadable at " + path + "."]
     let state = json.decode(raw, State()) catch problem
@@ -141,7 +224,19 @@ word _guide-state(definition: Agent, given: String, hint: String) -> List<String
         "Home: " + home,
         "Items: " + list.length(state.items) + " (" + next + " next, " + done + " done, " + blocked + " blocked, " + waiting + " waiting).",
         "Notes: " + list.length(map.keys(state.notes)) + "."
-    ]
+    ] |> list.append-all(_guide-limits(definition, home))
+
+word _guide-limits(definition: Agent, home: String) -> List<String>
+    if not budget.any(definition.limits)
+        return []
+    let used = budget.spent(home) catch budget.Spent()
+    ["Limits over all runs and conversations: " + budget.named(definition.limits) + "; used " + budget.shown(used) + ". At a limit the command ends with limit-reached and the item stays; only the owner raises it."]
+
+word _example(action: Action) -> String
+    if action.example == ""
+        "{name} " + action.usage
+    else
+        action.example
 
 word _effective-guide(definition: Agent, home: String) -> guide.Guide
     let g = definition.guide
@@ -152,7 +247,9 @@ word _effective-guide(definition: Agent, home: String) -> guide.Guide
     let picks = if list.length(g.commands) == 0
         commands()
     else
-        g.commands
+        [one for one in g.commands]
+    for action in definition.commands
+        list.append(picks, guide.Command(action.name, action.usage, _example(action), action.returns))
     let settings = list.append-all(g.settings, list.append-all(options(), environment()))
     let all-settings = list.append-all(settings, serve.settings())
     let all-exits = if list.length(g.exits) == 0
@@ -221,9 +318,18 @@ word converse(context: Context, state: State, item: Item) -> Result<Step, Error>
 word _given(context: Context) -> Option<executor.Talk>
     match context.turn
         case Option.Some(turn)
-            turn.talk
+            _guarded(context, turn.talk)
         case Option.None
             Option.None
+
+word _guarded(context: Context, given: Option<executor.Talk>) -> Option<executor.Talk>
+    match given
+        case Option.Some(talk)
+            if budget.any(context.limits)
+                return Option.Some(budget.guard(talk, _books(context), context.limits))
+            given
+        case Option.None
+            given
 
 word _converse-open(context: Context, state: State, item: Item, folder: String, choose: (executor.Question) -> String) -> Step
     let talk = executor.open(context.executor, state.session, folder) try
@@ -246,7 +352,7 @@ word _converse(talk: executor.Talk, context: Context, state: State, item: Item, 
         else
             memory.recall(state.notes, answer.name)
         answer = _ask(talk, choose, state, extra) try
-    let after = State(state.version, state.items, state.notes, talk.session, memory.fingerprint(state.notes) try)
+    let after = State(version: state.version, items: state.items, notes: state.notes, session: talk.session, told: memory.fingerprint(state.notes) try, more: state.more, taken: state.taken)
     Step(after, answer.result)
 
 word _ask(talk: executor.Talk, choose: (executor.Question) -> String, state: State, words: String) -> memory.Answer
@@ -287,13 +393,25 @@ word _load(definition: Agent, home: String) -> State
         return upgraded
     # List elements have no decoder defaults. Require every saved field.
     let none: List<State> = []
-    let states = json.decode("[" + raw + "]", none) catch problem
+    let states = json.decode("[" + _filled(parsed) try + "]", none) catch problem
         return err(error.new("state-invalid", path + ": " + error.message(problem)))
     if list.length(states) != 1
         return err(error.new("state-invalid", path + ": expected one state"))
     _validate(states[0]) catch problem
         return err(error.new("state-invalid", path + ": " + error.message(problem)))
     states[0]
+
+# Files from before items kept more than their words.
+word _filled(parsed: Json) -> String
+    match parsed
+        case Json.Object(fields)
+            if not map.contains(fields, "more")
+                map.put(fields, "more", Json.Object({}))
+            if not map.contains(fields, "taken")
+                map.put(fields, "taken", Json.List([]))
+        case _
+            pass
+    json.encode(parsed) try
 
 type _Old = record
     version: Int
@@ -330,19 +448,165 @@ word _next(state: State) -> Int
             return at
     -1
 
+word _more(state: State, id: Int) -> More
+    match state.more[int.to-string(id)]
+        case Option.Some(kept)
+            kept
+        case Option.None
+            More()
+
+# What the item keeps after this step. Data the step does not mention stays.
+word _kept(answer: Step, before: More) -> More
+    let data = if answer.data == ""
+        before.data
+    else
+        answer.data
+    let phase = if answer.phase == ""
+        before.phase
+    else
+        answer.phase
+    if answer.status == "asking"
+        return More(data: data, phase: phase, question: answer.result, choices: answer.choices, asked: before.asked + 1)
+    More(data: data, phase: phase, asked: before.asked, watch: answer.watch)
+
 # A step can change notes or add work. Find the original item by id.
 word _finish(answer: Step, item: Item) -> Item
-    if answer.status == "waiting"
-        pass
-    elif answer.status != "done" and (answer.status != "blocked" or text.trim(answer.result) == "")
+    let status = if answer.status == "asking" or answer.status == "watching"
+        "waiting"
+    else
+        answer.status
+    if text.trim(answer.result) == "" and list.contains(["blocked", "asking", "next"], answer.status)
+        return err(error.new("step-invalid", "a step that is " + answer.status + " must say something"))
+    if not list.contains(["done", "blocked", "waiting", "next"], status)
         return err(error.new("step-invalid", "expected done, waiting or blocked with a reason"))
     let items = answer.state.items
     for at in range(0, list.length(items))
         if items[at].id == item.id
-            let finished = Item(item.id, item.words, answer.status, answer.result)
+            let finished = Item(item.id, item.words, status, answer.result)
             items[at] = finished
+            let key = int.to-string(item.id)
+            if list.contains(["asking", "watching", "next"], answer.status)
+                map.put(answer.state.more, key, _kept(answer, _more(answer.state, item.id)))
+            elif status != "waiting"
+                map.remove(answer.state.more, key)
             return finished
     return err(error.new("step-invalid", "step lost item " + item.id))
+
+word _choices(choices: List<String>) -> String
+    if list.length(choices) == 0
+        return ""
+    " (" + text.join(choices, ", ") + ")"
+
+# Give an item its answer. The words say why it cannot have it, or "".
+word _answer(state: State, id: Int, words: String, asked: Int = 0) -> String
+    let kept = _more(state, id)
+    let open = [item for item in state.items if item.id == id and item.status == "waiting"]
+    if list.length(open) == 0 or kept.question == "" or (asked > 0 and asked != kept.asked)
+        return "item " + id + " has no such question"
+    var said = text.trim(words)
+    if said == ""
+        return "say something"
+    if list.length(kept.choices) > 0
+        let same = [one for one in kept.choices if text.lower(one) == text.lower(said)]
+        if list.length(same) == 0
+            return "answer with one of" + _choices(kept.choices)
+        said = same[0]
+    _wake-item(state, id, More(data: kept.data, phase: kept.phase, question: kept.question, asked: kept.asked, answer: said)) catch problem
+        return error.message(problem)
+    ""
+
+word _wake-item(state: State, id: Int, kept: More) -> Unit
+    for at in range(0, list.length(state.items))
+        let item = state.items[at]
+        if item.id == id
+            state.items[at] = Item(item.id, item.words, "next", item.result)
+            map.put(state.more, int.to-string(id), kept)
+            return
+    return err(error.new("answer", "there is no item " + id))
+
+# Take up what the owner said while the home was held. The names go into the
+# state with what they changed, so that a stop before the files are gone does
+# not take them twice.
+word _take-mail(definition: Agent, home: String, state: State) -> State
+    for name in state.taken
+        mail.drop(home, name) try
+    while list.length(state.taken) > 0
+        list.remove-at(state.taken, 0)
+    let names = mail.waiting(home) try
+    if list.length(names) == 0
+        return state
+    let receive = definition.receive
+    var now = state
+    let taken: List<String> = []
+    for name in names
+        let letter = mail.open(home, name) catch problem
+            console.err("note: " + name + " in mail cannot be read: " + error.message(problem))
+            continue
+        if letter.item == 0
+            # Words that receive refuses must not hold up everything else. A
+            # copy, as receive may have changed the state before it failed.
+            let before = json.encode(now) try
+            now = receive(now, letter.words) catch problem
+                journal.add(_kept-in(definition, home), "not taken: " + letter.words + ": " + error.message(problem)) try
+                console.err("not taken: " + letter.words + ": " + error.message(problem))
+                json.decode(before, State()) try
+        else
+            let why = _answer(now, letter.item, letter.words, letter.asked)
+            if why == ""
+                journal.add(_kept-in(definition, home), "item " + letter.item + " answered: " + letter.words) try
+            else
+                journal.add(_kept-in(definition, home), "answer to item " + letter.item + " not taken: " + why) try
+        list.append(taken, name)
+    now = State(version: now.version, items: now.items, notes: now.notes, session: now.session, told: now.told, more: now.more, taken: taken)
+    _save(home, now) try
+    for name in taken
+        mail.drop(home, name) try
+    now
+
+# The watch an item waits with, when it does.
+word _watching(state: State, item: Item) -> Option<watch.Watch>
+    let raw = _more(state, item.id).watch
+    if item.status != "waiting" or raw == ""
+        return Option.None
+    let none: List<watch.Watch> = []
+    let found = json.decode("[" + raw + "]", none) try
+    Option.Some(found[0])
+
+# The executor, held to the limits when there are any.
+word _counted(definition: Agent, home: String) -> executor.Executor
+    if budget.any(definition.limits)
+        return budget.over(definition.executor, _kept-in(definition, home), definition.limits) try
+    definition.executor
+
+word _kept-in(definition: Agent, home: String) -> String
+    if definition.books == ""
+        home
+    else
+        definition.books
+
+# The agent as it is served: each conversation has its own home, and the
+# journal and the limits are those of the agent.
+word _served(d: Agent, home: String) -> Agent
+    Agent(name: d.name, executor: d.executor, instructions: d.instructions, init: d.init, receive: d.receive, wake: d.wake, step: d.step, failed: d.failed, rest: d.rest, note-limit: d.note-limit, skills: d.skills, runner: d.runner, choose-model: d.choose-model, guide: d.guide, limits: d.limits, commands: d.commands, books: home)
+
+# Look at everything that is waited for, and wake what has news.
+word _look(definition: Agent, home: String, state: State) -> Unit
+    var news = false
+    for item in [one for one in state.items]
+        match _watching(state, item) try
+            case Option.Some(what)
+                match watch.look(what)
+                    case Option.Some(seen)
+                        let kept = _more(state, item.id)
+                        _wake-item(state, item.id, More(data: kept.data, phase: kept.phase, asked: kept.asked, seen: seen)) try
+                        journal.add(_kept-in(definition, home), "item " + item.id + " has news " + watch.shown(what)) try
+                        news = true
+                    case Option.None
+                        pass
+            case Option.None
+                pass
+    if news
+        _save(home, state) try
 
 word _report(turn: Option<serve.Turn>, item: Item) -> Bool
     match turn
@@ -350,8 +614,21 @@ word _report(turn: Option<serve.Turn>, item: Item) -> Bool
             serve.progress(client, _show(item)) try
             serve.stopped(client)
         case Option.None
-            print(_show(item))
+            if item.status != "next"
+                print(_show(item))
             false
+
+# What a finished step means for the journal.
+word _said(answer: Step, item: Item) -> String
+    let who = "item " + item.id
+    if answer.status == "asking"
+        who + " asks: " + answer.result + _choices(answer.choices)
+    elif answer.status == "watching"
+        who + " " + answer.result
+    elif answer.status == "next"
+        who + " goes on: " + answer.result
+    else
+        who + " " + answer.status + ": " + answer.result
 
 word _result(item: Item) -> String
     if item.status == "blocked"
@@ -371,22 +648,46 @@ word _run(definition: Agent, home: String, before: State, limit: Int, turn: Opti
     if json.encode(state) try != saved
         _save(home, state) try
     var reply = ""
+    let who = _counted(definition, home) try
+    _look(definition, home, state) try
     for count in range(0, limit)
+        state = _take-mail(definition, home, state) try
         let at = _next(state)
         if at < 0
             break
         let item = state.items[at]
-        let context = Context(definition.executor, definition.instructions, home, definition.note-limit, definition.skills, turn, definition.runner, limit - count)
+        let kept = _more(state, item.id)
+        let context = Context(
+            executor: who,
+            instructions: definition.instructions,
+            home: home,
+            note-limit: definition.note-limit,
+            skills: definition.skills,
+            turn: turn,
+            runner: definition.runner,
+            remaining: limit - count,
+            question: kept.question,
+            answer: kept.answer,
+            seen: kept.seen,
+            phase: kept.phase,
+            data: kept.data,
+            limits: definition.limits,
+            books: definition.books)
+        if kept.phase == "" and kept.asked == 0 and kept.seen == ""
+            journal.add(_kept-in(definition, home), "item " + item.id + " starts: " + item.words) try
         let answer = step(context, state, item) catch problem
+            journal.add(_kept-in(definition, home), "item " + item.id + " failed: " + error.message(problem)) try
             failed(state, item, problem)
             return err(problem)
         let finished = _finish(answer, item) catch problem
+            journal.add(_kept-in(definition, home), "item " + item.id + " failed: " + error.message(problem)) try
             failed(state, item, problem)
             return err(problem)
         state = answer.state
         _save(home, state) try
+        journal.add(_kept-in(definition, home), _said(answer, finished)) try
         if finished.id == target
-            reply = _result(finished)
+            reply = _result(finished) + _choices(answer.choices)
         if _report(turn, finished) try
             return ok(serve.Answer(""))
     let limited = _next(state) >= 0
@@ -404,6 +705,16 @@ word _prompt(definition: Agent, home: String, turn: serve.Turn, words: String) -
     let lock = file.lock(file.join(home, "state.lock")) try
     defer file.unlock(lock)
     let before = _load(definition, home) try
+    # In a conversation, what is said next answers the question.
+    for item in before.items
+        let kept = _more(before, item.id)
+        if item.status == "waiting" and kept.question != ""
+            let why = _answer(before, item.id, words)
+            if why != ""
+                return ok(serve.Answer(why))
+            journal.add(_kept-in(definition, home), "item " + item.id + " answered: " + words) try
+            _save(home, before) try
+            return ok(_run(definition, home, before, _step-limit, Option.Some(turn), item.id) try)
     let count = list.length(before.items)
     let old: Set<Int> = set.new()
     for item in before.items
@@ -414,68 +725,222 @@ word _prompt(definition: Agent, home: String, turn: serve.Turn, words: String) -
     _save(home, state) try
     ok(_run(definition, home, state, _step-limit, Option.Some(turn), id) try)
 
-word _limit(args: List<String>) -> Int
-    if list.length(args) == 1
-        return _step-limit
-    if list.length(args) == 3 and (args[1] == "--step-limit" or args[1] == "-step-limit")
-        let limit = text.to-int(args[2]) try
-        if limit > 0
-            return limit
-    return err(error.new("usage", "run [--step-limit <positive number>]"))
+type _RunArgs = record
+    limit: Int
+    stay: Bool
 
-## Run one command under the home folder's lock; status reads without a lock.
-word command(definition: Agent, home: String, args: List<String>) -> Result<Unit, Error>
-    if home == "" or list.length(args) == 0
-        return err(error.new("usage", "expected init, tell, run or status"))
-    let action = args[0]
-    var limit = 0
-    if action == "run"
-        limit = _limit(args) try
-    elif action == "tell"
-        if list.length(args) < 2
-            return err(error.new("usage", "expected tell <words>"))
-    elif action == "status"
-        if list.length(args) > 2 or (list.length(args) == 2 and args[1] != "--json")
-            return err(error.new("usage", "expected status [--json]"))
-    elif action != "init" or list.length(args) != 1
-        return err(error.new("usage", "expected init, tell <words>, run or status"))
-    file.make-folder(home, true) try
-    if action == "status"
-        # A reader takes no lock: state.json is replaced whole, so it sees the
-        # old state or the new one while a run is going.
-        let state = _load(definition, home) try
-        if list.length(args) == 2
-            let items: List<Json> = []
-            for item in state.items
-                list.append(items, Json.Object({
-                    "id": Json.Number(int.to-string(item.id)),
-                    "words": Json.Text(item.words),
-                    "status": Json.Text(item.status),
-                    "result": Json.Text(item.result)
-                }))
-            let notes: List<Json> = []
-            for name in map.keys(state.notes)
-                list.append(notes, Json.Text(name))
-            let doc = Json.Object({
-                "version": Json.Number("1"),
-                "items": Json.List(items),
-                "notes": Json.List(notes)
-            })
-            print(json.encode(doc) try)
-            return ok()
-        for item in state.items
-            print(_show(item))
-        for name in map.keys(state.notes)
-            print("note " + name)
-        return ok()
+word _run-args(args: List<String>) -> _RunArgs
+    var limit = _step-limit
+    var stay = false
+    var i = 1
+    while i < list.length(args)
+        if args[i] == "--stay" or args[i] == "-stay"
+            stay = true
+        elif (args[i] == "--step-limit" or args[i] == "-step-limit") and i + 1 < list.length(args)
+            i = i + 1
+            limit = text.to-int(args[i]) try
+        else
+            limit = 0
+        i = i + 1
+    if limit < 1
+        return err(error.new("usage", "run [--step-limit <positive number>] [--stay]"))
+    _RunArgs(limit, stay)
+
+# Run once under the lock.
+word _pass(definition: Agent, home: String, limit: Int) -> State
     let lock = file.lock(file.join(home, "state.lock")) try
     defer file.unlock(lock)
+    _run(definition, home, _load(definition, home) try, limit) try
+    _load(definition, home) try
+
+# True when a run has something to do.
+word _work-waits(definition: Agent, home: String, looked: Map<String, Instant>) -> Bool
+    if list.length(mail.waiting(home) try) > 0
+        return true
     let state = _load(definition, home) try
-    if action == "tell"
-        let receive = definition.receive
-        _save(home, receive(state, text.join(args[1:], " ")) try) try
+    if _next(state) >= 0
+        return true
+    for item in state.items
+        match _watching(state, item) try
+            case Option.Some(what)
+                let key = int.to-string(item.id)
+                let last = match looked[key]
+                    case Option.Some(when)
+                        duration.to-milliseconds(duration.between(when, instant.now()))
+                    case Option.None
+                        what.every-ms
+                if last >= what.every-ms
+                    map.put(looked, key, instant.now())
+                    match watch.look(what)
+                        case Option.Some(_)
+                            return true
+                        case Option.None
+                            pass
+            case Option.None
+                pass
+    false
+
+const _nap-ms = 250
+
+# Run, and stay while an item waits. The home is free between two runs, so
+# tell and answer work as ever.
+word _stay(definition: Agent, home: String, limit: Int) -> Unit
+    let looked: Map<String, Instant> = {}
+    while true
+        let state = _pass(definition, home, limit) try
+        let open = [item for item in state.items if item.status == "waiting" or item.status == "next"]
+        if list.length(open) == 0 and list.length(mail.waiting(home) try) == 0
+            return
+        while not _work-waits(definition, home, looked) try
+            # Being stopped is how staying ends.
+            duration.sleep(duration.from-milliseconds(_nap-ms)) catch
+                return
+
+word _status-json(state: State) -> String
+    let items: List<Json> = []
+    for item in state.items
+        let kept = _more(state, item.id)
+        let open = item.status == "waiting"
+        let choices: List<Json> = []
+        if open
+            for one in kept.choices
+                list.append(choices, Json.Text(one))
+        let question = if open
+            kept.question
+        else
+            ""
+        list.append(items, Json.Object({
+            "id": Json.Number(int.to-string(item.id)),
+            "words": Json.Text(item.words),
+            "status": Json.Text(item.status),
+            "result": Json.Text(item.result),
+            "question": Json.Text(question),
+            "choices": Json.List(choices)
+        }))
+    let notes: List<Json> = []
+    for name in map.keys(state.notes)
+        list.append(notes, Json.Text(name))
+    json.encode(Json.Object({
+        "version": Json.Number("1"),
+        "items": Json.List(items),
+        "notes": Json.List(notes)
+    })) try
+
+# A reader takes no lock: state.json is replaced whole, so it sees the old
+# state or the new one while a run is going.
+word _status(definition: Agent, home: String, as-json: Bool) -> Unit
+    let state = _load(definition, home) try
+    if as-json
+        print(_status-json(state) try)
+        return
+    for item in state.items
+        let choices = if item.status == "waiting"
+            _choices(_more(state, item.id).choices)
+        else
+            ""
+        print(_show(item) + choices)
+    for name in map.keys(state.notes)
+        print("note " + name)
+    if budget.any(definition.limits)
+        print("used " + budget.shown(budget.spent(_kept-in(definition, home)) try) + " of " + budget.named(definition.limits))
+
+word _busy(problem: Error) -> Bool
+    error.code(problem) == "file-lock" and error.detail(problem, "reason") == "busy"
+
+word _tell(definition: Agent, home: String, words: String) -> Unit
+    let lock = file.lock(file.join(home, "state.lock")) catch problem
+        if not _busy(problem)
+            return err(problem)
+        mail.send(home, mail.Letter(words: words)) try
+        print("saved; the run that is going takes it up")
+        return
+    defer file.unlock(lock)
+    let receive = definition.receive
+    _save(home, receive(_load(definition, home) try, words) try) try
+
+word _answer-command(definition: Agent, home: String, args: List<String>) -> Unit
+    let id = text.to-int(args[1]) catch 0
+    let words = text.join(args[2:], " ")
+    let lock = file.lock(file.join(home, "state.lock")) catch problem
+        if not _busy(problem)
+            return err(problem)
+        # Try it on a copy, so that a wrong answer is refused at once.
+        let seen = _load(definition, home) try
+        let asked = _more(seen, id).asked
+        let why = _answer(seen, id, words)
+        if why != ""
+            return err(error.new("answer", why))
+        mail.send(home, mail.Letter(item: id, words: words, asked: asked)) try
+        print("saved; the run that is going takes it up")
+        return
+    defer file.unlock(lock)
+    let state = _load(definition, home) try
+    let why = _answer(state, id, words)
+    if why != ""
+        return err(error.new("answer", why))
+    journal.add(_kept-in(definition, home), "item " + id + " answered: " + words) try
+    _save(home, state) try
+
+# A command of the agent's own.
+word _own(definition: Agent, home: String, action: Action, args: List<String>) -> Unit
+    let context = Context(executor: _counted(definition, home) try, instructions: definition.instructions, home: home, note-limit: definition.note-limit, skills: definition.skills, runner: definition.runner, limits: definition.limits, books: definition.books)
+    let call = action.call
+    if not action.writes
+        call(context, _load(definition, home) try, args) try
+        return
+    let lock = file.lock(file.join(home, "state.lock")) try
+    defer file.unlock(lock)
+    _save(home, call(context, _load(definition, home) try, args) try) try
+
+word _help(definition: Agent) -> String
+    let rows = ["usage: " + definition.name + " <command>"]
+    for one in commands()
+        list.append(rows, "  " + text.pad-right(one.usage, 34) + " " + one.returns)
+    for one in definition.commands
+        list.append(rows, "  " + text.pad-right(one.usage, 34) + " " + one.returns)
+    text.join(rows, "\n")
+
+## Run one command. What changes the state holds the home folder's lock; tell
+## and answer leave a letter when a run holds it.
+word command(definition: Agent, home: String, args: List<String>) -> Result<Unit, Error>
+    let names = text.join(list.append-all(["init", "tell", "run", "answer", "status"], [one.name for one in definition.commands]), ", ")
+    if home == "" or list.length(args) == 0
+        return err(error.new("usage", "expected one of " + names))
+    let action = args[0]
+    let count = list.length(args)
+    if action == "help"
+        print(_help(definition))
+        return ok()
+    if action == "tell" and count < 2
+        return err(error.new("usage", "expected tell <words>"))
+    if action == "answer" and count < 3
+        return err(error.new("usage", "expected answer <item> <words>"))
+    if action == "status" and (count > 2 or (count == 2 and args[1] != "--json"))
+        return err(error.new("usage", "expected status [--json]"))
+    if action == "init" and count != 1
+        return err(error.new("usage", "expected init"))
+    let own = [one for one in definition.commands if one.name == action]
+    if not list.contains(["init", "tell", "run", "answer", "status"], action) and list.length(own) == 0
+        return err(error.new("usage", "expected one of " + names))
+    file.make-folder(home, true) try
+    if action == "status"
+        _status(definition, home, count == 2) try
+    elif action == "tell"
+        _tell(definition, home, text.join(args[1:], " ")) try
+    elif action == "answer"
+        _answer-command(definition, home, args) try
     elif action == "run"
-        _run(definition, home, state, limit) try
+        let how = _run-args(args) try
+        if how.stay
+            _stay(definition, home, how.limit) try
+        else
+            _pass(definition, home, how.limit) try
+    elif action == "init"
+        let lock = file.lock(file.join(home, "state.lock")) try
+        defer file.unlock(lock)
+        _load(definition, home) try
+    else
+        _own(definition, home, own[0], args[1:]) try
     ok()
 
 word _default-home(name: String) -> String
@@ -509,7 +974,7 @@ word start(definition: Agent) -> Unit
         home = _default-home(definition.name)
     if list.length(args) == 1 and args[0] == "serve"
         let open = command(definition, _, ["init"])
-        let run = _prompt(definition, _, _, _)
+        let run = _prompt(_served(definition, home), _, _, _)
         serve.start(definition.name, home, definition.executor, definition.choose-model, open, run) catch problem
             console.fail(error.message(problem))
         return

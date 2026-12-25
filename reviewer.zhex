@@ -10,7 +10,8 @@ word commands() -> List<guide.Command>
     [
         guide.Command("init", "init", "reviewer init", "Creates state.json if missing."),
         guide.Command("tell", "tell <words>", "reviewer tell \"/work/app main..fix\"", "Adds a next item naming a repository and Git range."),
-        guide.Command("run", "run [--step-limit <n>]", "reviewer run --step-limit 5", "Reviews next items and prints each verdict; under zhex run use -step-limit."),
+        guide.Command("run", "run [--step-limit <n>] [--stay]", "reviewer run --step-limit 5", "Reviews next items and prints each verdict; under zhex run use -step-limit."),
+        guide.Command("answer", "answer <item> <words>", "reviewer answer 1 yes", "Answers a question an item waits with; reviewer asks none today."),
         guide.Command("status", "status [--json]", "reviewer status --json", "Prints items and note names; --json prints version 1 data."),
         guide.Command("serve", "serve", "reviewer serve", "Speaks the Agent Client Protocol on stdin and stdout."),
         guide.Command("--llm", "--llm [config|serve|json|files]", "reviewer --llm config", "Prints one guide page; under zhex run use llm.")

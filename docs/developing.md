@@ -33,7 +33,7 @@ State is written whole, through `task.replace-file`, after every step. A program
 
 Modules are siblings in one folder.
 
-- `agent.zhex` — the state, events and commands for an agent. `example.zhex` runs a scripted clerk.
+- `agent.zhex` — the state, events and commands for an agent. `example.zhex` runs a scripted clerk. `decide.zhex` gets one decision from a model, `watch.zhex` waits for something outside, `journal.zhex` keeps what happened, `budget.zhex` holds the limits of a whole agent, and `mail.zhex` keeps what the owner says during a run. `reader.zhex` uses all of them.
 - `guide.zhex` — the `--llm` pages: the order, the character limits, and pages written from tables.
 - `chat.zhex` — the terminal chat command and its worker.
 - `screen.zhex` — the pure words that decide what the chat screen draws.

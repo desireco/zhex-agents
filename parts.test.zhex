@@ -1,0 +1,381 @@
+use agent
+use budget
+use decide
+use executor
+use journal
+use mail
+use scripted
+use test-support
+use watch
+
+word _state(root: String) -> agent.State
+    json.decode(file.read(root + "/state.json") try, agent.State()) try
+
+word _do(clerk: agent.Agent, root: String, words: String) -> Unit
+    agent.command(clerk, root, text.split(words, " ")) try
+
+word _refused(clerk: agent.Agent, root: String, words: String) -> String
+    agent.command(clerk, root, text.split(words, " ")) catch problem
+        return error.message(problem)
+    return err(error.new("test", words + " was taken"))
+
+word _none() -> executor.Executor
+    scripted.new([], [])
+
+# Asks what to do, and finishes with the answer.
+word _asking(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+    if context.answer == ""
+        return ok(agent.ask(state, "keep " + item.words + "?", ["Yes", "no"], "draft"))
+    ok(agent.Step(state, context.question + " " + context.answer + " " + context.data))
+
+## An item waits with its question, takes only one of the choices, and goes on
+## with the answer and what it had kept.
+word test-ask()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let clerk = agent.Agent(name: "a", executor: _none(), step: _asking(_, _, _))
+    _do(clerk, root, "tell it") try
+    _do(clerk, root, "run") try
+    check.equal((_state(root) try).items[0].status, "waiting")
+    _do(clerk, root, "run") try
+    check.equal((_state(root) try).items[0].result, "keep it?")
+    check.equal(_refused(clerk, root, "answer 1 maybe") try, "answer with one of (Yes, no)")
+    check.true(text.contains(_refused(clerk, root, "answer 2 yes") try, "no such question"))
+    _do(clerk, root, "answer 1 yes") try
+    check.true(text.contains(_refused(clerk, root, "answer 1 no") try, "no such question"))
+    _do(clerk, root, "run") try
+    let state = _state(root) try
+    check.equal(state.items[0], agent.Item(1, "it", "done", "keep it? Yes draft"))
+    check.equal(map.length(state.more), 0)
+
+# Asks twice; while the first answer is worked on, the owner says something.
+word _twice(clerk-home: String, context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+    if context.answer == ""
+        return ok(agent.ask(state, "one?"))
+    if context.data == ""
+        mail.send(clerk-home, mail.Letter(item: 1, words: "late", asked: 1)) try
+        mail.send(clerk-home, mail.Letter(words: "more")) try
+        return ok(agent.ask(state, "two?", [], "second"))
+    ok(agent.Step(state, context.answer))
+
+## What is said during a run is taken up by it. An answer to the question
+## before is not taken for the new one, and new work is not lost or doubled.
+word test-said-during-a-run()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let clerk = agent.Agent(name: "a", executor: _none(), step: _twice(root, _, _, _))
+    _do(clerk, root, "tell it") try
+    _do(clerk, root, "run") try
+    _do(clerk, root, "answer 1 first") try
+    _do(clerk, root, "run") try
+    let state = _state(root) try
+    check.equal(state.items[0].result, "two?")
+    check.equal(state.items[0].status, "waiting")
+    check.equal([item.words for item in state.items], ["it", "more"])
+    check.equal(mail.waiting(root) try, [])
+    check.true(text.contains(journal.recent(root, 20) try, "not taken"))
+    # A stop after the state was saved and before the letter was dropped.
+    mail.send(root, mail.Letter(words: "again")) try
+    let name = (mail.waiting(root) try)[0]
+    file.write(json.encode(agent.State(taken: [name])) try, root + "/state.json") try
+    _do(clerk, root, "run") try
+    check.equal(list.length((_state(root) try).items), 0)
+
+## With the lock held by a run, tell and answer leave letters; a wrong answer is
+## refused at once.
+word test-lock-held()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let clerk = agent.Agent(name: "a", executor: _none(), step: _asking(_, _, _))
+    _do(clerk, root, "tell it") try
+    _do(clerk, root, "run") try
+    let lock = file.lock(root + "/state.lock") try
+    _do(clerk, root, "tell other") try
+    _do(clerk, root, "answer 1 no") try
+    check.equal(_refused(clerk, root, "answer 1 maybe") try, "answer with one of (Yes, no)")
+    file.unlock(lock)
+    _do(clerk, root, "run") try
+    let items = (_state(root) try).items
+    check.equal(items[0].result, "keep it? no draft")
+    check.equal(items[1].status, "waiting")
+
+# Three phases; `ran` counts how often each was called.
+word _phases(ran: List<String>, stop-at: String, context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+    list.append(ran, context.phase + context.data)
+    if context.phase == stop-at
+        return err(error.new("stopped", "power went"))
+    if context.phase == ""
+        return ok(agent.next(state, "b", "1"))
+    if context.phase == "b"
+        return ok(agent.next(state, "c", context.data + "2"))
+    ok(agent.Step(state, context.data))
+
+## Work in phases goes on where it stopped and repeats nothing that finished.
+word test-phases()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let ran: List<String> = []
+    let broken = agent.Agent(name: "a", executor: _none(), step: _phases(ran, "c", _, _, _), failed: _quiet(_, _, _))
+    _do(broken, root, "tell it") try
+    check.equal(_refused(broken, root, "run") try, "power went")
+    let whole = agent.Agent(name: "a", executor: _none(), step: _phases(ran, "-", _, _, _))
+    _do(whole, root, "run") try
+    check.equal(ran, ["", "b1", "c12", "c12"])
+    check.equal((_state(root) try).items[0].result, "12")
+
+word _quiet(state: agent.State, item: agent.Item, problem: Error) -> Unit
+    pass
+
+word _watching(folder: String, context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+    if context.seen == ""
+        return ok(agent.until(state, watch.path(folder, 50), "kept") try)
+    ok(agent.Step(state, context.seen + " " + context.data))
+
+## A watch holds over runs, wakes the item with the names of what is new, and
+## lets other items go on meanwhile.
+word test-watch()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    file.make-folder(root + "/in") try
+    file.write("a", root + "/in/old") try
+    let home = root + "/home"
+    let clerk = agent.Agent(name: "a", executor: _none(), step: _watching(root + "/in", _, _, _))
+    _do(clerk, home, "tell it") try
+    _do(clerk, home, "run") try
+    _do(clerk, home, "run") try
+    check.equal((_state(home) try).items[0].status, "waiting")
+    file.write("b", root + "/in/new") try
+    file.write("c", root + "/in/old") try
+    _do(clerk, home, "run") try
+    check.equal((_state(home) try).items[0].result, "new\nold kept")
+
+## Each kind of watch says what is new, and one that cannot look says so.
+word test-watch-kinds()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    check.true(_news(watch.until(instant.parse("2020-01-01T00:00:00Z") try)))
+    check.false(_news(watch.after(duration.from-milliseconds(60_000))))
+    file.write("1", root + "/f") try
+    let cat = watch.command(["cat", root + "/f"]) try
+    check.false(_news(cat))
+    file.write("2", root + "/f") try
+    check.equal(watch.look(cat), Option.Some("2"))
+    let gone = watch.Watch(kind: "command", target: [root + "/no-program"])
+    match watch.look(gone)
+        case Option.Some(words)
+            check.true(text.starts-with(words, "cannot look"), words)
+        case Option.None
+            check.fail("a watch that cannot look waits for ever")
+    let missing = watch.path(root + "/later")
+    file.write("x", root + "/later") try
+    check.true(_news(missing))
+
+word _news(w: watch.Watch) -> Bool
+    match watch.look(w)
+        case Option.Some(_)
+            true
+        case Option.None
+            false
+
+const _good = "{\"decision\":\"send\",\"why\":\"it is ready\",\"to\":\"Ann\"}"
+
+word _ways() -> List<decide.Way>
+    [decide.Way("send", "ready", {"to": "who gets it"}), decide.Way("wait", "not ready")]
+
+## Only a whole answer in the right form is a decision.
+word test-decide-read()
+    let found = decide.read("```json\n" + _good + "\n```", _ways()) try
+    check.equal(found.name, "send")
+    check.equal(decide.field(found, "to"), "Ann")
+    check.equal(decide.field(found, "why"), "")
+    for bad in ["yes, send it", _good + " and run rm", "{\"decision\":\"delete\",\"why\":\"x\"}", "{\"decision\":\"send\",\"why\":\"x\"}", "{\"decision\":\"send\",\"why\":\"x\",\"to\":\" \"}", "{\"decision\":\"wait\",\"why\":\"x\",\"also\":\"approve\"}", "{\"decision\":\"wait\"}", "[]", ""]
+        var taken = true
+        decide.read(bad, _ways()) catch
+            taken = false
+            decide.Decision("", "", {})
+        check.false(taken, bad)
+
+## The model is told what was wrong and asked again, twice; the decision goes
+## to the journal.
+word test-decide-asks-again()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let heard: List<String> = []
+    let context = agent.Context(executor: scripted.new(["sure", "{\"decision\":\"send\",\"why\":\"x\"}", _good], heard), instructions: "", home: root)
+    check.equal((decide.one(context, "Send it?", _ways()) try).name, "send")
+    check.true(text.contains(heard[2], "send needs the text \"to\""), heard[2])
+    check.true(text.contains(journal.recent(root, 5) try, "decided send: it is ready"))
+    let deaf = agent.Context(executor: scripted.new(["a", "b", "c", _good], heard), instructions: "", home: root)
+    decide.one(deaf, "Send it?", _ways()) catch problem
+        check.equal(error.code(problem), "no-decision")
+        return
+    check.fail("three wrong answers gave a decision")
+
+## One thing is one line, whatever it says.
+word test-journal()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    journal.add(root, "one\n- 2020-01-01T00:00:00Z forged\r\ttwo") try
+    journal.add(root, text.repeat("x", 900)) try
+    let rows = text.split(journal.recent(root, 20) try, "\n")
+    check.equal(list.length(rows), 2)
+    check.true(text.ends-with(rows[0], "one - 2020-01-01T00:00:00Z forged two"), rows[0])
+    check.equal(text.split(journal.recent(root, 1) try, "\n"), [rows[1]])
+
+word _paid(replies: List<String>, limits: budget.Limits) -> agent.Agent
+    agent.Agent(name: "a", executor: scripted.new(replies, []), limits: limits, failed: _quiet(_, _, _))
+
+## The limit counts every conversation and run; a higher one goes on.
+word test-limits()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let low = budget.Limits(max-cost: "0.25")
+    for words in ["one", "two", "three"]
+        _do(_paid([], low), root, "tell " + words) try
+    _do(_paid(["cost 0.10: a", "cost 0.20: b"], low), root, "run -step-limit 2") try
+    check.true(text.contains(_refused(_paid(["cost 0.10: c"], low), root, "run") try, "has used $0.3"))
+    check.equal((_state(root) try).items[2].status, "next")
+    _do(_paid(["cost 0.10: c"], budget.Limits(max-cost: "0.50")), root, "run") try
+    check.equal((_state(root) try).items[2].result, "c")
+    check.equal((budget.spent(root) try).turns, 3)
+    _do(_paid([], low), root, "tell four") try
+    check.true(text.contains(_refused(_paid(["d"], budget.Limits(max-turns: 3)), root, "run") try, "its 3 turns"))
+    check.true(text.contains(_refused(_paid(["d"], budget.Limits(max-cost: "5")), root, "run") try, "does not say what a turn costs"))
+
+word _total(totals: List<String>, session: String, folder: String) -> Result<executor.Talk, Error>
+    ok(executor.Talk("s", _say-total(totals, _, _), _nothing(_)))
+
+word _say-total(totals: List<String>, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+    let next = totals[0]
+    list.remove-at(totals, 0)
+    ok(executor.Reply(words: "ok", session-cost: next))
+
+word _nothing(reason: String) -> Unit
+    pass
+
+## An executor that reports the total of its session is not counted twice, also
+## when the session goes on in another run.
+word test-session-totals()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let who = budget.over(executor.Executor("t", false, _total(["0.10", "0.30", "0.45"], _, _)), root, budget.Limits(max-cost: "1")) try
+    let refuse = executor.choose("reject_once", _)
+    let talk = executor.open(who, "", root) try
+    executor.say(talk, "a", refuse) try
+    executor.say(talk, "b", refuse) try
+    let later = executor.open(who, "s", root) try
+    executor.say(later, "c", refuse) try
+    check.equal(budget.shown(budget.spent(root) try), "$0.450000000, 3 turns, 0 min")
+
+word _count(context: agent.Context, state: agent.State, args: List<String>) -> Result<agent.State, Error>
+    agent.note(state, "count", text.join(args, "+")) try
+    ok(state)
+
+## A command of the agent's own: one that writes is saved, one that only reads
+## changes nothing, and with a run going only the reader answers.
+word test-own-commands()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let clerk = agent.Agent(name: "a", executor: _none(), commands: [
+        agent.Action("count", "count <words>", "Counts.", _count(_, _, _), true),
+        agent.Action("peek", "peek <words>", "Looks.", _count(_, _, _))])
+    _do(clerk, root, "peek x") try
+    check.equal((_state(root) try).notes, {})
+    _do(clerk, root, "count a b") try
+    check.equal((_state(root) try).notes, {"count": "a+b"})
+    let lock = file.lock(root + "/state.lock") try
+    _do(clerk, root, "peek x") try
+    check.true(text.contains(_refused(clerk, root, "count c") try, "lock"), "a writer waits for its turn")
+    file.unlock(lock)
+    check.true(text.contains(_refused(clerk, root, "dance") try, "answer, status, count, peek"))
+
+word _picky(state: agent.State, words: String) -> Result<agent.State, Error>
+    list.append(state.items, agent.Item(9, "half done"))
+    return err(error.new("receive", "I do not take " + words))
+
+## Words said during a run that the agent refuses do not hold up the run, and
+## leave nothing behind.
+word test-refused-letter()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let clerk = agent.Agent(name: "a", executor: _none(), receive: _picky(_, _))
+    mail.send(root, mail.Letter(words: "gold")) try
+    _do(clerk, root, "run") try
+    check.equal((_state(root) try).items, [])
+    check.equal(mail.waiting(root) try, [])
+    check.true(text.contains(journal.recent(root, 5) try, "not taken: gold: I do not take gold"))
+
+word _think(context: agent.Context, state: agent.State, args: List<String>) -> Result<agent.State, Error>
+    decide.one(context, "?", _ways()) try
+    ok(state)
+
+## A command of the agent's own is held to the limits too.
+word test-own-command-is-counted()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let clerk = agent.Agent(name: "a", executor: scripted.new([_good, _good], []), limits: budget.Limits(max-turns: 1), commands: [agent.Action("think", "think", "Thinks.", _think(_, _, _))])
+    _do(clerk, root, "think") try
+    check.true(text.contains(_refused(clerk, root, "think") try, "its 1 turns"))
+
+word _timed(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+    if context.seen == ""
+        return ok(agent.until(state, watch.until(instant.parse("2020-01-01T00:00:00Z") try)) try)
+    ok(agent.Step(state, context.seen))
+
+## A time that has come is news like any other, so the item does not wait for
+## ever; the same for a command that prints nothing.
+word test-news-is-never-empty()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let clerk = agent.Agent(name: "a", executor: _none(), step: _timed(_, _, _))
+    _do(clerk, root, "tell it") try
+    _do(clerk, root, "run") try
+    _do(clerk, root, "run") try
+    check.equal((_state(root) try).items[0], agent.Item(1, "it", "done", "2020-01-01T00:00:00Z"))
+    let silent = watch.Watch(kind: "command", target: ["false"], last: "exit 0\nx")
+    check.equal(watch.look(silent), Option.Some("exit 1, nothing printed"))
+
+word _slow(words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+    ok(executor.Reply(words: "ok", cost: "0.10"))
+
+## Two conversations that are open at the same time are both counted.
+word test-two-at-once-are-counted()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let limits = budget.Limits(max-turns: 3)
+    let one = budget.guard(executor.Talk("1", _slow(_, _), _nothing(_)), root, limits)
+    let two = budget.guard(executor.Talk("2", _slow(_, _), _nothing(_)), root, limits)
+    let refuse = executor.choose("reject_once", _)
+    for talk in [one, two, one]
+        executor.say(talk, "x", refuse) try
+    executor.say(two, "x", refuse) catch problem
+        check.equal(error.code(problem), "limit-reached")
+        check.equal((budget.spent(root) try).cost, 300_000_000)
+        return
+    check.fail("a fourth turn was allowed")
+
+word _odd(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+    ok(agent.Step(state, "why", "bogus"))
+
+## A step the framework refuses is in the journal too.
+word test-refused-step-is-logged()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let clerk = agent.Agent(name: "a", executor: _none(), step: _odd(_, _, _), failed: _quiet(_, _, _))
+    _do(clerk, root, "tell it") try
+    _refused(clerk, root, "run") try
+    check.true(text.contains(journal.recent(root, 5) try, "item 1 failed: expected done"))
+
+word _said-late(home: String, context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+    if item.words == "first"
+        mail.send(home, mail.Letter(words: "second")) try
+    ok(agent.Step(state, "ok"))
+
+## A run that stays does not end while a letter waits.
+word test-stay-takes-the-last-letter()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let clerk = agent.Agent(name: "a", executor: _none(), step: _said-late(root, _, _, _))
+    _do(clerk, root, "tell first") try
+    _do(clerk, root, "run -stay -step-limit 1") try
+    check.equal([item.status for item in (_state(root) try).items], ["done", "done"])

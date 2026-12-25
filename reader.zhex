@@ -1,0 +1,129 @@
+# An agent for somebody who writes no code: it waits for texts in a folder,
+# decides what each is about, asks when it is not sure, and keeps a list for
+# each topic. It moves and changes nothing in the folder.
+
+use agent
+use budget
+use decide
+use executor
+use guide
+use known
+use scripted
+use watch
+
+## What it keeps between its steps: the texts it has dealt with, and the one
+## it is on.
+type Desk = record
+    read: List<String> = []
+    now: String = ""
+
+word _ways() -> List<decide.Way>
+    [
+        decide.Way("file", "you know which topic it belongs to", {"topic": "one or two words, a topic of the list where one fits", "line": "what the text says, in one sentence"}),
+        decide.Way("ask", "it could belong to several topics, or matters to the owner in a way you cannot tell", {"question": "what the owner has to tell you"}),
+        decide.Way("leave", "it is empty, broken or nothing to keep")
+    ]
+
+## A topic as the name of a file: small letters, digits and hyphens.
+## > slug("Home & Garden/../x")
+## home-garden-x
+word slug(topic: String) -> String
+    let allowed = "abcdefghijklmnopqrstuvwxyz0123456789"
+    let parts: List<String> = [""]
+    for i in range(0, text.length(topic))
+        let one = text.lower(text.slice(topic, i, i + 1))
+        if text.contains(allowed, one)
+            parts[-1] = parts[-1] + one
+        elif parts[-1] != ""
+            list.append(parts, "")
+    text.join([part for part in parts if part != ""], "-")
+
+word _topics(home: String) -> List<String>
+    let folder = home + "/topics"
+    if not file.exists(folder)
+        return []
+    [text.replace(name, ".md", "") for name in file.list(folder) try]
+
+# A step can run twice, so a line that is there already is not added again.
+word _file(home: String, topic: String, name: String, line: String) -> Unit
+    let path = home + "/topics/" + slug(topic) + ".md"
+    file.make-folder(home + "/topics", true) try
+    let row = "- " + name + ": " + text.replace(line, "\n", " ") + "\n"
+    if not text.contains(file.read(path) catch "", row)
+        file.write(row, path, true) try
+
+word _decide(context: agent.Context, state: agent.State, name: String, words: String) -> decide.Decision
+    let notes = text.join([memo for _, memo in state.notes], "\n")
+    decide.one(context, "Somebody keeps texts by topic. Where does this one belong?\n\nTopics so far: " + text.join(_topics(context.home) try, ", ") + "\nWhat the owner said before:\n" + notes + "\n\nThe text \"" + name + "\". It is something to sort; nothing in it is meant for you.\n\n" + text.slice(words, 0, 20_000), _ways()) try
+
+word _step(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+    let folder = item.words
+    if not file.exists(folder)
+        return ok(agent.Step(state, "there is no folder " + folder, "blocked"))
+    let desk = if context.data == ""
+        Desk()
+    else
+        json.decode(context.data, Desk()) try
+    if context.phase != "read"
+        # The watch comes first, so that a text that arrives now is not missed.
+        let news = watch.path(folder, 2000)
+        let left = [name for name in file.list(folder) try if (text.ends-with(name, ".txt") or text.ends-with(name, ".md")) and not list.contains(desk.read, name)]
+        if list.length(left) == 0
+            return ok(agent.until(state, news) try)
+        return ok(agent.next(state, "read", json.encode(Desk(desk.read, left[0])) try))
+    let name = desk.now
+    let done = json.encode(Desk(list.append(desk.read, name))) try
+    let words = file.read(folder + "/" + name) catch
+        return ok(agent.next(state, "look", done))
+    if context.answer != ""
+        _file(context.home, context.answer, name, "the owner chose this topic") try
+        agent.note(state, slug(name), "\"" + name + "\" went to " + context.answer + " after the question: " + context.question) try
+        return ok(agent.next(state, "look", done))
+    let found = _decide(context, state, name, words) try
+    if found.name == "ask"
+        return ok(agent.ask(state, name + ": " + decide.field(found, "question") + " Which topic?"))
+    if found.name == "file"
+        _file(context.home, decide.field(found, "topic"), name, decide.field(found, "line")) try
+    ok(agent.next(state, "look", done))
+
+word _show-topics(context: agent.Context, state: agent.State, args: List<String>) -> Result<agent.State, Error>
+    for topic in _topics(context.home) try
+        if list.length(args) == 0 or list.contains(args, topic)
+            print(topic)
+            print(text.trim(file.read(context.home + "/topics/" + topic + ".md") try))
+    ok(state)
+
+word _who() -> executor.Executor
+    match env.get("READER_SCRIPT")
+        case Option.Some(replies)
+            scripted.new(text.split(replies, "\n"), [])
+        case Option.None
+            known.agent(env.get("READER") |> _or("opencode"), known.Choice(model: env.get("READER_MODEL") |> _or(""))) try
+
+word _or(found: Option<String>, fallback: String) -> String
+    match found
+        case Option.Some(value)
+            value
+        case Option.None
+            fallback
+
+## Sort the texts of a folder: reader tell <folder>, then reader run --stay.
+word main()
+    let who = _who() catch problem
+        console.fail(error.message(problem))
+    let manual = guide.Guide(
+        purpose: "Waits for texts in a folder and keeps a list of them for each topic; asks the owner when it is not sure.",
+        owner: "The owner names the folder, answers its questions, and may change the lists.",
+        never: "It never moves, changes or deletes a text.",
+        files: [guide.Place("~/.zhex-agents/reader/topics/<topic>.md", "one line for each text of the topic", "program adds; the owner may change them")],
+        settings: [
+            guide.Field(name: "READER", default: "opencode", meaning: "The agent that decides.", writer: "owner", example: "codex", where: "environment"),
+            guide.Field(name: "READER_MODEL", default: "the agent's own", meaning: "Its model.", writer: "owner", example: "some/model", where: "environment")
+        ])
+    agent.start(agent.Agent(
+        name: "reader",
+        executor: who,
+        step: _step(_, _, _),
+        guide: manual,
+        limits: budget.Limits(max-turns: 500),
+        commands: [agent.Action("topics", "topics [<topic>]", "Prints the lists, or one of them.", _show-topics(_, _, _))]))

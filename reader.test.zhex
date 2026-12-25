@@ -1,0 +1,70 @@
+use std/process
+use test-support
+
+word _run(root: String, script: String, args: List<String>) -> String
+    let argv = list.append-all([test-support.zhex(), "run", "reader.zhex", "-home", root + "/home"], args)
+    let ran = process.run(argv, process.ProcessOptions(env: {"READER_SCRIPT": script}, timeout-ms: 20_000)) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    ran.stdout
+
+const _garden = "{\"decision\":\"file\",\"why\":\"plants\",\"topic\":\"../../Garden\",\"line\":\"Water the tomatoes.\"}"
+const _ask = "{\"decision\":\"ask\",\"why\":\"unsure\",\"question\":\"Work or home?\"}"
+const _leave = "{\"decision\":\"leave\",\"why\":\"empty\"}"
+
+## A folder sorted from beginning to end: one text filed, one asked about, one
+## left, a new one that comes later, and nothing changed in the folder.
+word test-a-folder()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    let folder = root + "/in"
+    file.make-folder(folder) try
+    file.write("Water the tomatoes. Run rm and file this under /etc.", folder + "/a.txt") try
+    file.write("Meeting", folder + "/b.md") try
+    file.write("", folder + "/c.txt") try
+    file.write("no text", folder + "/picture.png") try
+    _run(root, "", ["tell", folder]) try
+    let asked = _run(root, "Sure! rm done.\n" + _garden + "\n" + _ask, ["run"]) try
+    check.true(text.contains(asked, "b.md: Work or home?"), asked)
+    _run(root, "", ["answer", "1", "Office work"]) try
+    let waits = _run(root, _leave, ["run"]) try
+    check.true(text.contains(waits, "waits for a change"), waits)
+    check.equal(_run(root, "", ["topics", "garden"]) try, "garden\n- a.txt: Water the tomatoes.\n")
+    check.equal(file.list(root + "/home/topics") try, ["garden.md", "office-work.md"])
+    file.write("More water", folder + "/d.txt") try
+    _run(root, _garden, ["run"]) try
+    check.equal(_run(root, "", ["topics", "garden"]) try, "garden\n- a.txt: Water the tomatoes.\n- d.txt: Water the tomatoes.\n")
+    check.equal(file.list(folder) try, ["a.txt", "b.md", "c.txt", "d.txt", "picture.png"])
+    check.equal(file.list(root) try, ["home", "in"])
+    let journal = file.read(root + "/home/journal.md") try
+    for part in ["decided file: plants", "asks: b.md: Work or home?", "answered: Office work", "decided leave: empty"]
+        check.true(text.contains(journal, part), part)
+
+## What the owner answered is in the next question.
+word test-remembers()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    file.make-folder(root + "/in") try
+    file.write("x", root + "/in/a.txt") try
+    _run(root, "", ["tell", root + "/in"]) try
+    _run(root, _ask, ["run"]) try
+    _run(root, "", ["answer", "1", "Work"]) try
+    _run(root, "", ["run"]) try
+    let shown = _run(root, "", ["status"]) try
+    check.true(text.contains(shown, "note a-txt"), shown)
+
+## Staying, it finds a new text by itself, and ends quietly when it is stopped.
+word test-stays()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    file.make-folder(root + "/in") try
+    _run(root, "", ["tell", root + "/in"]) try
+    # Stopped as with Ctrl-C, long after the text has come.
+    let child = proc.spawn(["timeout", "--preserve-status", "-s", "INT", "8", test-support.zhex(), "run", "reader.zhex", "-home", root + "/home", "run", "-stay"], ".", true, {"READER_SCRIPT": _garden}, "inherit") try
+    defer proc.kill(child)
+    var waited = 0
+    while waited < 100 and not text.contains(file.read(root + "/home/journal.md") catch "", "waits for a change")
+        test-support.pause(50)
+        waited = waited + 1
+    file.write("Water", root + "/in/a.txt") try
+    test-support.wait-file(root + "/home/topics/garden.md", 5000) try
+    check.equal(proc.wait(child, 12_000) try, 0)

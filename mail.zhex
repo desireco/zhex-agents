@@ -1,0 +1,46 @@
+# What the owner says while a run holds the agent's home: each message is a
+# file, written whole, and the run takes it up before its next step.
+
+use whole
+
+## Words for the agent. `item` is 0 for new work, or the item they answer.
+## `asked` says which question of that item, so that an answer that comes late
+## is not taken for the next one.
+type Letter = record
+    item: Int = 0
+    words: String = ""
+    asked: Int = 0
+
+word _folder(home: String) -> String
+    file.join(home, "mail")
+
+## Leave a letter for the run.
+word send(home: String, letter: Letter) -> Unit
+    let folder = _folder(home)
+    file.make-folder-private(folder, true) try
+    let now = duration.to-milliseconds(duration.between(instant.parse("2020-01-01T00:00:00Z") try, instant.now()))
+    let name = text.pad-left(int.to-string(now), 15, "0") + "-" + random.uuid() try + ".json"
+    whole.write(file.join(folder, name), json.encode(letter) try, _staging(home) try) try
+
+# A reader lists the folder, so a letter is prepared outside it.
+word _staging(home: String) -> String
+    let folder = file.join(home, "mail-new")
+    file.make-folder-private(folder, true) try
+    folder
+
+## The names of the letters that wait, oldest first.
+word waiting(home: String) -> List<String>
+    let folder = _folder(home)
+    if not file.exists(folder)
+        return []
+    list.sort([name for name in file.list(folder) try if text.ends-with(name, ".json")])
+
+## Read one letter.
+word open(home: String, name: String) -> Letter
+    json.decode(file.read(file.join(_folder(home), name)) try, Letter()) try
+
+## Drop a letter that was taken up.
+word drop(home: String, name: String) -> Unit
+    let path = file.join(_folder(home), name)
+    if file.exists(path)
+        file.delete(path) try

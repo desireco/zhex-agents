@@ -44,7 +44,7 @@ word main()
 
 `--llm` is looked at before any other word: no project, home folder, network or lock, and it changes nothing. Under `zhex run`, write `llm` instead of `--llm`, as in `zhex run example.zhex llm`. Every agent program also answers `status --json` with one version 1 document: `version`, `items` with `id`, `words`, `status`, `result`, and `notes` names.
 
-The framework supplies the commands `init`, `tell`, `run`, `status`, `serve` and `--llm`, the options `--home` and `--step-limit`, `HOME`, exit statuses, the state and session documents and files, and the ACP methods and session options. The task fields in `task.zhex` (`fields()`) and the project fields in `project.zhex` (`fields()`) are one list with default, meaning, who writes it and an example; the parsers take their known names from that list, and a test compares the tables in `docs/` with it. Environment variables and commands are tables too. `ticket`, `reviewer`, `example`, `runner` and `chat` have guides.
+The framework supplies the commands `init`, `tell`, `run`, `answer`, `status`, `help`, `serve` and `--llm`, the options `--home` and `--step-limit`, `HOME`, exit statuses, the state and session documents and files, and the ACP methods and session options. The task fields in `task.zhex` (`fields()`) and the project fields in `project.zhex` (`fields()`) are one list with default, meaning, who writes it and an example; the parsers take their known names from that list, and a test compares the tables in `docs/` with it. Environment variables and commands are tables too. `ticket`, `reviewer`, `example`, `runner` and `chat` have guides.
 
 ## Events and state
 
@@ -57,11 +57,120 @@ Each event has a default. Give `agent.Agent` a word for any event you want to ch
 - `failed` reports the error. The item stays `next` and the run exits 1.
 - `rest` leaves the state alone when the run finishes its work or reaches its limit.
 
-Events that change state return it. A step gets the executor, instructions and home in its context. Return `agent.Step(state, reply)` to finish the item, `agent.Step(state, reason, "blocked")` to block it and go on, or `agent.Step(state, result, "waiting")` to wait for the owner.
+Events that change state return it. A step gets the executor, instructions and home in its context. Return `agent.Step(state, reply)` to finish the item, `agent.Step(state, reason, "blocked")` to block it and go on, or one of the answers below, which let it wait or go on.
 
 A run takes the first `next` item each time, up to 20 steps by default. It saves each step before printing the result. **An interrupted step runs again.** If a step changes anything outside the state file, make sure it can safely do so twice.
 
-Only your account can read the state file. Only one run can hold the folder. A damaged file or a newer version stops the run. `status` shows the items and the names of the notes. It takes no lock, so it answers while a run is going.
+Only your account can read the state file. Only one run can hold the folder; what you `tell` or `answer` meanwhile is taken up before its next step. A damaged file or a newer version stops the run. `status` shows the items and the names of the notes. It takes no lock, so it answers while a run is going.
+
+## The exact words
+
+`zhex doc agent.zhex` prints every public word of a module with its types and what it is for; the records stand at the top of each file. The parts below are in `agent.zhex`, `decide.zhex`, `watch.zhex`, `journal.zhex` and `budget.zhex`.
+
+## Work in steps
+
+A step can stop in the middle and go on in the same run. What it hands over is saved first, so a stop repeats only the phase it was in:
+
+```zhex
+use agent
+
+word build(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+    if context.phase == ""
+        return ok(agent.next(state, "write", "the plan"))
+    ok(agent.Step(state, "written from " + context.data))
+```
+
+`context.phase` and `context.data` are what `agent.next` was given. Use `json.encode` and `json.decode` for a record. Data stays with the item until the step gives new data or the item is finished. Every phase counts as a step of the run.
+
+## Ask the owner
+
+```zhex
+use agent
+
+word order(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+    if context.answer == ""
+        return ok(agent.ask(state, "Order " + item.words + "?", ["yes", "no"]))
+    ok(agent.Step(state, "the owner said " + context.answer))
+```
+
+The item waits. `status` shows the question, and the owner answers with `answer 1 yes`, also while a run is going. The next run calls the step again with `context.answer` and `context.question`. Leave the choices out to take any words. In a served conversation, what the owner says next is the answer. An answer is taken once; one that comes late for an earlier question is not taken for the new one.
+
+## Let the model decide
+
+```zhex
+use agent
+use decide
+
+word sort(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+    let found = decide.one(context, "What to do with this letter?\n\n" + item.words, [
+        decide.Way("reply", "it needs an answer", {"words": "the answer"}),
+        decide.Way("keep", "it needs none")]) try
+    ok(agent.Step(state, found.name + " " + decide.field(found, "words")))
+```
+
+The model picks one way and gives its fields and a reason. **Nothing else it says has any effect.** `found.name`, `found.why` and `decide.field(found, "words")` give what was decided; every field you named is there and says something. An answer in another form is refused and asked for again, twice; then the step fails with the code `no-decision`. Each decision is a new conversation without permissions, so put all it needs into the question. A field is still text from a model: check it before it becomes a path or a command.
+
+## Wait for something outside
+
+```zhex
+use agent
+use watch
+
+word inbox(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+    if context.seen == ""
+        return ok(agent.until(state, watch.path("/home/you/inbox")) try)
+    ok(agent.Step(state, "new: " + context.seen))
+```
+
+`watch.path` waits for a change of a file, or of the files directly in a folder. `watch.command` waits until a command prints something else; its parts are given as a list and no shell reads them. `watch.after(duration.from-milliseconds(60_000))` waits for a length of time, and `watch.until` for an instant. Make the watch before you read what it watches, so that nothing is missed in between. For a file of more than 64 KB only a change of its size is seen.
+
+`context.seen` says what is new and is never empty then: the names of the files, what was printed, or the time that has come.
+
+No model is asked while an item waits. A plain `run` looks once and ends; `run --stay` stays and looks, each watch as often as its `every-ms` says, a minute by default. Ctrl-C ends it. Other items go on meanwhile, and a restart goes on waiting.
+
+## Journal
+
+Every agent keeps `journal.md` in its home, one for all served conversations too: one line for each start, question, answer, decision, wait and end, with the reason. Add your own with `agent.log(context, "words") try`. `agent.recent(context, 20) try` gives the last lines for a prompt, so that a new conversation knows what went before.
+
+## Limits
+
+```zhex
+use agent
+use budget
+use scripted
+
+word main()
+    agent.start(agent.Agent(name: "clerk", executor: scripted.new([], []), limits: budget.Limits(max-cost: "2.00", max-turns: 100)))
+```
+
+`max-cost` in dollars, `max-turns` and `max-hours` hold over all runs and conversations of an agent's home, served ones and its own commands included. At a limit the run ends with `limit-reached` and the item stays; raise the limit to go on. Hours are the time spent in turns, not the time it waits. A limit is looked at between turns, so one turn can go past it. An executor that does not say what a turn costs is refused after its first turn when there is a `max-cost`. `status` shows what was used.
+
+## Commands of its own
+
+```zhex
+use agent
+use scripted
+
+word count(context: agent.Context, state: agent.State, args: List<String>) -> Result<agent.State, Error>
+    print(list.length(state.items))
+    ok(state)
+
+word main()
+    agent.start(agent.Agent(name: "clerk", executor: scripted.new([], []), commands: [agent.Action("count", "count", "Prints how many items there are.", count(_, _, _))]))
+```
+
+`help` and `--llm` list them without more. With `writes: true` the state is locked while the command works, and what it returns is saved.
+
+## All of it together
+
+`reader.zhex` uses all of this in about 120 lines, and has nothing to do with code: it waits for texts in a folder, decides which topic each belongs to, asks when it is not sure, remembers the answers and keeps a list for each topic.
+
+```bash
+zhex run reader.zhex tell ~/inbox
+zhex run reader.zhex run -stay
+zhex run reader.zhex answer 1 "Garden"
+zhex run reader.zhex topics
+```
 
 ## Hand out work
 
