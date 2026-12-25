@@ -171,8 +171,7 @@ word _known(context: agent.Context, folder: String, goal: Goal, steps: List<Step
         "The goal, in the owner's words:\n" + goal.words,
         plan,
         "What was learned so far:\n" + text.slice(notes, text.length(notes) - 4000),
-        "What happened lately:\n" + agent.recent(context) try,
-        mind.news
+        "What happened lately:\n" + agent.recent(context) try
     ], "\n\n")
 
 const _form = "for each step a line `# title`, a line `needs: none` or `needs: 1, 2` with the numbers of steps before it, and then its ticket: what is true today, what is wanted, what is decided, and how it is tested. A builder reads only its own ticket. Few steps, each useful by itself"
@@ -231,7 +230,7 @@ word _judge(context: agent.Context, state: agent.State, folder: String, goal: Go
     if step.state == "waiting for you"
         list.append(ways, decide.Way("ready", "it does what its ticket says and you found nothing wrong", {"checked": "what you looked at, for the owner", "learned": "what later steps need to know, or none"}))
     let change = text.slice(_ticket(["show", step.path, "--diff"]) try, 0, 100_000)
-    let question = _known(context, folder, goal, steps, mind) try + "\n\nStep " + step.number + " is " + step.state + ", round " + step.round + ". " + step.reason + "\nIts checks passed if it waits for you; that is not enough. Look for what they do not show: what is deleted and where, what can reach a shell or a path, whether something can stop for good, tests that are missing or made weaker, more code than the ticket needs.\n\nThe ticket:\n" + file.read(step.path) try + "\n\nThe change:\n" + change
+    let question = _known(context, folder, goal, steps, mind) try + "\n\nStep " + step.number + " is " + step.state + ", round " + step.round + ". " + step.reason + "\nIts checks passed if it waits for you; that is not enough. Look for what they do not show: what is deleted and where, what can reach a shell or a path, whether something can stop for good, tests that are missing or made weaker, more code than the ticket needs.\n\nThe ticket:\n" + file.read(step.path) try + "\n\nThe change:\n" + change + mind.news
     let found = decide.one(context, question, ways, _any(_), _code(folder, goal) try) try
     _learn(folder, step, found) try
     if found.name == "ask"
@@ -313,7 +312,9 @@ word _step(context: agent.Context, state: agent.State, item: agent.Item) -> Resu
     if context.answer != "" and text.starts-with(context.question, "May this be worked on?")
         return ok(_answered(context, state, folder, goal, mind) try)
     if context.answer != ""
-        let news = "You asked the owner: " + context.question + "\nThe owner said: " + context.answer
+        # Last in the question: a leader that read it before the change took it
+        # for something the builder had been told already.
+        let news = "\n\nYou asked the owner about this change: " + context.question + "\nThe owner has now said: " + context.answer + "\nThe builder has not seen this, and the change is still the one you asked about. Do now what the owner says; when that is to send it back, give the builder all of the owner's points."
         # The step the question was about is judged again, with the answer.
         let about = text.split(text.slice(context.question, 5), ",")[0] + " "
         let judged = [one for one in mind.judged if not text.starts-with(one, about)]
