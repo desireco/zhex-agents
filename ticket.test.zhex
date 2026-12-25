@@ -99,6 +99,9 @@ word _setup-me(root: String, build: String, rounds: Int = 3) -> Unit
     file.set-mode(root + "/fake", 0o700) try
     file.write(json.encode({"title": "Fix $(touch bad)", "body": "---\nstatus: blocked\n---\n## Done when\n- touch bad"}) try, root + "/issue") try
 
+word _read-doc(path: String) -> Json
+    json.parse(file.read(path) try) try
+
 word _items(root: String) -> List<agent.Item>
     (json.decode(file.read(root + "/home/state.json") try, agent.State()) try).items
 
@@ -301,7 +304,7 @@ word test-owner-approved()
     check.true(text.contains(items[0].result, "waiting since"), items[0].result)
     let status = _call(root, ["status"]) try
     check.true(text.contains(status, "waiting"), status)
-    check.true(text.contains(status, "since"), status)
+    check.true(text.contains(status, "463  waiting for you, 0 min"), status)
     let base = _sh(["git", "rev-parse", "main"], root + "/repo") try
     let tree = root + "/trees/ticket-463"
     let shown = _call(root, ["show", "463"]) try
@@ -1036,3 +1039,279 @@ word test-owner-markdown-name()
     check.true(text.contains(shown, "ticket-1"), shown)
     _call(root, ["approve", "idea.md"]) try
     check.equal((_items(root) try)[0].status, "done")
+
+word _named-env(root: String) -> Map<String, String>
+    {"HOME": root + "/home", "PROJECT": "", "ZHEX_GH": root + "/fake"}
+
+word _named-command() -> List<String>
+    [_zhex(), "run", _sh(["pwd"]) try + "/ticket.zhex"]
+
+word _ncall(root: String, args: List<String>) -> String
+    let ran = process.run(list.append-all(_named-command() try, args), process.ProcessOptions(workdir: root, env: _named-env(root), timeout-ms: 12000)) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    ran.stdout
+
+word _ntry(root: String, args: List<String>) -> process.ProcessResult
+    process.run(list.append-all(_named-command() try, args), process.ProcessOptions(workdir: root, env: _named-env(root), timeout-ms: 12000)) try
+
+## A named project is added, run, shown and approved by its name.
+word test-named-project()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    _ncall(root, ["add", "agents", root + "/project.md"]) try
+    check.equal(text.trim(_ncall(root, ["projects"]) try), "agents")
+    check.true(file.exists(root + "/home/.zhex-agents/projects/agents.md"))
+    file.make-folder(root + "/notes", true) try
+    file.write("# Named ticket\nDo nothing.", root + "/notes/470.md") try
+    _ncall(root, ["tell", "agents", root + "/notes/470.md"]) try
+    let state = root + "/home/.zhex-agents/projects/agents/state.json"
+    check.true(file.exists(state))
+    let before = _ncall(root, ["status"]) try
+    for part in ["agents", "470", "waiting to start", "Named ticket"]
+        check.true(text.contains(before, part), before)
+    let ran = _ncall(root, ["run"]) try
+    check.true(text.contains(ran, "waiting"), ran)
+    let shown = _ncall(root, ["agents", "show", "470"]) try
+    check.true(text.contains(shown, "ticket-470"), shown)
+    let shown2 = _ncall(root, ["show", "470"]) try
+    check.true(text.contains(shown2, "ticket-470"), shown2)
+    let approved = _ncall(root, ["agents", "approve", "470"]) try
+    check.true(text.contains(approved, "approved"), approved)
+    let after = _ncall(root, ["status"]) try
+    check.true(text.contains(after, "done"), after)
+
+## A ticket told while a run is going waits in the inbox and is taken up.
+word test-tell-during-run()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "slow\nbuild\nbuild") try
+    _call(root, ["tell", "71"]) try
+    let child = proc.spawn(list.append(_command(root) try, "run"), root, true, _env(root), "inherit") try
+    defer proc.kill(child)
+    _until(root, "build.slow")
+    file.make-folder(root + "/notes", true) try
+    file.write("# Added during run\nDo nothing.", root + "/notes/472.md") try
+    _call(root, ["tell", "notes/472.md"]) try
+    check.true(file.exists(root + "/home/inbox/2.json"))
+    let status-now = _call(root, ["status"]) try
+    for part in ["building", "waiting to start", "Added during run"]
+        check.true(text.contains(status-now, part), status-now)
+    file.write("go", root + "/build.go") try
+    check.equal(proc.wait(child) try, 0)
+    let items = _items(root) try
+    check.equal(list.length(items), 2)
+    check.equal([item.status for item in items], ["waiting", "waiting"])
+    check.false(file.exists(root + "/home/inbox/2.json"))
+
+## Two tells at once during a run are both kept, once each.
+word test-two-tells-at-once()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "slow\nbuild\nbuild\nbuild") try
+    _call(root, ["tell", "71"]) try
+    let child = proc.spawn(list.append(_command(root) try, "run"), root, true, _env(root), "inherit") try
+    defer proc.kill(child)
+    _until(root, "build.slow")
+    let first = proc.spawn(list.append-all(_command(root) try, ["tell", "81"]), root, true, _env(root), "inherit") try
+    let second = proc.spawn(list.append-all(_command(root) try, ["tell", "82"]), root, true, _env(root), "inherit") try
+    check.equal(proc.wait(first) try, 0)
+    check.equal(proc.wait(second) try, 0)
+    file.write("go", root + "/build.go") try
+    check.equal(proc.wait(child) try, 0)
+    let items = _items(root) try
+    check.equal(list.length(items), 3)
+    let words = [item.words for item in items]
+    check.true(list.contains(words, "81"), text.join(words, ", "))
+    check.true(list.contains(words, "82"), text.join(words, ", "))
+    check.equal([item.status for item in items], ["waiting", "waiting", "waiting"])
+
+## Killed after taking up an inbox file, the next run keeps one copy.
+word test-inbox-killed-after-take()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "slow\nbuild") try
+    file.make-folder(root + "/home/inbox", true) try
+    file.write(json.encode(agent.Item(1, "61")) try, root + "/home/inbox/1.json") try
+    let child = proc.spawn(list.append(_command(root) try, "run"), root, true, _env(root), "inherit") try
+    defer proc.kill(child)
+    _until(root, "build.slow")
+    check.equal(list.length(_items(root) try), 1)
+    check.false(file.exists(root + "/home/inbox/1.json"))
+    proc.kill(child)
+    proc.wait(child) catch 0
+    file.write("go", root + "/build.go") try
+    duration.sleep(duration.from-milliseconds(150)) try
+    _call(root, ["run"]) try
+    let items = _items(root) try
+    check.equal(list.length(items), 1)
+    check.equal(items[0].status, "waiting", items[0].result)
+    check.equal(file.read(root + "/build.taken") try, "xx")
+
+## Killed before taking up an inbox file, the next run takes it up once.
+word test-inbox-killed-before-take()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "slow\nbuild\nbuild") try
+    _call(root, ["tell", "81"]) try
+    let child = proc.spawn(list.append(_command(root) try, "run"), root, true, _env(root), "inherit") try
+    defer proc.kill(child)
+    _until(root, "build.slow")
+    _call(root, ["tell", "82"]) try
+    check.true(file.exists(root + "/home/inbox/2.json"))
+    proc.kill(child)
+    proc.wait(child) catch 0
+    check.true(file.exists(root + "/home/inbox/2.json"))
+    file.write("go", root + "/build.go") try
+    duration.sleep(duration.from-milliseconds(150)) try
+    _call(root, ["run"]) try
+    let items = _items(root) try
+    check.equal(list.length(items), 2)
+    check.equal([item.status for item in items], ["waiting", "waiting"])
+    check.false(file.exists(root + "/home/inbox/2.json"))
+    check.equal(file.read(root + "/reads") try, "81\n82\n")
+
+## An open ticket keeps the instructions and checks it began with; change
+## --new-instructions takes the project's new ones into the same conversation.
+word test-instructions-kept-and-changed()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build\nfix\nfix", 4) try
+    _call(root, ["tell", "500"]) try
+    _call(root, ["run"]) try
+    let job = task.parse(file.read(root + "/home/jobs/1-build.md") try) try
+    let folder = root + "/trees/ticket-500"
+    let rules-at = text.index-of(job.body, "You may read and write only in the worktree " + folder)
+    let keep-at = text.index-of(job.body, "Keep the API.")
+    check.true(rules-at >= 0 and rules-at < keep-at, job.body)
+    for part in ["refused", "blocked:", folder]
+        check.true(text.contains(job.body, part), job.body)
+    let path = root + "/project.md"
+    let edited = text.replace(text.replace(file.read(path) try, "Keep the API.", "Use the new way."), "- test -f cache", "- test -f marker")
+    file.write(edited, path) try
+    let shown = _call(root, ["show", "500"]) try
+    check.true(text.contains(shown, "changed"), shown)
+    check.true(text.contains(shown, "--new-instructions"), shown)
+    check.true(text.contains(shown, "- test -f cache"), shown)
+    check.false(text.contains(shown, "- test -f marker"), shown)
+    _call(root, ["change", "500", "old feedback"]) try
+    let out = _call(root, ["run"]) try
+    check.true(text.contains(out, "--new-instructions"), out)
+    check.equal((_items(root) try)[0].status, "waiting")
+    let kept = task.parse(file.read(root + "/home/jobs/1-build.md") try) try
+    check.true(text.contains(kept.body, "Keep the API."), kept.body)
+    check.false(text.contains(kept.body, "Use the new way."), kept.body)
+    check.equal(checks.conditions(kept.body), ["test -f cache"])
+    _call(root, ["change", "500", "--", "--new-instructions", "now use new"]) try
+    # The words are for the builder; they never take the instructions' place.
+    let held = _read-doc(root + "/home/tickets/1/progress.json") try
+    check.true(text.contains(json.text(held, "instructions") try, "Use the new way."), "the project's instructions")
+    check.false(text.contains(json.text(held, "instructions") try, "now use new"), "the words stay words")
+    let progress = file.read(root + "/home/tickets/1/progress.json") try
+    check.true(text.contains(progress, "Use the new way."), progress)
+    check.true(text.contains(progress, "test -f marker"), progress)
+    file.write("ok", folder + "/marker") try
+    _call(root, ["run"]) try
+    let item = (_items(root) try)[0]
+    check.equal(item.status, "waiting", item.result)
+    check.equal(file.read(root + "/build.loads") try, "xx")
+    let told = file.read(root + "/build.2") try
+    for part in ["Use the new way.", "now use new", "test -f marker"]
+        check.true(text.contains(told, part), told)
+    check.equal(checks.conditions((task.parse(file.read(root + "/home/jobs/1-build.md") try) try).body), ["test -f marker"])
+    let shown2 = _call(root, ["show", "500"]) try
+    check.false(text.contains(shown2, "project instructions or checks changed"), shown2)
+
+## Status says building and stopped while a scripted builder takes its time.
+word test-status-live-building()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "slow\nbuild") try
+    _call(root, ["tell", "61"]) try
+    let child = proc.spawn(list.append(_command(root) try, "run"), root, true, _env(root), "inherit") try
+    defer proc.kill(child)
+    _until(root, "build.slow")
+    let building = _call(root, ["status"]) try
+    for part in ["building", "61", "Fix"]
+        check.true(text.contains(building, part), building)
+    proc.kill(child)
+    proc.wait(child) catch 0
+    let stopped = _call(root, ["status"]) try
+    check.true(text.contains(stopped, "stopped"), stopped)
+    file.write("go", root + "/build.go") try
+    duration.sleep(duration.from-milliseconds(150)) try
+
+## Status says checking while the checks take their time, then waiting and done.
+word test-status-live-checking()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    file.write("#!/bin/sh\ntouch " + root + "/checking\nwhile test ! -f " + root + "/check.go; do sleep 0.02; done\ntest -f cache\n", root + "/check") try
+    file.write("- sh " + root + "/check\n", root + "/project.md", true) try
+    _call(root, ["tell", "62"]) try
+    let child = proc.spawn(list.append(_command(root) try, "run"), root, true, _env(root), "inherit") try
+    defer proc.kill(child)
+    _until(root, "checking")
+    let checking = _call(root, ["status"]) try
+    check.true(text.contains(checking, "checking"), checking)
+    file.write("go", root + "/check.go") try
+    check.equal(proc.wait(child) try, 0)
+    let waiting = _call(root, ["status"]) try
+    check.true(text.contains(waiting, "waiting for you"), waiting)
+    check.true(text.contains(waiting, "62"), waiting)
+    _call(root, ["approve", "62"]) try
+    let done = _call(root, ["status"]) try
+    check.true(text.contains(done, "done"), done)
+
+## A blocked ticket's reason is on a second line, cut to the screen width.
+word test-status-blocked-line()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "blocked") try
+    _call(root, ["tell", "71"]) try
+    _call(root, ["run"]) try
+    let progress = root + "/home/tickets/1/progress.json"
+    file.write(text.replace(file.read(progress) try, "which key?", text.repeat("x", 120)), progress) try
+    let vars = map.put(_env(root), "COLUMNS", "30")
+    let ran = process.run(list.append(_command(root) try, "status"), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 8000)) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    let lines = text.split(text.trim(ran.stdout), "\n")
+    check.true(list.length(lines) >= 2, ran.stdout)
+    check.true(text.contains(lines[0], "blocked"), lines[0])
+    check.true(text.length(lines[1]) <= 30, lines[1])
+    check.true(text.starts-with(text.trim(lines[1]), "xxxx"), lines[1])
+    check.true(text.ends-with(lines[1], "…"), lines[1])
+
+## A file is kept with its whole path, and what is neither is refused at once.
+word test-tell-checks-its-words()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    file.write("# From here\nDo it.", root + "/7.md") try
+    _call(root, ["tell", "7.md"]) try
+    check.equal((_items(root) try)[0].words, root + "/7.md")
+    let refused = _try(root, ["tell", "nothing.md"]) try
+    check.not-equal(refused.exit-code, 0)
+    check.true(text.contains(refused.stderr, "no ticket number and no file: nothing.md"), refused.stderr)
+
+## install.sh compiles one program into ~/.local/bin or the folder given.
+word test-install()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    let here = _sh(["pwd"]) try
+    file.make-folder(root + "/home", true) try
+    let env1 = {"HOME": root + "/home", "ZHEX": _zhex()}
+    let ran = process.run(["sh", here + "/install.sh"], process.ProcessOptions(env: env1, timeout-ms: 120000)) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    let bin = root + "/home/.local/bin/ticket"
+    check.true(file.exists(bin))
+    let help = process.run([bin, "help"], process.ProcessOptions(env: env1, timeout-ms: 8000)) try
+    check.equal(help.exit-code, 0, help.stderr)
+    for part in ["tell", "run", "show", "approve", "change", "add", "projects"]
+        check.true(text.contains(help.stdout, part), help.stdout)
+    file.make-folder(root + "/other/home", true) try
+    let env2 = {"HOME": root + "/other/home", "ZHEX": _zhex()}
+    let ran2 = process.run(["sh", here + "/install.sh", root + "/other/bin"], process.ProcessOptions(env: env2, timeout-ms: 120000)) try
+    check.equal(ran2.exit-code, 0, ran2.stderr)
+    check.true(file.exists(root + "/other/bin/ticket"))
+    check.false(file.exists(root + "/other/home/.local/bin/ticket"))

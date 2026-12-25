@@ -1,0 +1,153 @@
+use agent
+use status
+use std/process
+
+word _sh(argv: List<String>) -> String
+    let ran = process.run(argv) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    text.trim(ran.stdout)
+
+word _clean(root: String) -> Unit
+    file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+
+word _state(home: String, items: List<agent.Item>) -> Unit
+    file.make-folder(home, true) try
+    file.write(json.encode(agent.State(items: items)) try, home + "/state.json") try
+
+word _progress(home: String, id: Int, phase: String, round: Int, since: String = "", reason: String = "") -> String
+    let folder = home + "/tickets/" + int.to-string(id)
+    file.make-folder(folder, true) try
+    let path = folder + "/progress.json"
+    let body = "{\"phase\":\"" + phase + "\",\"round\":" + int.to-string(round) + ",\"since\":" + json.encode(since) try + ",\"reason\":" + json.encode(reason) try + "}"
+    file.write(body, path) try
+    path
+
+word _job(home: String, id: Int, state: String, checks: String = "", cost: String = "not reported") -> Unit
+    let folder = home + "/jobs"
+    file.make-folder(folder, true) try
+    let body = "---\nstatus: " + state + "\ncost: " + cost + "\nchecks: " + json.encode(checks) try + "\n---\n\nx\n"
+    file.write(body, folder + "/" + int.to-string(id) + "-build.md") try
+
+word _issue(home: String, id: Int, number: String, title: String) -> Unit
+    let folder = home + "/tickets/" + int.to-string(id)
+    file.make-folder(folder, true) try
+    file.write(json.encode({"number": number, "title": title}) try, folder + "/issue.json") try
+
+word _only(home: String, all: Bool = true) -> status.Row
+    let rows = status.rows-at(home, "p", all)
+    check.equal(list.length(rows), 1)
+    rows[0]
+
+## Waiting to start is an item not yet begun, and an inbox ticket too.
+word test-waiting-to-start()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    let home = root + "/home"
+    file.make-folder(root + "/notes", true) try
+    file.write("# Wait here\nbody", root + "/notes/470.md") try
+    _state(home, [agent.Item(1, root + "/notes/470.md")]) try
+    let row = _only(home)
+    check.equal(row.state, "waiting to start")
+    check.equal(row.number, "470")
+    check.equal(row.title, "Wait here")
+    let inbox-home = root + "/inbox-home"
+    file.make-folder(inbox-home + "/inbox", true) try
+    file.write(json.encode(agent.Item(3, "475")) try, inbox-home + "/inbox/3.json") try
+    let waiting = _only(inbox-home)
+    check.equal(waiting.state, "waiting to start")
+    check.equal(waiting.number, "475")
+
+## The runner's phases, read while a run holds the folder.
+word test-running-states()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    # Preparing.
+    let prep = root + "/prep"
+    _state(prep, [agent.Item(1, "471")]) try
+    _progress(prep, 1, "prepare", 1) try
+    let lock = file.lock(prep + "/state.lock", false, false) try
+    check.equal(_only(prep).state, "preparing")
+    file.unlock(lock)
+    # Building with round, title and cost.
+    let build = root + "/build"
+    _state(build, [agent.Item(1, "472")]) try
+    _progress(build, 1, "build", 2) try
+    _job(build, 1, "building", "", "0.41") try
+    _issue(build, 1, "472", "Fix it") try
+    let held = file.lock(build + "/state.lock", false, false) try
+    let building = _only(build)
+    check.equal(building.state, "building")
+    check.equal(building.round, 2)
+    check.equal(building.cost, "$0.41")
+    check.equal(building.title, "Fix it")
+    file.unlock(held)
+    # Checking while the checks run.
+    let check = root + "/check"
+    _state(check, [agent.Item(1, "473")]) try
+    _progress(check, 1, "build", 1) try
+    _job(check, 1, "building", "running") try
+    let held2 = file.lock(check + "/state.lock", false, false) try
+    check.equal(_only(check).state, "checking")
+    file.unlock(held2)
+    # In review.
+    let review = root + "/review"
+    _state(review, [agent.Item(1, "474")]) try
+    _progress(review, 1, "review", 1) try
+    let held3 = file.lock(review + "/state.lock", false, false) try
+    check.equal(_only(review).state, "in review")
+    file.unlock(held3)
+
+## Waiting for you, blocked, done and stopped.
+word test-other-states()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    let wait = root + "/wait"
+    _state(wait, [agent.Item(1, "480", "waiting", "report")]) try
+    let since = instant.to-string(instant.now())
+    _progress(wait, 1, "waiting", 1, since) try
+    let waiting = _only(wait)
+    check.equal(waiting.state, "waiting for you")
+    check.true(text.contains(waiting.elapsed, "min"), waiting.elapsed)
+    check.equal(waiting.since, since)
+    let block = root + "/block"
+    _state(block, [agent.Item(1, "481", "blocked", "long report")]) try
+    let why = "permission refused: a very long shell command"
+    _progress(block, 1, "blocked", 1, "", why) try
+    let blocked = _only(block)
+    check.equal(blocked.state, "blocked")
+    check.equal(blocked.reason, why)
+    let done = root + "/done"
+    _state(done, [agent.Item(1, "482", "done", "report")]) try
+    let done-progress = _progress(done, 1, "done", 1) try
+    _job(done, 1, "review", "", "0.93") try
+    let finished = _only(done)
+    check.equal(finished.state, "done")
+    check.equal(finished.cost, "$0.93")
+    # Finished work older than two days is hidden unless --all.
+    _sh(["touch", "-d", "3 days ago", "--", done-progress]) try
+    check.equal(list.length(status.rows-at(done, "p", false)), 0)
+    check.equal(list.length(status.rows-at(done, "p", true)), 1)
+    # A ticket in the middle of its work with no run is stopped.
+    let stopped = root + "/stopped"
+    _state(stopped, [agent.Item(1, "483")]) try
+    _progress(stopped, 1, "build", 2) try
+    _job(stopped, 1, "building") try
+    check.equal(_only(stopped).state, "stopped")
+    # Sent back by the owner, before a run starts, it waits to start.
+    let queued = root + "/queued"
+    _state(queued, [agent.Item(1, "484")]) try
+    _progress(queued, 1, "build", 2) try
+    _job(queued, 1, "review") try
+    check.equal(_only(queued).state, "waiting to start")
+
+## Newer tickets come first.
+word test-newest-first()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    let home = root + "/home"
+    _state(home, [agent.Item(1, "490"), agent.Item(2, "491")]) try
+    let rows = status.rows-at(home, "p", true)
+    check.equal(list.length(rows), 2)
+    check.equal(rows[0].id, 2)
+    check.equal(rows[1].id, 1)

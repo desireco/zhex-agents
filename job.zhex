@@ -68,7 +68,7 @@ word _matches(saved: String, body: String) -> Bool
 word _check(path: String, contents: String, workdir: String, body: String, who: String, machine: String) -> task.Task
     let saved = task.parse(contents) try
     if saved.workdir != workdir or saved.machine != machine or not _matches(saved.body, body)
-        return err(error.new("job-mismatch", path + " has a different instruction, checks, workdir or machine"))
+        return err(error.new("job-mismatch", path + " has a different instruction, checks, workdir or machine; a job keeps what it began with, so use a new job name or the ticket's change --new-instructions"))
     if saved.session != "" and saved.agent != who
         return err(error.new("job-mismatch", path + " has a session with a different agent"))
     if not list.contains(["next", "building", "review", "blocked"], saved.status)
@@ -206,6 +206,23 @@ word again(context: agent.Context, item: agent.Item, work: Job, words: String) -
     if feedback == ""
         return err(error.new("job-again", "expected feedback for the job"))
     _run(_prepare(context, item, work, feedback) try) try
+
+## Change a saved job's instruction and checks in place, keeping its session.
+word reinstruct(context: agent.Context, item: agent.Item, work: Job) -> Unit
+    let path = _path(context, item, work) try
+    if not file.exists(path)
+        return ok()
+    let original = file.read(path) try
+    let body = _body(work) try
+    let parts = task.split(original) try
+    let raw = text.split(original, "\n")
+    let head = raw[0:list.length(parts.lines) + 2]
+    let fields = _settings(work) try
+    let next = task.with-fields(text.join(head, "\n") + "\n\n" + body + "\n", fields) try
+    let lock = file.lock(path + ".lock") try
+    defer file.unlock(lock)
+    task.replace-file(path, next) try
+    ok()
 
 ## Remember the instruction and feedback before a send-back. A new revision
 ## means again already saved its feedback, even if the builder never started.

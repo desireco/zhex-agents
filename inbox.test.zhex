@@ -1,0 +1,74 @@
+use agent
+use inbox
+use std/process
+
+word _sh(argv: List<String>) -> String
+    let ran = process.run(argv) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    text.trim(ran.stdout)
+
+word _clean(root: String) -> Unit
+    file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+
+## Without a run the ticket goes into state at once.
+word test-tell-in-state()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    let home = root + "/home"
+    inbox.tell(home, "463") try
+    inbox.tell(home, "464") try
+    let state = inbox.read-state(home) try
+    check.equal(list.length(state.items), 2)
+    check.equal(state.items[0].id, 1)
+    check.equal(state.items[1].words, "464")
+    check.equal(list.length(inbox.pending(home, state)), 0)
+
+## While a run holds the folder the ticket waits in inbox/<id>.json.
+word test-tell-in-inbox()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    let home = root + "/home"
+    inbox.tell(home, "463") try
+    let held = file.lock(home + "/state.lock", false, false) try
+    inbox.tell(home, "464") try
+    let state = inbox.read-state(home) try
+    check.equal(list.length(state.items), 1)
+    check.true(file.exists(home + "/inbox/2.json"))
+    let waiting = inbox.pending(home, state)
+    check.equal(list.length(waiting), 1)
+    check.equal(waiting[0].id, 2)
+    check.equal(waiting[0].words, "464")
+    # Taking it up twice adds it once, and it stays until cleared.
+    let merged = inbox.merge(home, state) try
+    check.equal(list.length(merged.items), 2)
+    check.true(file.exists(home + "/inbox/2.json"))
+    let again = inbox.merge(home, merged) try
+    check.equal(list.length(again.items), 2)
+    inbox.clear(home, again) try
+    check.false(file.exists(home + "/inbox/2.json"))
+    check.equal(list.length(inbox.pending(home, again)), 0)
+    file.unlock(held)
+
+## A state stop after the state is saved and before the inbox is cleared keeps
+## one ticket, and a stop before the save takes the file up again.
+word test-taken-once()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    let home = root + "/home"
+    file.make-folder(home + "/inbox", true) try
+    file.write(json.encode(agent.Item(1, "463")) try, home + "/inbox/1.json") try
+    # A stop before the save: state is still empty, so the file is taken.
+    let empty = inbox.read-state(home) try
+    check.equal(list.length(inbox.pending(home, empty)), 1)
+    # A stop after the save: state has it, and the file is cleared, not added twice.
+    file.delete(home + "/inbox/1.json") try
+    inbox.tell(home, "463") try
+    file.make-folder(home + "/inbox", true) try
+    file.write(json.encode(agent.Item(1, "463")) try, home + "/inbox/1.json") try
+    let state = inbox.read-state(home) try
+    check.equal(list.length(inbox.pending(home, state)), 0)
+    let merged = inbox.merge(home, state) try
+    check.equal(list.length(merged.items), 1)
+    inbox.clear(home, merged) try
+    check.false(file.exists(home + "/inbox/1.json"))

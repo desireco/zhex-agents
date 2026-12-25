@@ -1,0 +1,429 @@
+use agent
+use choose
+use harness
+use inbox
+use std/math
+use std/process
+use task
+
+## One ticket as the owner reads it in the status list.
+type Row = record
+    project: String
+    id: Int
+    number: String
+    state: String
+    round: Int = 1
+    elapsed: String = ""
+    cost: String = ""
+    title: String = ""
+    reason: String = ""
+    since: String = ""
+    order: Int = 0
+    age-ms: Int = -1
+
+type _At = record
+    phase: String = "create"
+    round: Int = 1
+    since: String = ""
+    reason: String = ""
+
+type _Job = record
+    status: String = ""
+    checks: String = ""
+    cost: String = ""
+
+type _Desc = record
+    state: String
+    reason: String = ""
+    round: Int = 1
+
+word _field(fields: Map<String, String>, key: String, fallback: String) -> String
+    match fields[key]
+        case Option.Some(value)
+            if value == ""
+                fallback
+            else
+                value
+        case Option.None
+            fallback
+
+word _read-at(path: String) -> Option<_At>
+    if not file.exists(path)
+        return Option.None
+    let raw = file.read(path) catch ""
+    let doc = json.parse(raw) catch problem
+        return Option.None
+    let phase = json.text(doc, "phase") catch "create"
+    let round = json.int(doc, "round") catch 1
+    let since = json.text(doc, "since") catch ""
+    let reason = json.text(doc, "reason") catch ""
+    Option.Some(_At(phase, round, since, reason))
+
+word _read-job(home: String, id: Int) -> Option<_Job>
+    let path = file.join(home, "jobs/" + int.to-string(id) + "-build.md")
+    if not file.exists(path)
+        return Option.None
+    let raw = file.read(path) catch ""
+    let parts = task.split(raw) catch problem
+        return Option.None
+    Option.Some(_Job(_field(parts.fields, "status", ""), _field(parts.fields, "checks", ""), _field(parts.fields, "cost", "")))
+
+word _held(home: String) -> Bool
+    let path = home + "/state.lock"
+    if not file.exists(path)
+        return false
+    let lock = file.lock(path, false, false) catch problem
+        if error.code(problem) == "file-lock" and error.detail(problem, "reason") == "busy"
+            return true
+        return false
+    file.unlock(lock)
+    false
+
+word _describe(home: String, item: agent.Item, at-opt: Option<_At>, job-opt: Option<_Job>, held: Bool) -> _Desc
+    let at = match at-opt
+        case Option.Some(value)
+            value
+        case Option.None
+            _At()
+    if item.status == "waiting"
+        return _Desc("waiting for you", "", at.round)
+    if item.status == "blocked"
+        let reason = if at.reason == ""
+            item.result
+        else
+            at.reason
+        return _Desc("blocked", reason, at.round)
+    if item.status == "done"
+        return _Desc("done", "", at.round)
+    match at-opt
+        case Option.None
+            return _Desc("waiting to start")
+        case Option.Some(value)
+            let phase = value.phase
+            if phase == "create" or phase == "prepare"
+                let state = if held
+                    "preparing"
+                else
+                    "stopped"
+                return _Desc(state, "", at.round)
+            if phase == "build"
+                let job = match job-opt
+                    case Option.Some(found)
+                        found
+                    case Option.None
+                        _Job()
+                if job.checks == "running"
+                    let state = if held
+                        "checking"
+                    else
+                        "stopped"
+                    return _Desc(state, "", at.round)
+                if job.status == "building"
+                    let state = if held
+                        "building"
+                    else
+                        "stopped"
+                    return _Desc(state, "", at.round)
+                if job.status == "review"
+                    if not held and at.round > 1
+                        return _Desc("waiting to start", "", at.round)
+                    let state = if held
+                        "checking"
+                    else
+                        "stopped"
+                    return _Desc(state, "", at.round)
+                if job.status == "blocked"
+                    if not held and at.round > 1
+                        return _Desc("waiting to start", "", at.round)
+                    return _Desc("blocked", at.reason, at.round)
+                let state = if held
+                    "building"
+                else
+                    "stopped"
+                return _Desc(state, "", at.round)
+            if phase == "commit"
+                let state = if held
+                    "checking"
+                else
+                    "stopped"
+                return _Desc(state, "", at.round)
+            if phase == "review"
+                let state = if held
+                    "in review"
+                else
+                    "stopped"
+                return _Desc(state, "", at.round)
+            if phase == "waiting"
+                return _Desc("waiting for you", "", at.round)
+            if phase == "done"
+                return _Desc("done", "", at.round)
+            if phase == "blocked"
+                return _Desc("blocked", at.reason, at.round)
+            let state = if held
+                phase
+            else
+                "stopped"
+            return _Desc(state, "", at.round)
+
+word _stat(path: String) -> (secs: Int, order: Int)
+    if not file.exists(path)
+        return (secs: 0, order: 0)
+    let one = process.run(["stat", "-c", "%Y", "--", path]) catch problem
+        return (secs: 0, order: 0)
+    if one.exit-code != 0 or one.truncated
+        return (secs: 0, order: 0)
+    let secs = text.to-int(text.trim(one.stdout)) catch 0
+    let two = process.run(["date", "-r", path, "+%s%N"]) catch problem
+        return (secs: secs, order: secs * 1_000_000_000)
+    if two.exit-code != 0 or two.truncated
+        return (secs: secs, order: secs * 1_000_000_000)
+    let order = text.to-int(text.trim(two.stdout)) catch (secs * 1_000_000_000)
+    (secs: secs, order: order)
+
+word _now-secs() -> Int
+    let ran = process.run(["date", "+%s"]) catch problem
+        return 0
+    if ran.exit-code != 0 or ran.truncated
+        return 0
+    text.to-int(text.trim(ran.stdout)) catch 0
+
+word _since-ms(raw: String) -> Int
+    if raw == ""
+        return -1
+    let when = instant.parse(raw) catch problem
+        return -1
+    let ms = duration.to-milliseconds(duration.between(when, instant.now()))
+    if ms < 0
+        0
+    else
+        ms
+
+word _elapsed(since: String, state: String, mtime: Int, now: Int) -> String
+    var ms = -1
+    if state == "waiting for you"
+        ms = _since-ms(since)
+    if ms < 0 and mtime > 0 and now > 0
+        ms = (now - mtime) * 1000
+    if ms < 0
+        ms = 0
+    _span(ms)
+
+# How long, in the one unit a person reads.
+word _span(ms: Int) -> String
+    let minutes = ms / 60_000
+    if minutes < 60
+        return minutes + " min"
+    if minutes < 48 * 60
+        return minutes / 60 + " h"
+    minutes / (24 * 60) + " days"
+
+word _job-files(home: String, id: Int) -> List<String>
+    let folder = file.join(home, "jobs")
+    if not file.exists(folder)
+        return []
+    let prefix = int.to-string(id) + "-"
+    let out: List<String> = []
+    let names = file.list(folder) catch []
+    for name in names
+        if text.starts-with(name, prefix) and text.ends-with(name, ".md")
+            list.append(out, file.join(folder, name))
+    out
+
+word _money(sum: Int) -> String
+    let cents = (sum + 5_000_000) / 10_000_000
+    let whole = cents / 100
+    let part = cents % 100
+    "$" + int.to-string(whole) + "." + text.pad-left(int.to-string(part), 2, "0")
+
+word _cost(home: String, id: Int) -> String
+    var sum = 0
+    var have = false
+    for path in _job-files(home, id)
+        let raw = file.read(path) catch ""
+        let parts = task.split(raw) catch problem
+            continue
+        let cost = _field(parts.fields, "cost", "")
+        if cost != "" and cost != "not reported"
+            sum = sum + harness.cost(cost)
+            have = true
+    if not have
+        return ""
+    _money(sum)
+
+word _issue-title(home: String, item: agent.Item) -> String
+    let path = file.join(home, "tickets/" + int.to-string(item.id) + "/issue.json")
+    if not file.exists(path)
+        return ""
+    let raw = file.read(path) catch ""
+    let doc = json.parse(raw) catch problem
+        return ""
+    json.text(doc, "title") catch ""
+
+word _title(home: String, item: agent.Item) -> String
+    let known = _issue-title(home, item)
+    if known != ""
+        return known
+    if item.words == "" or choose.number(item.words) == item.words
+        return ""
+    if not file.exists(item.words)
+        return ""
+    let body = file.read(item.words) catch ""
+    let first = text.trim(text.split(body, "\n")[0])
+    if text.starts-with(first, "# ")
+        return text.slice(first, 2)
+    first
+
+word _issue-number(home: String, item: agent.Item) -> String
+    let path = file.join(home, "tickets/" + int.to-string(item.id) + "/issue.json")
+    if not file.exists(path)
+        return ""
+    let doc = json.parse(file.read(path) catch "") catch problem
+        return ""
+    json.text(doc, "number") catch ""
+
+word _number-of(home: String, item: agent.Item) -> String
+    let known = _issue-number(home, item)
+    if known != ""
+        return known
+    var number = choose.number(item.words)
+    if number == ""
+        number = choose.number(file.base(item.words))
+    if number == ""
+        number = int.to-string(item.id)
+    number
+
+## The ticket rows of one project, newest first.
+word rows-at(home: String, name: String, all: Bool) -> List<Row>
+    let state = inbox.read-state(home) catch agent.State()
+    let items: List<agent.Item> = []
+    for item in state.items
+        list.append(items, item)
+    for item in inbox.pending(home, state)
+        list.append(items, item)
+    let held = _held(home)
+    let now = _now-secs()
+    let out: List<Row> = []
+    for item in items
+        let ticket = file.join(home, "tickets/" + int.to-string(item.id))
+        let progress = ticket + "/progress.json"
+        let at-opt = _read-at(progress)
+        let job-opt = _read-job(home, item.id)
+        let desc = _describe(home, item, at-opt, job-opt, held)
+        let since = match at-opt
+            case Option.Some(at)
+                at.since
+            case Option.None
+                ""
+        let stat-path = if file.exists(progress)
+            progress
+        else
+            home + "/state.json"
+        let st = _stat(stat-path)
+        let state-stat = _stat(home + "/state.json")
+        let newest = if st.order >= state-stat.order
+            st.order
+        else
+            state-stat.order
+        var finished-secs = st.secs
+        if state-stat.secs > 0 and (finished-secs == 0 or state-stat.secs < finished-secs)
+            finished-secs = state-stat.secs
+        let elapsed = _elapsed(since, desc.state, st.secs, now)
+        let age = if finished-secs > 0 and now > 0
+            (now - finished-secs) * 1000
+        else
+            -1
+        let row = Row(
+            project: name,
+            id: item.id,
+            number: _number-of(home, item),
+            state: desc.state,
+            round: desc.round,
+            elapsed: elapsed,
+            cost: _cost(home, item.id),
+            title: _title(home, item),
+            reason: desc.reason,
+            since: since,
+            order: newest,
+            age-ms: age)
+        if all or desc.state != "done" or age < 0 or age <= 172_800_000
+            list.append(out, row)
+    list.sort-with(out, _compare(_, _))
+
+word _compare(a: Row, b: Row) -> Int
+    if a.order > b.order
+        return -1
+    if a.order < b.order
+        return 1
+    if a.id > b.id
+        return -1
+    if a.id < b.id
+        return 1
+    0
+
+## Order rows newest first.
+word sort-rows(rows: List<Row>) -> List<Row>
+    list.sort-with(rows, _compare(_, _))
+
+word _details(row: Row) -> String
+    let parts = [row.state]
+    if row.round > 1
+        list.append(parts, "round " + row.round)
+    if row.elapsed != ""
+        list.append(parts, row.elapsed)
+    if row.cost != ""
+        list.append(parts, row.cost)
+    text.join(parts, ", ")
+
+word _widest(values: List<String>) -> Int
+    var width = 0
+    for one in values
+        width = math.max(width, text.length(one))
+    width
+
+word _width() -> Int
+    match env.get("COLUMNS")
+        case Option.Some(raw)
+            let cols = text.to-int(raw) catch 0
+            if cols > 0
+                return cols
+        case Option.None
+            pass
+    let size = terminal.size() catch (cols: 0, rows: 0)
+    if size.cols > 0
+        return size.cols
+    80
+
+# Without the spaces at its end.
+word _bare-end(line: String) -> String
+    var end = text.length(line)
+    while end > 0 and text.slice(line, end - 1, end) == " "
+        end = end - 1
+    text.slice(line, 0, end)
+
+word _cut-end(line: String, width: Int) -> String
+    if text.length(line) <= width
+        return _bare-end(line)
+    _bare-end(text.slice(line, 0, math.max(width - 1, 0))) + "…"
+
+word _cut(raw: String, width: Int) -> String
+    let flat = text.trim(text.replace(text.replace(raw, "\r", " "), "\n", " "))
+    if text.length(flat) <= width
+        return flat
+    text.trim(text.slice(flat, 0, math.max(width - 1, 0))) + "…"
+
+## Print rows, one line each, with a blocked ticket's reason below it.
+word show-rows(rows: List<Row>) -> Unit
+    let width = _width()
+    let projects = _widest([row.project for row in rows])
+    let numbers = _widest([row.number for row in rows])
+    let details = _widest([_details(row) for row in rows])
+    for row in rows
+        let left = text.pad-right(row.project, projects) + "  " + text.pad-left(row.number, numbers) + "  "
+        let line = left + text.pad-right(_details(row), details) + "  " + row.title
+        print(_cut-end(line, width))
+        if row.state == "blocked" and text.trim(row.reason) != ""
+            print(text.repeat(" ", text.length(left)) + _cut(row.reason, width - text.length(left)))
+
+## Print one project's tickets.
+word show(home: String, name: String, all: Bool) -> Unit
+    show-rows(sort-rows(rows-at(home, name, all)))

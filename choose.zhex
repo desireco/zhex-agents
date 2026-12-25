@@ -1,0 +1,178 @@
+use agent
+use inbox
+use project
+use task
+
+word _bad(message: String) -> Error
+    error.new("project", message)
+
+## The folder that holds named project files and their homes.
+word root() -> Result<String, Error>
+    match env.get("HOME")
+        case Option.Some(home)
+            if home != ""
+                return ok(file.join(home, ".zhex-agents/projects"))
+        case Option.None
+            pass
+    err(_bad("set HOME to use named projects"))
+
+## True when name has only letters, digits, - and _.
+word valid-name(name: String) -> Bool
+    if name == ""
+        return false
+    for i in range(0, text.length(name))
+        let c = text.code-at(name, i)
+        let letter = (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+        let digit = c >= 48 and c <= 57
+        if not (letter or digit or c == 45 or c == 95)
+            return false
+    true
+
+## The project file of name under root.
+word path-at(root: String, name: String) -> String
+    file.join(root, name + ".md")
+
+## The home folder of name under root.
+word home-at(root: String, name: String) -> String
+    file.join(root, name)
+
+## The names of the project files under root, sorted.
+word names-at(root: String) -> List<String>
+    if not file.exists(root)
+        return []
+    let out: List<String> = []
+    let names = file.list(root) catch []
+    for entry in names
+        if not text.ends-with(entry, ".md")
+            continue
+        let name = text.slice(entry, 0, text.length(entry) - 3)
+        if valid-name(name)
+            list.append(out, name)
+    list.sort(out)
+
+## The names of all named projects.
+word names() -> List<String>
+    names-at(root() try)
+
+## The project read from its named file.
+word project-at(root: String, name: String) -> project.Project
+    let path = path-at(root, name)
+    if not file.exists(path)
+        return err(_bad("no project named " + name + "; projects: " + text.join(names-at(root), ", ")))
+    project.load(path) try
+
+## Copy a checked project file into the projects folder under name.
+word add-at(root: String, name: String, source: String) -> Unit
+    if not valid-name(name)
+        return err(_bad("a project name has letters, digits, - and _"))
+    let contents = file.read(source) catch problem
+        return err(_bad("cannot read " + source + ": " + error.message(problem)))
+    project.parse(contents) catch problem
+        return err(_bad(source + " is not a valid project: " + error.message(problem)))
+    let target = path-at(root, name)
+    if file.exists(target)
+        return err(_bad("project " + name + " already exists at " + target))
+    file.make-folder-private(root, true) try
+    task.replace-file(target, contents) try
+
+word number(raw: String) -> String
+    var n = 0
+    while n < text.length(raw) and text.code-at(raw, n) >= 48 and text.code-at(raw, n) <= 57
+        n = n + 1
+    text.slice(raw, 0, n)
+
+## True when a ticket item answers to key by its words, file name or number.
+word same(item: agent.Item, key: String) -> Bool
+    if item.words == key
+        return true
+    if number(item.words) == item.words
+        return false
+    let base = file.base(item.words)
+    if base == key
+        return true
+    if number(key) != key
+        return false
+    var num = number(base)
+    if num == ""
+        num = int.to-string(item.id)
+    num == key
+
+word _items(home: String) -> List<agent.Item>
+    let state = inbox.read-state(home) catch agent.State()
+    let all: List<agent.Item> = []
+    for item in state.items
+        list.append(all, item)
+    for item in inbox.pending(home, state)
+        list.append(all, item)
+    all
+
+## Names of the projects whose tickets answer to key.
+word with-ticket-at(root: String, key: String) -> List<String>
+    let out: List<String> = []
+    for name in names-at(root)
+        for item in _items(home-at(root, name))
+            if same(item, key)
+                list.append(out, name)
+                break
+    out
+
+word _inside(path: String, folder: String) -> Bool
+    let real = project.absolute(path) catch (path)
+    let base = project.absolute(folder) catch (folder)
+    real == base or text.starts-with(real, base + "/")
+
+## Names of the projects whose repository or worktrees hold folder.
+word holding-at(root: String, folder: String) -> List<String>
+    let out: List<String> = []
+    for name in names-at(root)
+        let p = project-at(root, name) catch problem
+            continue
+        if _inside(folder, p.repository) or _inside(folder, p.worktrees)
+            list.append(out, name)
+    out
+
+word _hint(action: String, name: String, key: String) -> String
+    if action == "tell"
+        return "ticket tell " + name + " " + key
+    if key == ""
+        return "ticket " + name + " " + action
+    "ticket " + name + " " + action + " " + key
+
+word _choices(action: String, names: List<String>, key: String) -> Error
+    let lines = ["several projects could be meant; type one of:"]
+    for name in names
+        list.append(lines, _hint(action, name, key))
+    _bad(text.join(lines, "\n"))
+
+## The one project a ticket command means, or an error listing the choices.
+word pick-ticket-at(root: String, action: String, key: String, folder: String) -> Result<String, Error>
+    let found = with-ticket-at(root, key)
+    if list.length(found) == 1
+        return ok(found[0])
+    let here = holding-at(root, folder)
+    if list.length(found) > 1
+        if list.length(here) == 1 and list.contains(found, here[0])
+            return ok(here[0])
+        return err(_choices(action, found, key))
+    if action != "tell" and list.length(names-at(root)) > 0
+        return err(_bad("no project has a ticket " + key + "; `ticket` lists them"))
+    if list.length(here) == 1
+        return ok(here[0])
+    let all = names-at(root)
+    if list.length(all) == 1
+        return ok(all[0])
+    if list.length(all) == 0
+        return err(_bad("no projects; add one with: ticket add <name> <file>"))
+    err(_choices(action, all, key))
+
+## The one project a command without a ticket means, or an error listing choices.
+word pick-one-at(root: String, action: String, folder: String) -> Result<String, Error>
+    let here = holding-at(root, folder)
+    if list.length(here) == 1
+        return ok(here[0])
+    let all = names-at(root)
+    if list.length(all) == 1
+        return ok(all[0])
+    if list.length(all) == 0
+        return err(_bad("no projects; add one with: ticket add <name> <file>"))
+    err(_choices(action, all, ""))

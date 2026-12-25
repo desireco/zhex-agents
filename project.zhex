@@ -112,6 +112,14 @@ word absolute(folder: String) -> String
         return err(_bad("cannot resolve " + folder + ": " + result.stderr))
     text.trim(result.stdout)
 
+## Read the project file at path and resolve its folders.
+word load(path: String) -> Project
+    let p = parse(file.read(path) try) catch problem
+        return err(_bad(path + ": " + error.message(problem)))
+    let repo = absolute(p.repository) try
+    let trees = absolute(p.worktrees) try
+    Project(repo, p.base, trees, p.prepare, p.builder, p.reviewer, p.rounds, p.subject, p.instructions, p.checks)
+
 ## Read PROJECT or project.md in the current directory.
 word read() -> Project
     let path = match env.get("PROJECT")
@@ -119,10 +127,7 @@ word read() -> Project
             value
         case Option.None
             "project.md"
-    let p = parse(file.read(path) try) catch problem
-        return err(_bad(path + ": " + error.message(problem)))
-    let repo = absolute(p.repository) try
-    let trees = absolute(p.worktrees) try
+    let p = load(path) try
     if p.builder.name == p.reviewer.name and p.builder.model == p.reviewer.model
         console.err("note: builder and reviewer use the same agent and model")
-    Project(repo, p.base, trees, p.prepare, p.builder, p.reviewer, p.rounds, p.subject, p.instructions, p.checks)
+    p
