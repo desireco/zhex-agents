@@ -99,6 +99,8 @@ word _describe(home: String, item: agent.Item, at-opt: Option<_At>, job-opt: Opt
         case Option.None
             return _Desc("waiting to start")
         case Option.Some(value)
+            if not held and value.reason != "" and value.phase != "blocked"
+                return _Desc("stopped at a limit", value.reason, at.round)
             let phase = value.phase
             if phase == "create" or phase == "prepare"
                 let state = if held
@@ -421,7 +423,7 @@ word show-rows(rows: List<Row>) -> Unit
         let left = text.pad-right(row.project, projects) + "  " + text.pad-left(row.number, numbers) + "  "
         let line = left + text.pad-right(_details(row), details) + "  " + row.title
         print(_cut-end(line, width))
-        if row.state == "blocked" and text.trim(row.reason) != ""
+        if (row.state == "blocked" or row.state == "stopped at a limit") and text.trim(row.reason) != ""
             print(text.repeat(" ", text.length(left)) + _cut(row.reason, width - text.length(left)))
 
 ## Print one project's tickets.

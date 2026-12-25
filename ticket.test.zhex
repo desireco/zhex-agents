@@ -24,7 +24,7 @@ word _clean(root: String) -> Unit
     file.delete-tree(root) catch problem
         console.err(error.message(problem))
 
-word _setup(root: String, build: String, reviews: String, rounds: Int = 3) -> Unit
+word _setup(root: String, build: String, reviews: String, rounds: Int = 3, more: String = "", reviewer: String = "") -> Unit
     let repo = root + "/repo"
     _sh(["git", "init", "-q", "-b", "main", repo]) try
     _sh(["git", "config", "user.name", "Owner"], repo) try
@@ -39,8 +39,12 @@ word _setup(root: String, build: String, reviews: String, rounds: Int = 3) -> Un
     file.write(build, root + "/build") try
     file.write(reviews, root + "/review") try
     let script = " " + _zhex() + " run " + _sh(["pwd"]) try + "/testdata/scripted-agent.zhex"
-    let agents = "builder: env TICKET_SCRIPT=" + root + "/build" + script + "\nreviewer: env TICKET_SCRIPT=" + root + "/review" + script
-    let config = "---\nrepository: " + repo + "\nbase: main\nworktrees: " + root + "/trees\nprepare: sh " + root + "/prepare\n" + agents + "\nrounds: " + rounds
+    let reviewer-agent = if reviewer == ""
+        "env TICKET_SCRIPT=" + root + "/review" + script
+    else
+        reviewer
+    let agents = "builder: env TICKET_SCRIPT=" + root + "/build" + script + "\nreviewer: " + reviewer-agent
+    let config = "---\nrepository: " + repo + "\nbase: main\nworktrees: " + root + "/trees\nprepare: sh " + root + "/prepare\n" + agents + "\nrounds: " + rounds + more
     file.write(config + "\n---\nKeep the API.\n\n## Done when\n- test -f cache\n", root + "/project.md") try
     file.write("echo prepared >> cache\n", root + "/prepare") try
     file.write("#!/bin/sh\nset -eu\ntest \"$1 $2\" = 'issue view'\necho \"$3\" >> ../reads\ntest \"$3\" != 404 || { echo missing >&2; exit 1; }\ncat ../issue\n", root + "/fake") try
@@ -1313,6 +1317,54 @@ word test-tell-checks-its-words()
     let refused = _try(root, ["tell", "nothing.md"]) try
     check.not-equal(refused.exit-code, 0)
     check.true(text.contains(refused.stderr, "no ticket number and no file: nothing.md"), refused.stderr)
+
+## A ticket that stops at the reviewer's plan limit stays where it is, is
+## shown with the reason and the time the window starts again, and goes on
+## when the limit is raised. The review's own turns and dollars count.
+word test-review-limits()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    let lines = "verdict: approve|5h=0;7d=95;cost=0.20\nverdict: approve|5h=0;7d=95;cost=0.20\nverdict: approve|5h=0;7d=95;cost=0.20\n"
+    file.write(lines, root + "/review-orders") try
+    let reviewer = "env QUOTA_SCRIPT=" + root + "/review-orders QUOTA_STATE=" + root + " " + _zhex() + " run " + _sh(["pwd"]) try + "/testdata/quota-agent.zhex"
+    _setup(root, "build", "", 3, "\nreviewer-max-plan: 80", reviewer) try
+    _call(root, ["tell", "485"]) try
+    let first = _try(root, ["run"]) try
+    check.not-equal(first.exit-code, 0)
+    check.true(text.contains(first.stderr + first.stdout, "plan limit 80%"), first.stderr)
+    let item = (_items(root) try)[0]
+    check.equal(item.status, "next")
+    let status = _call(root, ["status"]) try
+    check.true(text.contains(status, "stopped at a limit"), status)
+    check.true(text.contains(status, "resets 2026-12-30T16:55:12Z"), status)
+    let progress = _read-doc(root + "/home/tickets/1/progress.json") try
+    check.equal(json.text(progress, "phase") try, "review")
+    check.true(text.contains(json.text(progress, "reason") try, "plan limit 80%"), json.text(progress, "reason") try)
+    check.false(file.exists(root + "/review.taken"))
+    file.write(text.replace(file.read(root + "/project.md") try, "reviewer-max-plan: 80", "reviewer-max-plan: 100"), root + "/project.md") try
+    _call(root, ["run"]) try
+    let done = (_items(root) try)[0]
+    check.equal(done.status, "done", done.result)
+    let saved = task.parse(file.read(root + "/home/jobs/1-review.md") try) try
+    check.equal(saved.cost, "0.200000000")
+    let shown = _call(root, ["show", "485"]) try
+    check.true(text.contains(shown, "cost: $0.20"), shown)
+    let listed = _call(root, ["status"]) try
+    check.true(text.contains(listed, "$0.20"), listed)
+
+## A builder that reports no cost stops at its cost limit without blocking.
+word test-ticket-limit-unknown()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup(root, "build", "approve", 3, "\nbuilder-max-cost: 0.50") try
+    _call(root, ["tell", "486"]) try
+    let first = _try(root, ["run"]) try
+    check.not-equal(first.exit-code, 0)
+    let item = (_items(root) try)[0]
+    check.equal(item.status, "next")
+    let status = _call(root, ["status"]) try
+    check.true(text.contains(status, "stopped at a limit"), status)
+    check.true(text.contains(status, "no cost"), status)
 
 ## install.sh compiles one program into ~/.local/bin or the folder given.
 word test-install()

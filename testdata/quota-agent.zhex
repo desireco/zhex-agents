@@ -1,0 +1,182 @@
+# An agent that answers `quota/status` from a script, for tests of the plan
+# limit. Codex reports its plan only when asked, so the runner asks it between
+# turns; this agent speaks the Agent Client Protocol by hand, so a request the
+# runner sends there can be answered. It needs no network and no account.
+#
+# QUOTA_SCRIPT names a file of lines, one per turn: `<reply>|<quota>`. Each
+# turn answers with the next line's reply. The quota of the line of the turn
+# that comes next is what an ask between turns is answered with:
+# `5h=<p>;7d=<p>` gives both windows, `empty` gives no pool, `error` refuses
+# the request, `never` never answers, and `rise:<p>` gives <p> plus 50 for
+# every turn already taken. `;cost=<c>` also reports that many dollars as the
+# cost of the session so far. QUOTA_STATE names the folder the count of turns
+# is kept in, so a reviewer whose work folder is copied is not seen to change
+# it; the work folder itself when it is not given.
+
+word _script() -> String
+    match env.get("QUOTA_SCRIPT")
+        case Option.Some(path)
+            path
+        case Option.None
+            ""
+
+word _lines() -> List<String>
+    let path = _script()
+    if path == ""
+        return []
+    text.split(text.trim(file.read(path) catch ""), "\n")
+
+word _state() -> String
+    match env.get("QUOTA_STATE")
+        case Option.Some(folder)
+            if folder != ""
+                return file.join(folder, "quota.taken")
+        case Option.None
+            pass
+    "quota.taken"
+
+# How many turns this conversation has already answered, over all runs.
+word _taken() -> Int
+    text.to-int(text.trim(file.read(_state()) catch "")) catch 0
+
+word _line(at: Int) -> String
+    let lines = _lines()
+    if at < 0 or at >= list.length(lines)
+        return ""
+    lines[at]
+
+word _part(line: String, at: Int) -> String
+    let parts = text.split(line, "|")
+    if at >= list.length(parts)
+        return ""
+    parts[at]
+
+word _id-text(id: Json) -> String
+    match id
+        case Json.Number(literal)
+            literal
+        case Json.Text(shown)
+            json.encode(shown) catch problem
+                "null"
+        case _
+            "null"
+
+word _write(line: String) -> Unit
+    console.write(line)
+
+word _send-result(id: Json, result: Json) -> Unit
+    let body = json.encode(result) catch problem
+        return
+    _write("{\"jsonrpc\":\"2.0\",\"id\":" + _id-text(id) + ",\"result\":" + body + "}\n")
+
+word _send-error(id: Json, code: Int, message: String) -> Unit
+    let body = json.encode(message) catch problem
+        return
+    _write("{\"jsonrpc\":\"2.0\",\"id\":" + _id-text(id) + ",\"error\":{\"code\":" + int.to-string(code) + ",\"message\":" + body + "}}\n")
+
+word _emit(update: Json) -> Unit
+    let params = Json.Object({"sessionId": Json.Text("quota-1"), "update": update})
+    let body = json.encode(params) catch problem
+        return
+    _write("{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":" + body + "}\n")
+
+word _say(words: String) -> Unit
+    _emit(Json.Object({
+        "sessionUpdate": Json.Text("agent_message_chunk"),
+        "content": Json.Object({"type": Json.Text("text"), "text": Json.Text(words)})
+    }))
+
+word _meter(id: String, label: String, percent: String, window: String, resets: String) -> Json
+    Json.Object({
+        "meterId": Json.Text(id),
+        "label": Json.Text(label),
+        "usedPercent": Json.Number(percent),
+        "window": Json.Text(window),
+        "resetsAt": Json.Text(resets)})
+
+# The meters one quota spec names, keyed by meter id.
+word _meters-of(spec: String, taken: Int) -> Map<String, Json>
+    var out: Map<String, Json> = {}
+    for token in text.split(spec, ";")
+        if text.starts-with(token, "5h=")
+            map.put(out, "primary", _meter("primary", "5h limit", text.slice(token, 3), "PT5H", "2026-12-25T06:12:17.000Z"))
+        elif text.starts-with(token, "7d=")
+            map.put(out, "secondary", _meter("secondary", "Weekly limit", text.slice(token, 3), "P7D", "2026-12-30T16:55:12.000Z"))
+        elif text.starts-with(token, "rise:")
+            let risen = (text.to-int(text.slice(token, 5)) catch 0) + 50 * taken
+            map.put(out, "secondary", _meter("secondary", "Weekly limit", int.to-string(risen), "P7D", "2026-12-30T16:55:12.000Z"))
+    out
+
+# Answer an ask between turns. The spec of `empty` names no meter, so the
+# answer has no pool.
+word _answer-quota(id: Json, line: String, taken: Int) -> Unit
+    let spec = _part(line, 1)
+    if spec == "error"
+        _send-error(id, -32601, "no quota here")
+        return
+    if spec == "never"
+        return
+    let meters = _meters-of(spec, taken)
+    var listed: List<Json> = []
+    for id-of in ["primary", "secondary"]
+        match meters[id-of]
+            case Option.Some(meter)
+                list.append(listed, meter)
+            case Option.None
+                pass
+    let pools: List<Json> = []
+    if list.length(listed) > 0
+        list.append(pools, Json.Object({"poolId": Json.Text("codex"), "meters": Json.List(listed)}))
+    _send-result(id, Json.Object({"pools": Json.List(pools)}))
+
+# The cost of the session so far, when the turn's own line asks for one.
+word _emit-cost(spec: String) -> Unit
+    for token in text.split(spec, ";")
+        if text.starts-with(token, "cost=")
+            _emit(Json.Object({
+                "sessionUpdate": Json.Text("usage_update"),
+                "used": Json.Number("10"),
+                "cost": Json.Object({"amount": Json.Number(text.slice(token, 5)), "currency": Json.Text("USD")})
+            }))
+
+# One turn: report the cost, say the reply, count the turn, end the turn.
+word _turn(id: Json) -> Unit
+    let taken = _taken()
+    let line = _line(taken)
+    let spec = _part(line, 1)
+    _emit-cost(spec)
+    let reply = _part(line, 0)
+    if reply != ""
+        _say(reply)
+    file.write(int.to-string(taken + 1) + "\n", _state()) catch problem
+        console.err(error.message(problem))
+    _send-result(id, Json.Object({"stopReason": Json.Text("end_turn")}))
+
+word main()
+    while true
+        let line = read-line("") catch
+            console.exit(0)
+        let doc = json.parse(line) catch problem
+            continue
+        let method = json.text(doc, "method") catch ""
+        let id = match json.field(doc, "id")
+            case Option.Some(value)
+                value
+            case Option.None
+                continue
+        if method == "initialize"
+            _send-result(id, Json.Object({
+                "protocolVersion": Json.Number("1"),
+                "agentInfo": Json.Object({"name": Json.Text("quota"), "version": Json.Text("1")}),
+                "agentCapabilities": Json.Object({"loadSession": Json.Bool(true)})
+            }))
+        elif method == "session/new"
+            _send-result(id, Json.Object({"sessionId": Json.Text("quota-1")}))
+        elif method == "session/load"
+            _send-result(id, Json.Object({}))
+        elif method == "session/prompt"
+            _turn(id)
+        elif method == "quota/status"
+            _answer-quota(id, _line(_taken()), _taken())
+        else
+            _send-error(id, -32601, "Method not found")

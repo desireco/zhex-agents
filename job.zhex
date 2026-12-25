@@ -4,7 +4,8 @@ use loop
 use pool
 use task
 
-## A coding task handed out by a step. The name belongs to one item.
+## A coding task handed out by a step. The name belongs to one item. An empty
+## limit is none: the task file's own default then holds.
 type Job = record
     name: String
     instruction: String
@@ -16,6 +17,8 @@ type Job = record
     permissions: String = task.default-permissions
     step-limit: Int = task.default-step-limit
     machine: String = ""
+    max-cost: String = ""
+    max-plan: String = ""
 
 ## The status, reason and last 2,000 characters of the reply.
 type End = record
@@ -46,6 +49,8 @@ word _settings(work: Job) -> Map<String, String>
         "model": task.quoted(work.model) try,
         "thinking": task.quoted(work.thinking) try,
         "permissions": task.quoted(work.permissions) try,
+        "max-cost": task.quoted(work.max-cost) try,
+        "max-plan": task.quoted(work.max-plan) try,
         "step-limit": int.to-string(work.step-limit)
     }
     if work.machine != ""

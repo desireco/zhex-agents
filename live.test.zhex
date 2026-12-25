@@ -426,8 +426,8 @@ word _note-event(seen: List<String>, event: executor.Event) -> Unit
     match event
         case executor.Event.Usage(context, tokens, cost, elapsed-ms)
             list.append(seen, "cost:" + cost)
-        case executor.Event.Plan(plan, share)
-            list.append(seen, "plan:" + plan + ":" + share)
+        case executor.Event.Plan(plan, share, resets)
+            list.append(seen, "plan:" + plan + ":" + share + ":" + resets)
         case _
             pass
 
@@ -444,7 +444,28 @@ word test-usage-update-reports-cost-and-plan()
     check.equal(reply.words, "done")
     check.true(list.contains(seen, "cost:0.25"), text.join(seen, ","))
     check.equal(seen[-1], "cost:0.25")
-    check.true(list.contains(seen, "plan:5h 5%, 7d 46%:46"), text.join(seen, ","))
+    check.true(list.contains(seen, "plan:5h 5%, 7d 46%:46:2030-03-17T17:46:40Z"), text.join(seen, ","))
+
+## Codex's plan is asked between turns. An agent that does not know the
+## request has said nothing.
+word test-quota-ask-reports-pools()
+    let root = scratch() try
+    defer clean(root)
+    file.write("done|5h=0;7d=31", root + "/orders") try
+    let seen: List<String> = []
+    let sink = _note-event(seen, _)
+    let repo = sh(["pwd"], ".") try
+    let argv = ["env", "QUOTA_SCRIPT=" + root + "/orders", zhex(), "run", repo + "/testdata/quota-agent.zhex"]
+    let who = live.new("quota", argv, 10_000, "", "", sink)
+    let talk = executor.open(who, "", root) try
+    defer executor.close(talk)
+    executor.ask-plan(talk)
+    check.equal(seen, ["plan:5h 0%, 7d 31%:31:2026-12-30T16:55:12Z"])
+    let before = list.length(seen)
+    let plain = executor.open(live.new("scripted", scripted-argv() try, 10_000, "", "", sink), "", root) try
+    defer executor.close(plain)
+    executor.ask-plan(plain)
+    check.equal(list.length(seen), before)
 
 word test-usage-without-cost-stays-unreported()
     let root = scratch() try
@@ -459,7 +480,7 @@ word test-usage-without-cost-stays-unreported()
 
 word _stop-at-eighty(event: executor.Event) -> String
     match event
-        case executor.Event.Plan(plan, share)
+        case executor.Event.Plan(plan, share, resets)
             if share >= 80
                 "plan limit 80%"
             else

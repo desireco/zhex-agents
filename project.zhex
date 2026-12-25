@@ -1,14 +1,18 @@
 use checks
+use harness
 use known
 use std/process
 use task
 
-## One side of a ticket. An empty model or thinking level uses the agent's own.
+## One side of a ticket. An empty model or thinking level uses the agent's
+## own; an empty limit is none.
 type Role = record
     name: String
     model: String
     thinking: String
     permissions: String
+    max-cost: String = ""
+    max-plan: String = ""
 
 ## Settings shared by all tickets in a project.
 type Project = record
@@ -45,13 +49,15 @@ word _required(parts: task.Parts, key: String) -> String
 word _role(parts: task.Parts, key: String) -> Role
     let name = _required(parts, key) try
     if key == "reviewer" and name == "me"
-        for field in ["reviewer-model", "reviewer-thinking", "reviewer-permissions"]
+        for field in ["reviewer-model", "reviewer-thinking", "reviewer-permissions", "reviewer-max-cost", "reviewer-max-plan"]
             if map.contains(parts.fields, field)
                 return err(_bad("reviewer: me takes no " + field))
         return Role(name, "", "", "")
     let permissions = _field(parts, key + "-permissions", "refuse")
     let model = _field(parts, key + "-model")
     let thinking = _field(parts, key + "-thinking")
+    let max-cost = _limit-cost(_field(parts, key + "-max-cost"), key + "-max-cost") try
+    let max-plan = _limit-plan(_field(parts, key + "-max-plan"), key + "-max-plan") try
     if key == "reviewer" and permissions != "refuse"
         return err(_bad("reviewer-permissions must be refuse"))
     if not list.contains(["refuse", "allow-once"], permissions)
@@ -62,7 +68,22 @@ word _role(parts: task.Parts, key: String) -> Role
     else
         known.command(name) catch problem
             return err(_bad(key + ": " + error.message(problem)))
-    Role(name, model, thinking, permissions)
+    Role(name, model, thinking, permissions, max-cost, max-plan)
+
+word _limit-cost(raw: String, key: String) -> String
+    if raw == ""
+        return ""
+    if harness.cost(raw) <= 0
+        return err(_bad(key + " must be dollars above 0, such as 0.50, found \"" + raw + "\""))
+    raw
+
+word _limit-plan(raw: String, key: String) -> String
+    if raw == ""
+        return ""
+    let percent = text.to-int(raw) catch 0
+    if percent < 1 or percent > 100
+        return err(_bad(key + " must be a whole percentage from 1 to 100, found \"" + raw + "\""))
+    raw
 
 word _instructions(body: String) -> String
     let kept: List<String> = []
@@ -80,7 +101,7 @@ word parse(contents: String) -> Project
     let parts = task.split(contents) try
     let fields = ["repository", "base", "worktrees", "prepare", "rounds", "commit-subject"]
     for key in ["builder", "reviewer"]
-        list.append-all(fields, [key, key + "-model", key + "-thinking", key + "-permissions"])
+        list.append-all(fields, [key, key + "-model", key + "-thinking", key + "-permissions", key + "-max-cost", key + "-max-plan"])
     for key in map.keys(parts.fields)
         if not list.contains(fields, key)
             return err(_bad("unknown project field " + key))

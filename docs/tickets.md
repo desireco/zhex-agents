@@ -64,8 +64,11 @@ The text is given to the builder for every ticket. The checks come only from `##
 | `builder`, `reviewer` | required | A known agent, `zhex`, or a whole command. `reviewer` may also be `me`. |
 | `builder-model`, `builder-thinking`, and the same for `reviewer` | the agent's own | As in a task file. `zhex` needs a model. Not with `reviewer: me`. |
 | `builder-permissions` | `refuse` | `refuse` or `allow-once`. A reviewer is always refused. |
+| `builder-max-cost`, `builder-max-plan`, and the same for `reviewer` | none | The most dollars and the plan share each side may use, as `max-cost` and `max-plan` in a task file. The dollars count for the whole ticket, over all its rounds. Not with `reviewer: me`. |
 | `rounds` | 3 | How often a change may be built and reviewed. |
 | `commit-subject` | `{title} (#{number})` | The first line of the commit. `{number}` and `{title}` stand for the ticket. |
+
+A ticket that stops at a limit is not blocked: it stays where it is, `ticket` shows `stopped at a limit` with the reason and the time the window starts again, and `ticket run` goes on when there is room again. The review's own turns are written to the usage file, and their dollars count in what `ticket` shows.
 
 ## Named projects
 
@@ -103,7 +106,7 @@ The commit holds what the builder left and nothing else. Before the checks run, 
 
 ## Review it yourself
 
-Set `reviewer: me` to review each change yourself. No reviewer agent is started and no account is used. `reviewer: me` takes no `reviewer-model`, `reviewer-thinking` or `reviewer-permissions`; any of them is an error.
+Set `reviewer: me` to review each change yourself. No reviewer agent is started and no account is used. `reviewer: me` takes no `reviewer-model`, `reviewer-thinking`, `reviewer-permissions`, `reviewer-max-cost` or `reviewer-max-plan`; any of them is an error.
 
 After the build is committed and its checks pass, the item is `waiting` and the run goes on with the next ticket. A run with only waiting items prints each with its `show` command and exits 0. `status` says which items wait and since when.
 

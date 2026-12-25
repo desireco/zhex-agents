@@ -219,8 +219,14 @@ word answer-kind(setting: String) -> String
 # the caller decides what the agent's report means.
 word _step(path: String, job: task.Task, folder: String, talk: executor.Talk, track: List<usage.Track>, reply-to: (executor.Question) -> String, words: String, attempt: Int, on-write: (String) -> Unit) -> _Step
     usage.begin(track)
+    # An agent that reports its plan only when asked, such as Codex, is asked
+    # between turns: before the first one and after each one, never during.
+    if track[0].limits.max-plan > 0
+        executor.ask-plan(talk)
     let early = usage.before-turn(track)
     if early != ""
+        _write(path, usage.changes(track), on-write) catch write-problem
+            console.err("note: " + error.message(write-problem))
         return err(error.new("limit-reached", early))
     let reply = executor.say(talk, words, reply-to) catch problem
         # The turn began, so it counts in the usage file even when it ended

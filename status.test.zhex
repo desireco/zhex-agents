@@ -140,6 +140,17 @@ word test-other-states()
     _progress(queued, 1, "build", 2) try
     _job(queued, 1, "review") try
     check.equal(_only(queued).state, "waiting to start")
+    # Stopped at a limit: it stays where it is, with the reason and when it
+    # goes on.
+    let limited = root + "/limited"
+    _state(limited, [agent.Item(1, "485")]) try
+    let limited-why = "plan limit 80%, resets 2026-12-30T16:55:12Z"
+    _progress(limited, 1, "build", 2, "", limited-why) try
+    _job(limited, 1, "building") try
+    let at-limit = _only(limited)
+    check.equal(at-limit.state, "stopped at a limit")
+    check.equal(at-limit.reason, limited-why)
+    check.equal(at-limit.round, 2)
 
 ## Newer tickets come first.
 word test-newest-first()

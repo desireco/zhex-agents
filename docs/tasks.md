@@ -50,7 +50,7 @@ Fields come first, one `key: value` on each line between two `---` lines. Everyt
 | `machine` | you | empty | The host to run the task on, as `ssh` knows it. Empty runs it here. |
 | `permissions` | you | `refuse` | How to answer a permission request: `refuse` or `allow-once`. It does not turn off the harness confinement. |
 | `max-cost` | you | `1.00` for `zhex`, none for others | The most dollars the agent may spend on this task, over all runs. At the limit the task stops with `limit-reached`; raise it to go on. |
-| `max-plan` | you | none | A whole percentage from 1 to 100. The task stops with `limit-reached` when any plan window the agent reports reaches it. Not available for `codex` or `zhex`, which cannot report plan usage. |
+| `max-plan` | you | none | A whole percentage from 1 to 100. The task stops with `limit-reached` when any plan window the agent reports reaches it. `codex` is asked between turns only. Not for `zhex`, which is paid by use: set `max-cost`. |
 | `confine` | you | `on` | `off` turns off the `zhex` agent's sandbox. It is an error for any other agent. |
 | `check-confine` | you | `on` for `zhex` unless `confine: off`, else `off` | `on` runs the checks under `bwrap`; `off` runs them as you. |
 | `check-writable` | you | empty | Folders a confined check may write, separated by spaces. Each is absolute or starts with `~/`. |
@@ -87,7 +87,7 @@ To answer a blocked task, edit the instruction and set `status: next`. To stop a
 The agent is asked to end its reply with a line `done`, `blocked: <reason>` or `continue`. Only the last line counts.
 
 - **Files the agent already changed stay changed**, however the run ends.
-- **A turn can run past its limit, and how far depends on the agent.** See [agents.md](agents.md) for when each agent reports cost and plan.
+- **A turn can run past its limit, and how far depends on the agent.** The runner checks a cost or plan limit with every usage report and stops the turn there. OpenCode sends its one usage report at the end of a turn, so for OpenCode a limit works between turns only, and one turn can go far past it. Claude Code gives its plan about 1 s into a turn and its cost at the end, Pi its cost after every model reply. For Codex the plan is asked between turns only, so a plan limit can stop it between turns and one turn can go past it; Codex reports no cost, so a cost limit stops it with `limit-unknown` after its first turn. A cancelled agent gets up to 30 seconds to finish. The runner stops a silent agent after `timeout-ms` without output. For `zhex`, `max-cost` is checked before the next model call, so one model reply and the commands it asks for can run past it.
 
 ## Run several tasks
 

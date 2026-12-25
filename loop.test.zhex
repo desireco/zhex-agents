@@ -565,6 +565,88 @@ word test-session-cost-starts-again-from-zero()
     check.equal(field(path, "cost") try, "0.250000000")
     check.equal(field(path, "session") try, "scripted-1")
 
+# A task whose agent answers quota/status like Codex does, from a script.
+word given-quota(root: String, script: String, more: String = "") -> String
+    let path = root + "/task.md"
+    file.write(script, root + "/orders") try
+    let agent = "env QUOTA_SCRIPT=" + root + "/orders " + zhex() + " run " + sh(["pwd"], ".") try + "/testdata/quota-agent.zhex"
+    let head = "---\ntitle: Try\nstatus: next\nagent: " + agent + "\nworkdir: " + root + "/work\n" + more
+    file.write(head + "---\n\nDo the thing.\n\n## Done when\n\n- true\n", path) try
+    path
+
+word test-codex-plan-under-the-limit()
+    let root = scratch() try
+    defer clean(root)
+    let path = given-quota(root, "done|5h=0;7d=31", "max-plan: 80\n") try
+    let usage-dir = root + "/own-usage"
+    let ran = process.run([zhex(), "run", "runner.zhex", path], process.ProcessOptions(env: {"ZHEX_USAGE_DIR": usage-dir})) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    check.equal(field(path, "status") try, "review")
+    check.equal(field(path, "plan") try, "5h 0%, 7d 31%")
+    let lines = text.split(text.trim(file.read(usage-dir + "/usage.jsonl") try), "\n")
+    let doc = json.parse(lines[0]) try
+    check.equal(json.text(doc, "plan") try, "5h 0%, 7d 31%")
+    check.equal(json.text(doc, "resets") try, "2026-12-30T16:55:12Z")
+
+## A limit the ask answers before the first turn does not begin the task, and
+## says when the window starts again.
+word test-codex-plan-over-before-the-first-turn()
+    let root = scratch() try
+    defer clean(root)
+    let path = given-quota(root, "done|5h=0;7d=95", "max-plan: 80\n") try
+    var code = ""
+    var said = ""
+    loop.run(path) catch problem
+        code = error.code(problem)
+        said = error.message(problem)
+        loop.Outcome("")
+    check.equal(code, "limit-reached")
+    check.true(text.contains(said, "plan limit 80%"), said)
+    check.true(text.contains(said, "resets 2026-12-30T16:55:12Z"), said)
+    check.equal(field(path, "status") try, "building")
+    check.equal(field(path, "session") try, "quota-1")
+    check.equal(field(path, "attempts") try, "(missing)")
+    check.equal(field(path, "plan") try, "5h 0%, 7d 95%")
+    check.false(file.exists(root + "/work/quota.taken"), "no turn was begun")
+    file.write(text.replace(file.read(path) try, "max-plan: 80", "max-plan: 100"), path) try
+    check.equal((loop.run(path) try).status, "review")
+    check.equal(field(path, "attempts") try, "1")
+    check.equal(field(path, "session") try, "quota-1")
+
+## The plan is asked again between turns, so a share that rises stops the run
+## at the turn after it crossed.
+word test-codex-plan-rises-between-turns()
+    let root = scratch() try
+    defer clean(root)
+    let path = given-quota(root, "working|rise:40\ndone|rise:40", "max-plan: 80\n") try
+    check.equal(code-of(path), "limit-reached")
+    check.equal(field(path, "attempts") try, "1")
+    check.equal(field(path, "plan") try, "7d 90%")
+    check.equal(field(path, "session") try, "quota-1")
+    file.write(text.replace(file.read(path) try, "max-plan: 80", "max-plan: 95"), path) try
+    check.equal((loop.run(path) try).status, "review")
+    check.equal(field(path, "attempts") try, "2")
+
+## An agent that answers an error, or with no pool, or never, has said
+## nothing: the run stops with limit-unknown after its first turn.
+word test-codex-quota-says-nothing()
+    for spec in ["error", "empty"]
+        let root = scratch() try
+        defer clean(root)
+        let path = given-quota(root, "done|" + spec, "max-plan: 80\n") try
+        check.equal(code-of(path), "limit-unknown")
+        check.equal(field(path, "status") try, "building")
+        check.equal(field(path, "attempts") try, "1")
+        check.equal(field(path, "plan") try, "not reported")
+
+word test-codex-quota-never-answers()
+    let root = scratch() try
+    defer clean(root)
+    let path = given-quota(root, "done|never", "max-plan: 80\ntimeout-ms: 2500\n") try
+    check.equal(code-of(path), "limit-unknown")
+    check.equal(field(path, "attempts") try, "1")
+    check.equal(field(path, "plan") try, "not reported")
+
 word run-with-usage(path: String, folder: String) -> process.ProcessResult
     process.run([zhex(), "run", "runner.zhex", path], process.ProcessOptions(env: {"ZHEX_USAGE_DIR": folder})) try
 
@@ -604,6 +686,7 @@ word test-usage-record-and-report()
     check.true(text.index-of(ran.stdout, "last 24 hours 2 turns, $0.3000") >= 0, ran.stdout)
     check.true(text.index-of(ran.stdout, "last 5 hours 2 turns, $0.3000") >= 0, ran.stdout)
     check.true(text.index-of(ran.stdout, "last plan 5h 5%, 7d 46%") >= 0, ran.stdout)
+    check.true(text.index-of(ran.stdout, "resets 2030-03-17T17:46:40Z") >= 0, ran.stdout)
     check.false(text.index-of(ran.stdout, "old-agent") >= 0, ran.stdout)
 
 ## An agent whose turns gave no cost is listed too, and a turn that timed out

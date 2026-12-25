@@ -32,13 +32,14 @@ type Reply = record
 ## command, its status line and its output. `Usage` gives the size of the
 ## conversation in tokens, total tokens used, cost text and elapsed time.
 ## `Plan` gives the last share of each plan window as text, such as
-## "5h 5%, 7d 46%", and the highest window as a whole percent.
+## "5h 5%, 7d 46%", the highest window as a whole percent, and the time that
+## window starts again, or "" when the agent does not say.
 type Event = choice
     Text(words: String)
     CommandStarted(command: String)
     CommandEnded(command: String, status: String, output: String)
     Usage(context: Int, tokens: Int, cost: String, elapsed-ms: Int)
-    Plan(plan: String, share: Int)
+    Plan(plan: String, share: Int, resets: String)
 
 ## Do nothing with an event. This is the default event word.
 word ignore(event: Event) -> Unit
@@ -61,15 +62,29 @@ type Choices = record
 ## A conversation in progress. Read `session` to continue it another time.
 ## `choices` says what the conversation thinks with, and `choose` makes a
 ## choice hold for it alone; an executor that offers none has both empty.
+## `ask-plan` asks the agent what it has used when no turn is going, for one
+## that reports its plan only when asked; the answer arrives with the
+## executor's own events.
 type Talk = record
     session: String
     say: (String, (Question) -> String) -> Result<Reply, Error>
     close: (String) -> Unit
     choices: Choices = Choices(models: [], model: "", levels: [], thinking: "")
     choose: (String, String) -> Result<Choices, Error> = _keep-own(_, _)
+    ask-plan: (String) -> Unit = _quiet(_)
 
 word _keep-own(model: String, thinking: String) -> Result<Choices, Error>
     ok(Choices(models: [], model: "", levels: [], thinking: ""))
+
+# An ask that is never made: an executor that says nothing between turns.
+word _quiet(session: String) -> Unit
+    pass
+
+## Ask the agent what it has used when no turn is going, for one that reports
+## its plan only when asked. The answer arrives with the executor's events.
+word ask-plan(talk: Talk) -> Unit
+    let ask = talk.ask-plan
+    ask(talk.session)
 
 ## Something that can hold a conversation. `edits-files` is true when it can
 ## do work in a folder. `open` takes a session, "" for a new one, and a folder.

@@ -11,6 +11,7 @@ use review
 use status
 use std/process
 use task
+use usage
 
 type _Issue = record
     number: String
@@ -90,10 +91,10 @@ word _owner-open(session: String, folder: String) -> Result<executor.Talk, Error
 word _nobody() -> executor.Executor
     executor.Executor("owner", false, _owner-open(_, _))
 
-word _reviewer(p: project.Project) -> executor.Executor
+word _reviewer(p: project.Project, events: (executor.Event) -> Unit) -> executor.Executor
     if p.reviewer.name == "me"
         return _nobody()
-    known.agent(p.reviewer.name, known.Choice(model: p.reviewer.model, thinking: p.reviewer.thinking)) try
+    known.agent(p.reviewer.name, known.Choice(model: p.reviewer.model, thinking: p.reviewer.thinking, events: events)) try
 
 word _saved-tree(home: String) -> checkout.Tree
     let one: List<checkout.Tree> = []
@@ -222,7 +223,17 @@ word _work(p: project.Project, home: String, item: agent.Item) -> _Work
         instructions = _saved-instructions(p, at)
         checks = _saved-checks(p, at)
     let b = p.builder
-    let build = job.Job("build", _instruction(tree.folder, instructions, issue), checks, tree.folder, b.name, b.model, b.thinking, b.permissions)
+    let build = job.Job(
+        name: "build",
+        instruction: _instruction(tree.folder, instructions, issue),
+        checks: checks,
+        workdir: tree.folder,
+        agent: b.name,
+        model: b.model,
+        thinking: b.thinking,
+        permissions: b.permissions,
+        max-cost: b.max-cost,
+        max-plan: b.max-plan)
     _Work(home, tree, issue, build, p.rounds)
 
 word _build(context: agent.Context, item: agent.Item, work: _Work, at: _Progress) -> job.End
@@ -233,11 +244,48 @@ word _build(context: agent.Context, item: agent.Item, work: _Work, at: _Progress
 word _head(work: _Work) -> String
     checkout.git(work.tree.folder, ["rev-parse", "HEAD"]) try
 
-word _review(context: agent.Context, item: agent.Item, work: _Work, at: _Progress) -> _Progress
+# The task file that keeps what the reviewer of this ticket has used, over all
+# its rounds, beside the builder's job file.
+word _review-job(context: agent.Context, p: project.Project, item: agent.Item) -> task.Task
+    let path = file.join(context.home, "jobs/" + int.to-string(item.id) + "-review.md")
+    var contents = if file.exists(path)
+        file.read(path) try
+    else
+        "---\nstatus: review\n---\n\nReview of ticket " + item.words + ".\n"
+    let fields: Map<String, String> = {
+        "title": task.quoted("review") try,
+        "status": "review",
+        "agent": task.quoted(p.reviewer.name) try,
+        "model": task.quoted(p.reviewer.model) try
+    }
+    if p.reviewer.max-cost != ""
+        map.put(fields, "max-cost", task.quoted(p.reviewer.max-cost) try)
+    if p.reviewer.max-plan != ""
+        map.put(fields, "max-plan", task.quoted(p.reviewer.max-plan) try)
+    contents = task.with-fields(contents, fields) try
+    file.make-folder-private(file.directory-of(path), true) try
+    task.replace-file(path, contents) try
+    task.parse(contents) try
+
+word _keep-review-usage(context: agent.Context, item: agent.Item, track: List<usage.Track>) -> Unit
+    let path = file.join(context.home, "jobs/" + int.to-string(item.id) + "-review.md")
+    if not file.exists(path)
+        return
+    let contents = file.read(path) try
+    task.replace-file(path, task.with-fields(contents, usage.changes(track)) try) try
+
+word _review(context: agent.Context, p: project.Project, item: agent.Item, work: _Work, at: _Progress) -> _Progress
     let home = work.home + "/review-" + at.round
     let built = job.run(context, item, work.build) try
+    let review-job = _review-job(context, p, item) try
+    let track: List<usage.Track> = [usage.start(review-job)]
+    let who = _reviewer(p, usage.on-event(track, _)) try
     let details = work.build.instruction + "\n\nBuilder's reply:\n" + built.reply + "\n" + at.notes
-    let reply = review.run(context.executor, home, work.tree.folder, work.tree.base, details) try
+    let reply = review.run(usage.watching(who, review-job, track), home, work.tree.folder, work.tree.base, details) catch problem
+        _keep-review-usage(context, item, track) catch keep-problem
+            console.err("note: " + error.message(keep-problem))
+        return err(problem)
+    _keep-review-usage(context, item, track) try
     if reply.verdict == "approve"
         return _kept(at, _Progress("done", at.round, at.start, reply.words, "", at.notes, at.previous, at.since, "", at.files))
     if reply.verdict != "changes needed" or at.round >= work.rounds
@@ -292,7 +340,7 @@ word _advance(p: project.Project, context: agent.Context, item: agent.Item, work
                     return _kept(at, _Progress("build", at.round + 1, _head(work) try, reply.words, revision, at.notes, at.previous, "", "", at.files))
                 return _with-reason(_kept(at, _Progress("blocked", at.round, at.start, reply.words, "", at.notes, at.previous, at.since, "", at.files)), reply.words)
     if at.phase == "review"
-        return _review(context, item, work, at) try
+        return _review(context, p, item, work, at) try
     return err(error.new("ticket-state", "unknown phase " + at.phase))
 
 word _report(tree: checkout.Tree, at: _Progress) -> String
@@ -305,6 +353,23 @@ word _report(tree: checkout.Tree, at: _Progress) -> String
     if at.files != ""
         listed = "files:\n" + at.files + "\n"
     tree.branch + ", " + at.round + " round(s)\n" + wait + at.notes + at.findings + "\n" + listed + where + "\ngit log --oneline " + range + "\ngit diff " + range
+
+# True when a limit stopped the work: a limit the agent reported or one it
+# never reported against. The ticket stays where it is, and the run says why.
+word _at-a-limit(problem: Error) -> Bool
+    if error.code(problem) == "limit-reached" or error.code(problem) == "limit-unknown"
+        return true
+    let said = error.message(problem)
+    (error.code(problem) == "building" and (text.starts-with(said, "limit-reached:") or text.starts-with(said, "limit-unknown:")))
+
+# Why the limit stopped, without the code the runner puts in front.
+word _limit-word(problem: Error) -> String
+    let said = error.message(problem)
+    if text.starts-with(said, "limit-reached:")
+        return text.trim(text.slice(said, text.length("limit-reached:")))
+    if text.starts-with(said, "limit-unknown:")
+        return text.trim(text.slice(said, text.length("limit-unknown:")))
+    said
 
 word _step(p: project.Project, context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
     inbox.clear(context.home, state) try
@@ -338,6 +403,12 @@ word _step(p: project.Project, context: agent.Context, state: agent.State, item:
                     console.err("note: " + error.message(problem))
             break
         at = _advance(p, context, item, work, at) catch problem
+            if _at-a-limit(problem)
+                # Not blocked: it stays where it is, and the next run goes on
+                # when there is room again.
+                let stopped = _with-reason(at, _limit-word(problem))
+                task.replace-file(path, json.encode(stopped) try) try
+                return err(problem)
             if not list.contains(["foreign", "prepare", "permission-refused"], error.code(problem))
                 return err(problem)
             _with-reason(_kept(at, _Progress("blocked", at.round, at.start, at.findings, "", at.notes + error.message(problem) + "\n", at.previous, at.since, at.phase, at.files)), error.message(problem))
@@ -901,7 +972,7 @@ word _tell(home: String, words: String) -> Unit
 word _run-project(p: project.Project, home: String) -> Unit
     _recover(home) try
     _notes(p, home)
-    let who = _reviewer(p) try
+    let who = _reviewer(p, executor.ignore(_)) try
     let definition = agent.Agent(
         name: "ticket",
         executor: who,
@@ -1150,7 +1221,7 @@ word main()
         let id = text.to-int(console.arg(2) catch "") catch 0
         let p = _project-for-home(home) catch problem
             console.fail(error.message(problem))
-        let who = _reviewer(p) catch problem
+        let who = _reviewer(p, executor.ignore(_)) catch problem
             console.fail(error.message(problem))
         _worker(p, agent.Context(who, "", home), id) catch problem
             console.fail(error.message(problem))

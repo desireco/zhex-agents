@@ -31,8 +31,26 @@ word test-reviewer-me()
     let p = project.parse(raw) try
     check.equal(p.reviewer.name, "me")
     check.equal(p.reviewer.model, "")
-    for field in ["reviewer-model: a/b", "reviewer-thinking: high", "reviewer-permissions: refuse"]
+    for field in ["reviewer-model: a/b", "reviewer-thinking: high", "reviewer-permissions: refuse", "reviewer-max-cost: 1.00", "reviewer-max-plan: 50"]
         project.parse(text.replace(raw, "reviewer: me", "reviewer: me\n" + field)) catch problem
+            check.true(text.contains(error.message(problem), text.split(field, ":")[0]), error.message(problem))
+            continue
+        check.fail(field)
+
+## Limits on the builder and the reviewer are read and checked.
+word test-role-limits()
+    let raw = text.replace(_sample, "base: main", "base: main\nbuilder-max-cost: 2.50\nbuilder-max-plan: 80\nreviewer-max-cost: 0.50\nreviewer-max-plan: 60")
+    let p = project.parse(raw) try
+    check.equal(p.builder.max-cost, "2.50")
+    check.equal(p.builder.max-plan, "80")
+    check.equal(p.reviewer.max-cost, "0.50")
+    check.equal(p.reviewer.max-plan, "60")
+    let plain = project.parse(_sample) try
+    check.equal(plain.builder.max-cost, "")
+    check.equal(plain.reviewer.max-plan, "")
+    for field in ["builder-max-cost: 0", "builder-max-cost: -1", "builder-max-cost: plenty", "builder-max-plan: 0", "builder-max-plan: 101", "builder-max-plan: half", "reviewer-max-cost: 0", "reviewer-max-plan: 0"]
+        let bad = text.replace(_sample, "base: main", "base: main\n" + field)
+        project.parse(bad) catch problem
             check.true(text.contains(error.message(problem), text.split(field, ":")[0]), error.message(problem))
             continue
         check.fail(field)

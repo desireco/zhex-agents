@@ -21,6 +21,7 @@ type _Watch = record
 type _Plan = record
     text: String
     share: Int
+    resets: String = ""
 
 word _never(event: executor.Event) -> String
     ""
@@ -43,8 +44,9 @@ word _open(command: List<String>, timeout-ms: Int, model: String, thinking: Stri
         acp.close(client)
         return err(_named(problem, timeout-ms))
     let say = _say(client, id, timeout-ms, events, stop, _, _)
+    let ask = _ask-quota(client, events, _)
     let close = _close(client, _)
-    ok(executor.Talk(id, say, close, _saying(client, id), _choosing(client, id, _, _)))
+    ok(executor.Talk(id, say, close, _saying(client, id), _choosing(client, id, _, _), ask))
 
 word _say(client: acp.Client, session: String, timeout-ms: Int, events: (executor.Event) -> Unit, stop: (executor.Event) -> String, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
     let titles: Map<String, String> = {}
@@ -329,7 +331,7 @@ word _on-usage-update(watch: _Watch, update: acp.SessionUpdate, events: (executo
     _stop-watch(watch, usage, update.session-id)
     match _plan-of(body)
         case Option.Some(plan)
-            let reported = executor.Event.Plan(plan.text, plan.share)
+            let reported = executor.Event.Plan(plan.text, plan.share, plan.resets)
             events(reported)
             _stop-watch(watch, reported, update.session-id)
         case Option.None
@@ -342,6 +344,104 @@ word _stop-watch(watch: _Watch, event: executor.Event, session: String) -> Unit
         watch.stopped[0] = why
         acp.cancel(watch.client, session) catch problem
             console.err(error.message(problem))
+
+# Ask the agent for its plan when no turn is going, as Codex reports it only
+# when asked. An agent that answers an error, or with no pool, has said
+# nothing. The answer arrives as a plan report.
+word _ask-quota(client: acp.Client, events: (executor.Event) -> Unit, session: String) -> Unit
+    let answer = acp.request(client, "quota/status", Json.Object({})) catch problem
+        return
+    match _pools-of(answer)
+        case Option.Some(plan)
+            events(executor.Event.Plan(plan.text, plan.share, plan.resets))
+        case Option.None
+            pass
+
+word _pools-of(doc: Json) -> Option<_Plan>
+    let pools = match json.field(doc, "pools")
+        case Option.Some(value)
+            match value
+                case Json.List(items)
+                    items
+                case _
+                    return Option.None
+        case Option.None
+            return Option.None
+    let parts: List<String> = []
+    let best: List<Int> = [-1]
+    let resets: List<String> = [""]
+    for pool in pools
+        match json.field(pool, "meters")
+            case Option.Some(meters)
+                _add-meters(meters, parts, best, resets)
+            case Option.None
+                pass
+    if list.length(parts) == 0
+        return Option.None
+    let share = if best[0] < 0
+        0
+    else
+        best[0]
+    Option.Some(_Plan(text.join(parts, ", "), share, resets[0]))
+
+word _add-meters(meters: Json, parts: List<String>, best: List<Int>, resets: List<String>) -> Unit
+    match meters
+        case Json.List(items)
+            for meter in items
+                _add-meter(meter, parts, best, resets)
+        case _
+            pass
+
+# One meter of a pool: only one with a used percent and a window counts, so a
+# credits balance without them is left out.
+word _add-meter(meter: Json, parts: List<String>, best: List<Int>, resets: List<String>) -> Unit
+    let raw = match _number-field(meter, "usedPercent")
+        case Option.Some(value)
+            value
+        case Option.None
+            return
+    let window = json.text(meter, "window") catch ""
+    if window == ""
+        return
+    let hundredths = harness.cost(raw) / 10_000_000
+    let shown = (hundredths + 50) / 100
+    let whole = hundredths / 100
+    list.append(parts, _window-label(window) + " " + shown + "%")
+    if whole > best[0]
+        best[0] = whole
+        resets[0] = _instant-shown(json.text(meter, "resetsAt") catch "")
+
+word _number-field(doc: Json, key: String) -> Option<String>
+    match json.field(doc, key)
+        case Option.Some(value)
+            _number-text(value)
+        case Option.None
+            Option.None
+
+# The plan window as it is named in a report: 5h, 7d, or the window itself.
+word _window-label(window: String) -> String
+    if window == "PT5H"
+        "5h"
+    elif window == "P7D"
+        "7d"
+    else
+        window
+
+word _instant-shown(raw: String) -> String
+    if raw == ""
+        return ""
+    let when = instant.parse(raw) catch problem
+        return ""
+    instant.to-string(when)
+
+# A time in seconds since 1970, as Claude Code gives it, as text.
+word _instant-of-seconds(seconds: Int) -> String
+    let ms = seconds * 1000
+    if seconds < 0 or ms > 9_223_372_036_854
+        return ""
+    let start = instant.parse("1970-01-01T00:00:00Z") catch problem
+        return ""
+    instant.to-string(instant.add-duration(start, duration.from-milliseconds(ms)))
 
 word _cost-amount(body: Json) -> Option<String>
     match json.field(body, "cost")
@@ -380,18 +480,19 @@ word _plan-of(body: Json) -> Option<_Plan>
         case Option.None
             return Option.None
     let parts: List<String> = []
-    let highest: List<Int> = [-1]
-    _add-window(windows, "five_hour", "5h", parts, highest)
-    _add-window(windows, "seven_day", "7d", parts, highest)
+    let best: List<Int> = [-1]
+    let resets: List<String> = [""]
+    _add-window(windows, "five_hour", "5h", parts, best, resets)
+    _add-window(windows, "seven_day", "7d", parts, best, resets)
     if list.length(parts) == 0
         return Option.None
-    let share = if highest[0] < 0
+    let share = if best[0] < 0
         0
     else
-        highest[0]
-    Option.Some(_Plan(text.join(parts, ", "), share))
+        best[0]
+    Option.Some(_Plan(text.join(parts, ", "), share, resets[0]))
 
-word _add-window(windows: Json, key: String, label: String, parts: List<String>, highest: List<Int>) -> Unit
+word _add-window(windows: Json, key: String, label: String, parts: List<String>, best: List<Int>, resets: List<String>) -> Unit
     match json.field(windows, key)
         case Option.Some(entry)
             match json.field(entry, "utilization")
@@ -400,10 +501,11 @@ word _add-window(windows: Json, key: String, label: String, parts: List<String>,
                         case Option.Some(raw)
                             let hundredths = harness.cost(raw) / 100_000
                             let shown = (hundredths + 50) / 100
-                            let floor-percent = hundredths / 100
+                            let whole = hundredths / 100
                             list.append(parts, label + " " + shown + "%")
-                            if floor-percent > highest[0]
-                                highest[0] = floor-percent
+                            if whole > best[0]
+                                best[0] = whole
+                                resets[0] = _instant-of-seconds(json.int(entry, "resetsAt") catch -1)
                         case Option.None
                             pass
                 case Option.None

@@ -129,8 +129,8 @@ word check-ready(task: Task) -> Result<Unit, Error>
         let percent = text.to-int(task.max-plan) catch 0
         if percent < 1 or percent > 100
             return err(_invalid("max-plan must be a whole percentage from 1 to 100, found \"" + task.max-plan + "\""))
-        if task.agent == "codex" or task.agent == "zhex"
-            return err(_invalid("max-plan is not available for agent " + task.agent + ": it cannot report plan usage"))
+        if task.agent == "zhex"
+            return err(_invalid("max-plan is not available for agent zhex: it is paid by use, so set max-cost"))
     if task.permissions != "refuse" and task.permissions != "allow-once"
         return err(_invalid("permissions must be refuse or allow-once, found \"" + task.permissions + "\""))
     ok()

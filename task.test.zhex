@@ -186,6 +186,7 @@ word test-max-plan-is-checked()
     check-fails("---\nstatus: next\nagent: claude\nmax-plan: 0\nworkdir: /w\n---\n\nDo it.\n", "max-plan")
     check-fails("---\nstatus: next\nagent: claude\nmax-plan: 101\nworkdir: /w\n---\n\nDo it.\n", "max-plan")
     check-fails("---\nstatus: next\nagent: claude\nmax-plan: lots\nworkdir: /w\n---\n\nDo it.\n", "max-plan")
-    check-fails("---\nstatus: next\nagent: codex\nmax-plan: 80\nworkdir: /w\n---\n\nDo it.\n", "codex")
+    # Codex is asked its plan between turns now, so a limit is accepted.
+    task.check-ready(task.parse(text.replace(good, "agent: claude", "agent: codex")) try) try
     let zhex-plan = text.replace(_zhex, "confine: off\n", "confine: off\nmax-plan: 80\n")
     check-fails(zhex-plan, "max-plan is not available for agent zhex")
