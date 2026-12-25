@@ -19,15 +19,20 @@ type Card = record
     author: String
     association: String
     repository: String
+    id: String = ""
 
-type _Page = record
-    nodes: List<Json>
-    more: Bool
-    cursor: String
+# The board as it was read: its cards, and the ids a move needs.
+type _Read = record
+    project: String = ""
+    field: String = ""
+    columns: Map<String, String> = {}
+    cards: List<Card> = []
 
 ## The GraphQL query that reads a page of cards with their status column, the
 ## login that moved each card where it is, and the linked issue in one read.
-const _query = "query($owner: String!, $number: Int!, $cursor: String, $filter: String) { repositoryOwner(login: $owner) { ... on ProjectV2Owner { projectV2(number: $number) { items(first: 100, after: $cursor, query: $filter) { pageInfo { hasNextPage endCursor } nodes { isArchived fieldValueByName(name: \"Status\") { ... on ProjectV2ItemFieldSingleSelectValue { name creator { login } } } content { __typename ... on DraftIssue { title } ... on PullRequest { title } ... on Issue { number title body state authorAssociation author { login } repository { nameWithOwner } labels(first: 100) { nodes { name } } } } } } } } } }"
+const _query = "query($owner: String!, $number: Int!, $cursor: String, $filter: String) { repositoryOwner(login: $owner) { ... on ProjectV2Owner { projectV2(number: $number) { id field(name: \"Status\") { ... on ProjectV2SingleSelectField { id options { id name } } } items(first: 100, after: $cursor, query: $filter) { pageInfo { hasNextPage endCursor } nodes { id isArchived fieldValueByName(name: \"Status\") { ... on ProjectV2ItemFieldSingleSelectValue { name creator { login } } } content { __typename ... on DraftIssue { title } ... on PullRequest { title } ... on Issue { number title body state authorAssociation author { login } repository { nameWithOwner } labels(first: 100) { nodes { name } } } } } } } } } }"
+
+const _move-query = "mutation($project: ID!, $item: ID!, $field: ID!, $option: ID!) { updateProjectV2ItemFieldValue(input: {projectId: $project, itemId: $item, fieldId: $field, singleSelectOptionId: $option}) { projectV2Item { id } } }"
 
 word _gh() -> String
     match env.get("ZHEX_GH")
@@ -36,18 +41,22 @@ word _gh() -> String
         case Option.None
             "gh"
 
-word _refused(message: String) -> Error
-    error.new("board", "cannot read the project board: " + message)
-
 # A token without the project scope is the usual reason for a refusal.
 const _token = "; run `gh auth refresh -s project`"
 
-word _asked(p: project.Project, argv: List<String>) -> String
-    let ran = process.run(argv, process.ProcessOptions(workdir: p.repository)) catch problem
-        return err(_refused(error.message(problem)))
+# What GitHub answers to one GraphQL request.
+word _asked(p: project.Project, args: List<String>) -> Json
+    let ran = process.run(list.append-all([_gh(), "api", "graphql"], args), process.ProcessOptions(workdir: p.repository)) try
     if ran.exit-code != 0 or ran.truncated
-        return err(_refused(text.trim(ran.stderr) + _token))
-    ran.stdout
+        return err(error.new("board", text.trim(ran.stderr) + _token))
+    let doc = json.parse(ran.stdout) try
+    let failure = _graphql-error(doc)
+    if failure != ""
+        return err(error.new("board", failure + _token))
+    doc
+
+word _cannot(what: String, problem: Error) -> Error
+    error.new("board", "cannot " + what + ": " + error.message(problem))
 
 # Untrusted text on one line, as status shows it.
 word _flat(raw: String) -> String
@@ -77,20 +86,6 @@ word _graphql-error(doc: Json) -> String
                     "GraphQL error"
         case Option.None
             ""
-
-word _page(raw: String) -> _Page
-    let doc = json.parse(raw) try
-    let failure = _graphql-error(doc)
-    if failure != ""
-        return err(error.new("board", failure + _token))
-    let data = json.object(doc, "data") try
-    let holder = json.object(data, "repositoryOwner") try
-    let project = json.object(holder, "projectV2") try
-    let items = json.object(project, "items") try
-    let info = json.object(items, "pageInfo") try
-    let more = json.bool(info, "hasNextPage") try
-    let cursor = json.text(info, "endCursor") catch ""
-    _Page(json.list(items, "nodes") try, more, cursor)
 
 # The value some fields down; Json.Null when a field on the way is not there.
 word _under(node: Json, path: String) -> Json
@@ -131,40 +126,57 @@ word _card(node: Json) -> Card
         labels: labels,
         author: _text(node, "content author login"),
         association: _text(node, "content authorAssociation"),
-        repository: _text(node, "content repository nameWithOwner"))
+        repository: _text(node, "content repository nameWithOwner"),
+        id: _text(node, "id"))
 
-## The board's cards in board order, each with its column, the login that moved
-## it there, and its linked issue.
-word cards(p: project.Project) -> List<Card>
-    let cut = text.index-of(p.board, "/")
-    if cut < 1
-        return []
-    let owner-part = text.slice(p.board, 0, cut)
-    let number = text.slice(p.board, cut + 1)
-    let filter = "status:\"" + p.board-from + "\""
+# The cards in these columns, in board order, without the archived ones.
+word _read(p: project.Project, columns: List<String>) -> _Read
     let found: List<Card> = []
-    var cursor = ""
-    var more = true
-    var pages = 0
-    while more
-        var argv = [_gh(), "api", "graphql", "-f", "query=" + _query, "-f", "owner=" + owner-part, "-F", "number=" + number, "-f", "filter=" + filter]
-        if cursor != ""
-            list.append-all(argv, ["-f", "cursor=" + cursor])
-        let page = _page(_asked(p, argv) try) catch problem
-            return err(_refused(error.message(problem)))
-        for node in page.nodes
-            let archived = json.bool(node, "isArchived") catch false
-            if archived
-                continue
+    let board = _pages(p, columns, found) catch problem
+        return err(_cannot("read the project board", problem))
+    let ids = _columns(p, board) catch problem
+        return err(_cannot("read the project board", problem))
+    _Read(_text(board, "id"), _text(board, "field id"), ids, found)
+
+# Read page after page into found; the answer is the board without its cards.
+word _pages(p: project.Project, columns: List<String>, found: List<Card>, cursor: String = "") -> Json
+    let number = text.slice(p.board, text.length(owner(p.board)) + 1)
+    let filter = "status:" + text.join(["\"" + name + "\"" for name in columns], ",")
+    let args = ["-f", "query=" + _query, "-f", "owner=" + owner(p.board), "-F", "number=" + number, "-f", "filter=" + filter]
+    if cursor != ""
+        list.append-all(args, ["-f", "cursor=" + cursor])
+    let doc = _asked(p, args) try
+    let board = json.object(json.object(json.object(doc, "data") try, "repositoryOwner") try, "projectV2") try
+    let items = json.object(board, "items") try
+    for node in json.list(items, "nodes") try
+        let archived = json.bool(node, "isArchived") catch false
+        if not archived
             list.append(found, _card(node))
-        pages = pages + 1
-        more = page.more
-        cursor = page.cursor
-        if more and cursor == ""
-            return err(_refused("page has no end cursor"))
-        if pages >= 1000 and more
-            return err(_refused("too many pages"))
-    found
+    if not json.bool(json.object(items, "pageInfo") try, "hasNextPage") try
+        return board
+    let next = _text(items, "pageInfo endCursor")
+    if next == "" or next == cursor
+        return err(error.new("board", "page has no end cursor"))
+    _pages(p, columns, found, next) try
+
+# The ids of the columns by name. One the project file names has to be there.
+word _columns(p: project.Project, board: Json) -> Map<String, String>
+    let out: Map<String, String> = {}
+    match _under(board, "field options")
+        case Json.List(options)
+            for option in options
+                map.put(out, _text(option, "name"), _text(option, "id"))
+        case _
+            return err(error.new("board", "the board has no Status field"))
+    for name in [p.board-from, p.board-working, p.board-done]
+        if not map.contains(out, name)
+            return err(error.new("board", "the board has no column \"" + name + "\""))
+    out
+
+## The cards that may be taken, in board order.
+word cards(p: project.Project) -> List<Card>
+    let read = _read(p, [p.board-from]) try
+    [card for card in read.cards if card.column == p.board-from]
 
 # Labels match without case, as GitHub matches them.
 word _has-label(labels: List<String>, wanted: String) -> Bool
@@ -185,8 +197,7 @@ word _known(home: String, items: List<agent.Item>, number: String) -> Bool
 word _open-count(items: List<agent.Item>) -> Int
     list.length([item for item in items if item.status != "done"])
 
-## Why a card in board-from would not be taken, or "" when it would.
-word why(p: project.Project, home: String, items: List<agent.Item>, open: Int, card: Card) -> String
+word _card-problem(p: project.Project, card: Card) -> String
     let who = owner(p.board)
     if card.number == ""
         return "it has no linked issue"
@@ -202,11 +213,78 @@ word why(p: project.Project, home: String, items: List<agent.Item>, open: Int, c
         return "it does not have the label " + p.board-label
     if _has-label(card.labels, "epic")
         return "it has the label epic"
+    ""
+
+## Why a card in board-from would not be taken, or "" when it would.
+word why(p: project.Project, home: String, items: List<agent.Item>, open: Int, card: Card) -> String
+    let bad = _card-problem(p, card)
+    if bad != ""
+        return bad
     if _known(home, items, card.number)
         return "issue #" + card.number + " is already in this project"
     if open >= p.board-open
         return "board-open reached: " + int.to-string(open) + " open tickets, and board-open is " + int.to-string(p.board-open)
     ""
+
+## Take the first card ticket board would take: tell its number and remember
+## the card with its ticket. The answer is whether one was taken. Without a
+## board it does nothing and starts no gh.
+word take(p: project.Project, home: String, tell: (String) -> Result<Unit, Error>) -> Bool
+    if p.board == ""
+        return false
+    let found = cards(p) try
+    let items = saved.every(home) try
+    for card in found
+        if why(p, home, items, _open-count(items), card) == ""
+            tell(card.number) try
+            for item in saved.every(home) try
+                if item.words == card.number
+                    let ticket = saved.folder(home, item.id)
+                    file.make-folder-private(ticket, true) try
+                    saved.save-board(ticket, saved.Board(id: card.id, column: card.column, number: card.number)) try
+            return true
+    false
+
+word _move(p: project.Project, read: _Read, card: Card, column: String) -> Unit
+    let option = match read.columns[column]
+        case Option.Some(id)
+            id
+        case Option.None
+            ""
+    _asked(p, ["-f", "query=" + _move-query, "-f", "project=" + read.project, "-f", "item=" + card.id, "-f", "field=" + read.field, "-f", "option=" + option]) catch problem
+        return err(_cannot("move the card", problem))
+    pass
+
+## Put a ticket's card in board-working before its first build. The answer says
+## why nothing is built, or is "" to go on. A ticket told by hand has its card
+## moved as well, when it has one that could be taken. A refused move is an
+## error, so the ticket stays next.
+word start(p: project.Project, home: String, item: agent.Item) -> String
+    if p.board == "" or saved.number(item.words) != item.words
+        return ""
+    let ticket = saved.folder(home, item.id)
+    let kept = saved.board(ticket) try
+    let taken = kept.number == item.words
+    if taken and kept.column != p.board-from
+        return ""
+    let read = _read(p, [p.board-from, p.board-working]) try
+    for card in read.cards
+        if card.number == item.words and list.contains([p.board-from, p.board-working], card.column) and _card-problem(p, card) == ""
+            if card.column == p.board-from
+                _move(p, read, card, p.board-working) try
+            file.make-folder-private(ticket, true) try
+            saved.save-board(ticket, saved.Board(id: card.id, column: p.board-working, number: card.number)) try
+            return ""
+    if taken
+        return "the owner moved the card away from " + p.board-from + " or changed its ticket; nothing is built. Put it back, then use ticket change"
+    ""
+
+## The gh arguments that name the repository a ticket's issue lives in, when
+## board and tickets are set.
+word repo-args(p: project.Project) -> List<String>
+    if p.board == "" or p.tickets == ""
+        return []
+    ["--repo", p.tickets]
 
 ## List, in board order, the cards of board-from that would be taken and why
 ## not for the others. It changes nothing; without a board it says so.
@@ -220,8 +298,6 @@ word command(p: project.Project, home: String, args: List<String>) -> Unit
     var open = _open-count(items)
     let found = cards(p) try
     for card in found
-        if card.column != p.board-from
-            continue
         let said = why(p, home, items, open, card)
         let title = _flat(card.title)
         let name = if card.number == ""

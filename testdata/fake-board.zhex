@@ -1,0 +1,140 @@
+# A fake gh for the board run tests: it keeps each card's column in a file, so
+# a move is seen by the next read. The test wrapper names the state folder.
+
+use std/process
+
+word _args() -> List<String>
+    let out: List<String> = []
+    var i = 0
+    while i < console.args-count()
+        list.append(out, console.arg(i) catch "")
+        i = i + 1
+    out
+
+word _env(name: String) -> String
+    match env.get(name)
+        case Option.Some(value)
+            value
+        case Option.None
+            ""
+
+word _value(args: List<String>, prefix: String) -> String
+    for part in args
+        if text.starts-with(part, prefix)
+            return text.slice(part, text.length(prefix))
+    ""
+
+word _column(option: String) -> String
+    if option == "opt-ready"
+        return "Ready"
+    if option == "opt-progress"
+        return "In Progress"
+    if option == "opt-done"
+        return "Done"
+    ""
+
+word _read(state: String, args: List<String>) -> Unit
+    let count-path = state + "/reads"
+    let count = (text.to-int(text.trim(file.read(count-path) catch "0")) catch 0) + 1
+    file.write(int.to-string(count), count-path) try
+    if file.exists(state + "/slow-read")
+        file.write("x", state + "/read-started") try
+        file.delete(state + "/slow-read") try
+        duration.sleep(duration.from-milliseconds(400)) catch
+            pass
+    let options = [
+        Json.Object({"id": Json.Text("opt-ready"), "name": Json.Text("Ready")}),
+        Json.Object({"id": Json.Text("opt-progress"), "name": Json.Text("In Progress")}),
+        Json.Object({"id": Json.Text("opt-done"), "name": Json.Text("Done")})
+    ]
+    let nodes: List<Json> = []
+    for id in file.list(state + "/cards") try
+        let folder = state + "/cards/" + id
+        let number = text.trim(file.read(folder + "/number") try)
+        let title = text.trim(file.read(folder + "/title") try)
+        let option = text.trim(file.read(folder + "/column") try)
+        let repo = text.trim(file.read(folder + "/repo") catch "owner/repo")
+        let content = Json.Object({
+            "__typename": Json.Text("Issue"),
+            "number": Json.Number(number),
+            "title": Json.Text(title),
+            "body": Json.Text("do it"),
+            "state": Json.Text("OPEN"),
+            "authorAssociation": Json.Text("OWNER"),
+            "author": Json.Object({"login": Json.Text("owner")}),
+            "repository": Json.Object({"nameWithOwner": Json.Text(repo)}),
+            "labels": Json.Object({"nodes": Json.List([Json.Object({"name": Json.Text("ready")})])})
+        })
+        list.append(nodes, Json.Object({
+            "id": Json.Text(id),
+            "isArchived": Json.Bool(false),
+            "fieldValueByName": Json.Object({
+                "name": Json.Text(_column(option)),
+                "creator": Json.Object({"login": Json.Text("owner")})
+            }),
+            "content": content
+        }))
+    let doc = Json.Object({
+        "data": Json.Object({
+            "repositoryOwner": Json.Object({
+                "projectV2": Json.Object({
+                    "id": Json.Text("project-1"),
+                    "field": Json.Object({
+                        "id": Json.Text("field-status"),
+                        "options": Json.List(options)
+                    }),
+                    "items": Json.Object({
+                        "pageInfo": Json.Object({"hasNextPage": Json.Bool(false), "endCursor": Json.Null}),
+                        "nodes": Json.List(nodes)
+                    })
+                })
+            })
+        })
+    })
+    print(json.encode(doc) try)
+    let plan = state + "/move-after-read"
+    if file.exists(plan)
+        let want = text.trim(file.read(plan) try)
+        if int.to-string(count) == want
+            let card = text.trim(file.read(state + "/move-card") try)
+            let to = text.trim(file.read(state + "/move-to") try)
+            file.write(to + "\n", state + "/cards/" + card + "/column") try
+            file.delete(plan) try
+
+word _move(state: String, args: List<String>) -> Unit
+    if file.exists(state + "/refuse-move")
+        console.fail("github refused the move")
+    let item = _value(args, "item=")
+    let option = _value(args, "option=")
+    if item == "" or option == ""
+        console.fail("move needs item and option")
+    file.write(option + "\n", state + "/cards/" + item + "/column") try
+    print("{\"data\":{\"updateProjectV2ItemFieldValue\":{\"projectV2Item\":{\"id\":\"" + item + "\"}}}}")
+
+word main()
+    let state = _env("ZHEX_FAKE_STATE")
+    let root = _env("ZHEX_FAKE_ROOT")
+    let args = _args()
+    file.write(text.join(args, " ") + "\n", root + "/gh.log", true) try
+    if list.length(args) >= 2 and args[0] == "api" and args[1] == "graphql"
+        let query = _value(args, "query=")
+        if text.contains(query, "updateProjectV2ItemFieldValue")
+            _move(state, args) try
+            return
+        _read(state, args) try
+        return
+    if list.length(args) >= 2 and args[0] == "issue" and args[1] == "view"
+        let number = if list.length(args) >= 3
+            args[2]
+        else
+            ""
+        let path = root + "/issue.json"
+        if file.exists(path)
+            print(file.read(path) try)
+        else
+            print(json.encode(Json.Object({"title": Json.Text("Fix " + number), "body": Json.Text("do it"), "state": Json.Text("OPEN")})) try)
+        return
+    if list.length(args) >= 2 and args[0] == "issue" and args[1] == "close"
+        file.write("closed\n", state + "/closed") try
+        return
+    console.fail("unexpected gh: " + text.join(args, " "))

@@ -18,7 +18,7 @@ That puts the program `ticket` into `~/.local/bin`. Some things need more:
 | --- | --- |
 | Codex, Claude Code or Pi | Node. `npx` fetches what connects them, the first time. |
 | Our own agent, `zhex` | `bwrap`, and `OPENROUTER_API_KEY` in `.env`; start from `.env.example`. |
-| Tickets by their GitHub number | `gh`, signed in. |
+| Tickets by their GitHub number or a project board | `gh`, signed in. |
 | A reviewer or trier that is an agent | `rsync`; `bwrap` too for `ticket try`. |
 
 ## Your first ticket
@@ -117,11 +117,11 @@ It works in a copy of the worktree, is refused at every permission, and looks fo
 | --- | --- |
 | `ticket`, `ticket status`, `ticket help` | Show tickets (`--all` includes finished ones), or list the commands. |
 | `ticket add`, `ticket projects` | Copy a checked project file to `~/.zhex-agents/projects/<name>.md`, or list projects. |
-| `ticket tell`, `ticket run` | Hand a ticket number or Markdown file to a project, and work the projects that have work. |
+| `ticket tell`, `ticket run` | Hand a ticket number or Markdown file to a project, and work the projects that have work; with a board, `run` takes cards from it one at a time. |
 | `ticket show`, `ticket change`, `ticket approve` | Show a ticket, send it back (`--file`, `--findings` or `--new-instructions`), or finish it as done. |
 | `ticket try` | Give a built ticket to the trier named in the project file, before you look at it. |
 | `ticket land` | Take an approved ticket to the base branch; the owner only. |
-| `ticket board` | List, in board order, what would be taken from the board's `board-from` column, and why not for the rest; changes nothing. |
+| `ticket board` | List, in board order, what would be taken from the board's `board-from` column, and why not for the rest; changes nothing. `ticket run` takes the same cards one at a time, up to `board-open`. |
 | `ticket clean` | List finished work's caches, copies and merged worktrees; `--yes` removes them. |
 | `ticket --llm` | Tell another agent how to use it; `config`, `serve`, `json` and `files` give longer pages. |
 

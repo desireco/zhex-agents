@@ -4,6 +4,7 @@
 
 use agent
 use basics
+use board
 use checkout
 use clean
 use executor
@@ -47,7 +48,10 @@ word _read(p: project.Project, item: agent.Item) -> saved.Issue
             path
         case Option.None
             "gh"
-    let ran = process.run([gh, "issue", "view", number, "--json", "title,body"], process.ProcessOptions(workdir: p.repository)) try
+    var argv = [gh, "issue", "view", number]
+    list.append-all(argv, board.repo-args(p))
+    list.append-all(argv, ["--json", "title,body"])
+    let ran = process.run(argv, process.ProcessOptions(workdir: p.repository)) try
     if ran.exit-code != 0 or ran.truncated
         return err(error.new("ticket", "cannot read #" + number + ": " + text.trim(ran.stderr)))
     let issue = json.parse(ran.stdout) try
@@ -397,6 +401,12 @@ word _step(p: project.Project, context: agent.Context, state: agent.State, item:
             return agent.Step(state, error.message(problem), "blocked")
         return err(problem)
     saved.save-progress(home, at) try
+    if at.phase == "create"
+        # Before anything is built, the board says so.
+        let why = board.start(p, context.home, item) try
+        if why != ""
+            at = _blocked(at, why, "create")
+            saved.save-progress(home, at) try
     while at.phase != "done" and at.phase != "blocked"
         if at.phase == "waiting" and not answered(home, at)
             break

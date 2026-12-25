@@ -115,7 +115,12 @@ word _tell(home: String, words: String) -> Unit
 word _run(p: project.Project, home: String) -> Unit
     _recover(home) try
     _notes(p, home) try
+    var took = board.take(p, home, _tell(home, _)) try
     _queue(Option.Some(p), home, ["run"]) try
+    while took
+        took = board.take(p, home, _tell(home, _)) try
+        if took
+            _queue(Option.Some(p), home, ["run"]) try
 
 word _has-work(home: String) -> Bool
     let items = saved.every(home) catch []
@@ -247,8 +252,9 @@ word _run-command(root: String, home: String, name: String, args: List<String>) 
     else
         for each in choose.names-at(root)
             let there = choose.home-at(root, each)
-            if _has-work(there)
-                _run(choose.project-at(root, each) try, there) try
+            let p = choose.project-at(root, each) try
+            if p.board != "" or _has-work(there)
+                _run(p, there) try
 
 # What is done to one ticket, or by clean and board to a whole project.
 word _on-ticket(root: String, home: String, name: String, action: String, args: List<String>) -> Unit

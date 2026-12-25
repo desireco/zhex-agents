@@ -86,11 +86,11 @@ The text is given to the builder for every ticket. The checks come only from `##
 | commit-subject | owner | {title} (#{number}) | First line of the commit; needs {number} and {title}. | {title} (#{number}) |
 | land | owner | off | off refuses ticket land; push allows it. | push |
 | land-close | owner | no | yes lets ticket land close a GitHub issue when every box is ticked. | yes |
-| board | owner | none | A GitHub project board as <owner>/<number>; with it, ticket board lists the cards it would take. | desireco/8 |
+| board | owner | none | A GitHub project board as <owner>/<number>; ticket board lists and ticket run takes its cards. | desireco/8 |
 | tickets | owner | required with board | Repository whose issues the board links; a card from another repository is left alone. | desireco/zhex |
 | board-label | owner | required with board | Label an issue needs, besides not being epic, for its card to be taken. | ready |
 | board-from | owner | Ready | Board column whose cards ticket board may take. | Ready |
-| board-working | owner | In Progress | Board column for a ticket being built. | In Progress |
+| board-working | owner | In Progress | Board column a card is moved to before its first build. | In Progress |
 | board-done | owner | Done | Board column for a ticket that is done. | Done |
 | board-open | owner | 2 | Most open tickets this project may have before it takes no more. | 2 |
 
@@ -118,7 +118,11 @@ board-from: Ready
 - the project does not know the issue yet, also when it was told during a run; and
 - the project has fewer open tickets — being built, blocked or waiting for the owner — than `board-open`.
 
-The board is read through `ZHEX_GH`, in one GraphQL read per page. When `gh` refuses, usually for a token without the project scope, the message says to run `gh auth refresh -s project`.
+The board is read through `ZHEX_GH`, in one GraphQL read per page. When `gh` refuses, usually for a token without the project scope, the message says to run `gh auth refresh -s project`. A column named by `board-from`, `board-working` or `board-done` that the board's Status field does not have is refused by name.
+
+With `board` set, `ticket run` takes cards itself. It takes the first card `ticket board` would take, tells its issue number as `ticket tell` does, runs the queue, and looks again, stopping when no card was taken. Cards are taken in board order, one at a time, and the open tickets are counted each time, so `board-open` holds. A ticket that came from the board has `tickets/<id>/board.json` with the id of its card, the column it was last put in, and the issue number. Telling comes first, so a stop at any point loses nothing: before its first build, in the ticket step, a ticket whose card is not in `board-working` is read again and moved there. When the owner has moved the card meanwhile so it is no longer in `board-from` and not already in `board-working`, the ticket is blocked with that reason and nothing is built. When GitHub refuses the move, the run ends with the reason, the ticket stays next, and the next run tries again. Without `board` nothing changes and no card is read or moved.
+
+When the project has a board and `tickets` names a repository, the issue of a ticket is read, and closed by `ticket land`, in that repository through `gh --repo`. Without a board `tickets` is not used.
 
 ## Named projects
 
@@ -224,7 +228,7 @@ The steps are:
 4. **Nothing moved.** It checks that the commit is the one checked and the worktree is clean, then fetches again. When the base moved it goes back to step 2, at most three times.
 5. **Push.** It pushes exactly the checked commit to the branch of the base, never with force. When the push is refused because the base moved, it goes back to step 2 within the same three times.
 6. **Really there?** It fetches and sees that the remote branch contains the commit. Only then is the ticket landed. A run stopped between the push and its saving finds this out here and does not push again.
-7. **The ticket.** Only with `land-close: yes`, only for a GitHub issue, and only after step 6, it closes the issue with one comment naming the commit when every box in its text is ticked. When a box is open it leaves the issue open and lists the open boxes. It never ticks a box, and a closed issue gets nothing.
+7. **The ticket.** Only with `land-close: yes`, only for a GitHub issue, and only after step 6, it closes the issue with one comment naming the commit when every box in its text is ticked. When the project has a board and `tickets` names a repository, it reads and closes the issue there through `gh --repo`. When a box is open it leaves the issue open and lists the open boxes. It never ticks a box, and a closed issue gets nothing.
 8. **Clean up.** It removes the worktree with `git worktree remove --force` only when no tracked file has a change and every untracked file is one the checks made and landing saved, and the branch only when its commit is in the remote base. When git refuses, or a file keeps the worktree, it says which; the ticket is still landed.
 
 A second `land` of a landed ticket says so, with the commit, and changes nothing. Two at the same time: the second refuses. `ticket` and `ticket show` say `landed <short commit>`, or at which step it stopped and why. It never changes your own checkout of the repository; at the end it prints the command that brings it up to date. `ticket --llm` lists `land` among what only the owner may start.
@@ -247,7 +251,7 @@ When landing stops, at a conflict, a red check or a file a check changed, you ca
 | `~/.zhex-agents/remote/<id>.md` | Copy of a task on the machine it runs on. |
 | `~/.zhex-agents/bin/runner` | The compiled runner on another machine. |
 
-Inside a ticket home, `jobs/<item id>-<name>.md` holds each job, `tickets/<id>/` holds `issue.json`, `tree.json`, `progress.json`, `land.json`, `review-<round>/` and `try-<round>/`, and `mail/` holds what was told during a run. A `try-<round>/` folder holds `place/`, where the trier works, with its copy of the worktree (`files/`), its `home/` and its `tmp/`; `again/`, the fresh copies its commands ran in once more; and its `answer` and `findings.json`.
+Inside a ticket home, `jobs/<item id>-<name>.md` holds each job, `tickets/<id>/` holds `issue.json`, `tree.json`, `progress.json`, `land.json`, `board.json`, `review-<round>/` and `try-<round>/`, and `mail/` holds what was told during a run. A ticket that came from the board has `board.json` with the card's `id`, the `column` it was last put in, and its issue `number`. A `try-<round>/` folder holds `place/`, where the trier works, with its copy of the worktree (`files/`), its `home/` and its `tmp/`; `again/`, the fresh copies its commands ran in once more; and its `answer` and `findings.json`.
 
 Each `zhex` session keeps its own build cache under its `tmp/` folder, in `~/.zhex-agents/zhex-sessions/<id>/tmp`; the conversation, the notes and the meter stay beside it. The cache is not shared: one session could then change what another one builds from. When a ticket is `done`, approved, the runner empties its sessions' `tmp/` folders; the conversation, the notes and the meter stay, so the session can still be continued. A ticket that waits or is blocked keeps everything, because it can still be continued.
 

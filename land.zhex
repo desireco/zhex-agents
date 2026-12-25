@@ -1,5 +1,6 @@
 use basics
 use agent
+use board
 use checkout
 use checks
 use project
@@ -387,7 +388,10 @@ word _ticket(p: project.Project, home: String, item: agent.Item, at: Land, tree:
             path
         case Option.None
             "gh"
-    let viewed = process.run([gh, "issue", "view", item.words, "--json", "state,body"], process.ProcessOptions(workdir: p.repository)) try
+    var view-argv = [gh, "issue", "view", item.words]
+    list.append-all(view-argv, board.repo-args(p))
+    list.append-all(view-argv, ["--json", "state,body"])
+    let viewed = process.run(view-argv, process.ProcessOptions(workdir: p.repository)) try
     if viewed.exit-code != 0 or viewed.truncated
         return err(error.new("land", "cannot read issue #" + item.words + ": " + text.trim(viewed.stderr)))
     let doc = json.parse(viewed.stdout) try
@@ -401,7 +405,10 @@ word _ticket(p: project.Project, home: String, item: agent.Item, at: Land, tree:
             print("open box: " + box)
         return _to(at, "clean")
     let comment = "Landed in " + at.commit
-    let closed = process.run([gh, "issue", "close", item.words, "--comment", comment], process.ProcessOptions(workdir: p.repository)) try
+    var close-argv = [gh, "issue", "close", item.words]
+    list.append-all(close-argv, board.repo-args(p))
+    list.append-all(close-argv, ["--comment", comment])
+    let closed = process.run(close-argv, process.ProcessOptions(workdir: p.repository)) try
     if closed.exit-code != 0 or closed.truncated
         return err(error.new("land", "cannot close issue #" + item.words + ": " + text.trim(closed.stderr)))
     print("closed issue #" + item.words)

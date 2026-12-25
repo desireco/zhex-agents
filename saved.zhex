@@ -13,6 +13,13 @@ type Issue = record
     title: String = ""
     body: String = ""
 
+## The board card a ticket came from: the card's id and the column it was last
+## put in.
+type Board = record
+    id: String = ""
+    column: String = ""
+    number: String = ""
+
 ## How far a ticket is. `start` is the commit of the last round, `previous` the
 ## one before it. `instructions` and `checks` are the project's, as they were
 ## when the ticket began.
@@ -83,6 +90,18 @@ word tree(ticket: String) -> checkout.Tree
 ## Save the branch and worktree of a ticket.
 word save-tree(ticket: String, at: checkout.Tree) -> Unit
     basics.replace(ticket + "/tree.json", json.encode(at) try) try
+
+## The board card of a ticket, or empty when it did not come from the board.
+word board(ticket: String) -> Board
+    let path = ticket + "/board.json"
+    if not file.exists(path)
+        return Board()
+    json.decode(_read(path) try, Board()) catch problem
+        return err(_damaged(path, problem))
+
+## Save the board card of a ticket.
+word save-board(ticket: String, at: Board) -> Unit
+    basics.replace(ticket + "/board.json", json.encode(at) try) try
 
 ## What was asked. It is empty when the ticket was never read.
 word issue(ticket: String) -> Issue

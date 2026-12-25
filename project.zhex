@@ -72,11 +72,11 @@ word fields() -> List<guide.Field>
         guide.Field(name: "commit-subject", default: "{title} (#{number})", meaning: "First line of the commit; needs {number} and {title}.", writer: "owner", example: "{title} (#{number})", where: "project file"),
         guide.Field(name: "land", default: "off", meaning: "off refuses ticket land; push allows it.", writer: "owner", example: "push", where: "project file"),
         guide.Field(name: "land-close", default: "no", meaning: "yes lets ticket land close a GitHub issue when every box is ticked.", writer: "owner", example: "yes", where: "project file"),
-        guide.Field(name: "board", default: "none", meaning: "A GitHub project board as <owner>/<number>; with it, ticket board lists the cards it would take.", writer: "owner", example: "desireco/8", where: "project file"),
+        guide.Field(name: "board", default: "none", meaning: "A GitHub project board as <owner>/<number>; ticket board lists and ticket run takes its cards.", writer: "owner", example: "desireco/8", where: "project file"),
         guide.Field(name: "tickets", default: "required with board", meaning: "Repository whose issues the board links; a card from another repository is left alone.", writer: "owner", example: "desireco/zhex", where: "project file"),
         guide.Field(name: "board-label", default: "required with board", meaning: "Label an issue needs, besides not being epic, for its card to be taken.", writer: "owner", example: "ready", where: "project file"),
         guide.Field(name: "board-from", default: "Ready", meaning: "Board column whose cards ticket board may take.", writer: "owner", example: "Ready", where: "project file"),
-        guide.Field(name: "board-working", default: "In Progress", meaning: "Board column for a ticket being built.", writer: "owner", example: "In Progress", where: "project file"),
+        guide.Field(name: "board-working", default: "In Progress", meaning: "Board column a card is moved to before its first build.", writer: "owner", example: "In Progress", where: "project file"),
         guide.Field(name: "board-done", default: "Done", meaning: "Board column for a ticket that is done.", writer: "owner", example: "Done", where: "project file"),
         guide.Field(name: "board-open", default: "2", meaning: "Most open tickets this project may have before it takes no more.", writer: "owner", example: "2", where: "project file")
     ]

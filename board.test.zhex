@@ -1,3 +1,4 @@
+use agent
 use guide
 use mail
 use project
@@ -13,7 +14,7 @@ word _exec(path: String, body: String) -> Unit
 word _sample(extra: String = "") -> String
     "---\nrepository: /repo\nbase: main\nworktrees: /trees\nbuilder: codex\nreviewer: me\n" + extra + "---\nKeep this.\n## Done when\n- true"
 
-word _node(number: String, column: String = "Ready", creator: String = "owner", state: String = "OPEN", labels: List<String> = ["ready"], assoc: String = "OWNER", title: String = "", repo: String = "owner/repo", archived: Bool = false, author: String = "owner") -> Json
+word _node(number: String, column: String = "Ready", creator: String = "owner", state: String = "OPEN", labels: List<String> = ["ready"], assoc: String = "OWNER", title: String = "", repo: String = "owner/repo", archived: Bool = false, author: String = "owner", id: String = "") -> Json
     let names = [Json.Object({"name": Json.Text(one)}) for one in labels]
     var content: Map<String, Json> = {}
     if number == ""
@@ -37,7 +38,14 @@ word _node(number: String, column: String = "Ready", creator: String = "owner", 
         map.put(content, "author", Json.Object({"login": Json.Text(author)}))
         map.put(content, "repository", Json.Object({"nameWithOwner": Json.Text(repo)}))
         map.put(content, "labels", Json.Object({"nodes": Json.List(names)}))
+    let card-id = if id != ""
+        id
+    elif number != ""
+        "card-" + number
+    else
+        "card-draft"
     Json.Object({
+        "id": Json.Text(card-id),
         "isArchived": Json.Bool(archived),
         "fieldValueByName": Json.Object({
             "name": Json.Text(column),
@@ -51,10 +59,20 @@ word _page-json(nodes: List<Json>, more: Bool, cursor: String) -> String
         Json.Null
     else
         Json.Text(cursor)
+    let options = [
+        Json.Object({"id": Json.Text("opt-ready"), "name": Json.Text("Ready")}),
+        Json.Object({"id": Json.Text("opt-progress"), "name": Json.Text("In Progress")}),
+        Json.Object({"id": Json.Text("opt-done"), "name": Json.Text("Done")})
+    ]
     let doc = Json.Object({
         "data": Json.Object({
             "repositoryOwner": Json.Object({
                 "projectV2": Json.Object({
+                    "id": Json.Text("project-1"),
+                    "field": Json.Object({
+                        "id": Json.Text("field-status"),
+                        "options": Json.List(options)
+                    }),
                     "items": Json.Object({
                         "pageInfo": Json.Object({"hasNextPage": Json.Bool(more), "endCursor": end}),
                         "nodes": Json.List(nodes)
@@ -107,6 +125,58 @@ word _call(root: String, args: List<String>) -> String
 
 word _lines(raw: String) -> List<String>
     [line for line in text.split(raw, "\n") if line != ""]
+
+word _zhex() -> String
+    match env.get("ZHEX")
+        case Option.Some(path)
+            path
+        case Option.None
+            "zhex"
+
+word _sh(argv: List<String>, folder: String = ".") -> String
+    let result = process.run(argv, process.ProcessOptions(workdir: folder)) try
+    check.equal(result.exit-code, 0, result.stderr)
+    text.trim(result.stdout)
+
+word _items(root: String) -> List<agent.Item>
+    let path = root + "/home/state.json"
+    if not file.exists(path)
+        return []
+    (json.decode(file.read(path) try, agent.State()) try).items
+
+word _column(root: String, number: String) -> String
+    text.trim(file.read(root + "/gh-state/cards/card-" + number + "/column") try)
+
+word _flow-fake(root: String) -> Unit
+    let state = root + "/gh-state"
+    let script = test-support.repo() try + "/testdata/fake-board.zhex"
+    let body = "#!/bin/sh\nset -u\nif [ -f " + state + "/kill-on-move ]; then\n  case \"$*\" in\n    *updateProjectV2ItemFieldValue*)\n      kill -9 \"$PPID\"\n      exit 1\n      ;;\n  esac\nfi\nZHEX_FAKE_STATE=" + state + " ZHEX_FAKE_ROOT=" + root + " exec \"" + _zhex() + "\" run \"" + script + "\" -- \"$@\"\n"
+    _exec(root + "/fake", body)
+
+word _flow-add(root: String, number: String, column: String = "opt-ready") -> Unit
+    let folder = root + "/gh-state/cards/card-" + number
+    file.make-folder(folder, true) try
+    file.write(number, folder + "/number") try
+    file.write("Fix " + number, folder + "/title") try
+    file.write(column, folder + "/column") try
+
+word _flow-setup(root: String, open: String = "2", extra: String = "") -> Unit
+    let repo = root + "/repo"
+    _sh(["git", "init", "-q", "-b", "main", repo]) try
+    _sh(["git", "config", "user.name", "Owner"], repo) try
+    _sh(["git", "config", "user.email", "owner@example.invalid"], repo) try
+    file.write("original\n", repo + "/source") try
+    file.write("cache\n", repo + "/.gitignore") try
+    _sh(["git", "add", "."], repo) try
+    _sh(["git", "commit", "-qm", "start"], repo) try
+    file.write("echo prepared >> cache\n", root + "/prepare") try
+    file.write("build\n", root + "/build") try
+    let script = " " + _zhex() + " run " + test-support.repo() try + "/testdata/scripted-agent.zhex"
+    let agents = "builder: env TICKET_SCRIPT=" + root + "/build" + script + "\nreviewer: me"
+    let config = "---\nrepository: " + repo + "\nbase: main\nworktrees: " + root + "/trees\nprepare: sh " + root + "/prepare\n" + agents + "\nboard: owner/8\ntickets: owner/repo\nboard-label: ready\nboard-open: " + open + "\n" + extra + "---\nKeep this.\n## Done when\n- test -f cache\n"
+    file.write(config, root + "/project.md") try
+    _flow-fake(root) try
+    file.write(json.encode({"title": "Fix it", "body": "do it"}) try, root + "/issue.json") try
 
 ## A board needs its tickets and label, a strict <owner>/<number>, and a strict board-open.
 word test-board-settings()
@@ -372,3 +442,276 @@ word test-guide-length()
         if part == ""
             check.true(text.contains(ran.stdout, "project demo"), ran.stdout)
         check.true(text.length(ran.stdout) <= guide.limit(part), part + " is " + text.length(ran.stdout))
+
+## A card in Ready is moved to In Progress before the ticket is read and built.
+word test-run-moves-then-builds()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root) try
+    _flow-add(root, "11") try
+    let ran = _run(root, ["run"]) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    let items = _items(root) try
+    check.equal(list.length(items), 1)
+    check.equal(items[0].words, "11")
+    check.equal(items[0].status, "waiting", items[0].result)
+    check.equal(_column(root, "11") try, "opt-progress")
+    check.true(file.exists(root + "/build.taken"))
+    let saved-card = file.read(root + "/home/tickets/1/board.json") try
+    check.true(text.contains(saved-card, "card-11"), saved-card)
+    check.true(text.contains(saved-card, "In Progress"), saved-card)
+    let log = _lines(file.read(root + "/gh.log") try)
+    check.true(list.length(log) >= 4, text.join(log, "\n"))
+    check.true(text.starts-with(log[0], "api graphql "), log[0])
+    let moves = [one for one in log if text.contains(one, "updateProjectV2ItemFieldValue")]
+    check.equal(list.length(moves), 1, text.join(log, "\n"))
+    check.true(text.contains(text.join(log, "\n"), "issue view 11 --repo owner/repo"), text.join(log, "\n"))
+
+## Two cards with board-open 1: only the first is taken and built.
+word test-run-board-open()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root, "1") try
+    _flow-add(root, "11") try
+    _flow-add(root, "12") try
+    let ran = _run(root, ["run"]) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    let items = _items(root) try
+    check.equal(list.length(items), 1)
+    check.equal(items[0].words, "11")
+    check.equal(items[0].status, "waiting", items[0].result)
+    check.equal(_column(root, "11") try, "opt-progress")
+    check.equal(_column(root, "12") try, "opt-ready")
+    check.false(file.exists(root + "/trees/ticket-12"))
+
+## The owner moved the card after telling: the ticket is blocked, show and
+## change work, and moving the card back lets a later run build it.
+word test-run-owner-moved()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root) try
+    _flow-add(root, "11") try
+    file.write("1", root + "/gh-state/move-after-read") try
+    file.write("card-11", root + "/gh-state/move-card") try
+    file.write("opt-done", root + "/gh-state/move-to") try
+    let ran = _run(root, ["run"]) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    let items = _items(root) try
+    check.equal(list.length(items), 1)
+    check.equal(items[0].status, "blocked", items[0].result)
+    check.true(text.contains(items[0].result, "owner"), items[0].result)
+    check.true(text.contains(items[0].result, "away from Ready"), items[0].result)
+    check.equal(_column(root, "11") try, "opt-done")
+    check.false(file.exists(root + "/build.taken"))
+    check.false(file.exists(root + "/trees/ticket-11"))
+    let shown = _call(root, ["show", "11"]) try
+    check.true(text.contains(shown, "ticket-11"), shown)
+    let changed = _call(root, ["change", "11", "go"]) try
+    check.true(text.contains(changed, "sent back"), changed)
+    let still = _run(root, ["run"]) try
+    check.equal(still.exit-code, 0, still.stderr)
+    let again = _items(root) try
+    check.equal(again[0].status, "blocked", again[0].result)
+    check.false(file.exists(root + "/build.taken"))
+    file.write("opt-ready\n", root + "/gh-state/cards/card-11/column") try
+    _call(root, ["change", "11", "go"]) try
+    let built = _run(root, ["run"]) try
+    check.equal(built.exit-code, 0, built.stderr)
+    let done = _items(root) try
+    check.equal(list.length(done), 1)
+    check.equal(done[0].status, "waiting", done[0].result)
+    check.equal(_column(root, "11") try, "opt-progress")
+    check.true(file.exists(root + "/build.taken"))
+
+## A refused move ends the run with the reason, and the next run moves and builds.
+word test-run-refused-move()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root) try
+    _flow-add(root, "11") try
+    file.write("x", root + "/gh-state/refuse-move") try
+    let first = _run(root, ["run"]) try
+    check.not-equal(first.exit-code, 0)
+    let said = first.stdout + first.stderr
+    check.true(text.contains(said, "refused the move"), said)
+    let before = _items(root) try
+    check.equal(list.length(before), 1)
+    check.equal(before[0].status, "next")
+    check.equal(_column(root, "11") try, "opt-ready")
+    check.false(file.exists(root + "/build.taken"))
+    file.delete(root + "/gh-state/refuse-move") try
+    let second = _run(root, ["run"]) try
+    check.equal(second.exit-code, 0, second.stderr)
+    let after = _items(root) try
+    check.equal(list.length(after), 1)
+    check.equal(after[0].status, "waiting", after[0].result)
+    check.equal(_column(root, "11") try, "opt-progress")
+    check.true(file.exists(root + "/build.taken"))
+
+## Killed between telling and moving: the next run goes on with the one ticket.
+word test-run-killed-before-move()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root) try
+    _flow-add(root, "11") try
+    file.write("x", root + "/gh-state/kill-on-move") try
+    let first = _run(root, ["run"]) try
+    check.not-equal(first.exit-code, 0)
+    let before = _items(root) try
+    check.equal(list.length(before), 1)
+    check.equal(before[0].status, "next")
+    check.equal(before[0].words, "11")
+    check.true(file.exists(root + "/home/tickets/1/board.json"))
+    check.equal(_column(root, "11") try, "opt-ready")
+    check.false(file.exists(root + "/build.taken"))
+    file.delete(root + "/gh-state/kill-on-move") try
+    let second = _run(root, ["run"]) try
+    check.equal(second.exit-code, 0, second.stderr)
+    let after = _items(root) try
+    check.equal(list.length(after), 1)
+    check.equal(after[0].status, "waiting", after[0].result)
+    check.equal(_column(root, "11") try, "opt-progress")
+    check.true(file.exists(root + "/build.taken"))
+
+## A column that the board's Status field does not have is refused by name.
+word test-board-missing-column()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _setup(root, [_node("11")], "5", "board-working: Doing\n") try
+    let ran = _run(root, ["board"]) try
+    check.not-equal(ran.exit-code, 0)
+    let said = ran.stdout + ran.stderr
+    check.true(text.contains(said, "Doing"), said)
+
+## Unnamed run sees a named project with only a ready board card as work.
+word test-run-unnamed-board-card()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root) try
+    _flow-add(root, "11") try
+    let projects = root + "/home/.zhex-agents/projects"
+    file.make-folder(projects + "/demo", true) try
+    file.write(file.read(root + "/project.md") try, projects + "/demo.md") try
+    let vars = {"HOME": root + "/home", "ZHEX_GH": root + "/fake"}
+    let ran = process.run([test-support.zhex(), "run", test-support.repo() try + "/ticket.zhex", "run"], process.ProcessOptions(workdir: root, env: vars, timeout-ms: 30000)) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    let state-path = projects + "/demo/state.json"
+    let items = (json.decode(file.read(state-path) try, agent.State()) try).items
+    check.equal(list.length(items), 1)
+    check.equal(items[0].words, "11")
+    check.equal(items[0].status, "waiting", items[0].result)
+    check.equal(_column(root, "11") try, "opt-progress")
+    check.true(file.exists(root + "/build.taken"))
+
+## Unnamed run starts no gh for a named project without a board.
+word test-run-unnamed-no-board()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root) try
+    let path = root + "/project.md"
+    let raw = text.replace(file.read(path) try, "board: owner/8\n", "")
+    file.write(raw, path) try
+    let projects = root + "/home/.zhex-agents/projects"
+    file.make-folder(projects + "/demo", true) try
+    file.write(raw, projects + "/demo.md") try
+    let vars = {"HOME": root + "/home", "ZHEX_GH": root + "/fake"}
+    let ran = process.run([test-support.zhex(), "run", test-support.repo() try + "/ticket.zhex", "run"], process.ProcessOptions(workdir: root, env: vars, timeout-ms: 30000)) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    check.false(file.exists(root + "/gh.log"))
+
+## A ticket in the queue without board.json still moves its card before building.
+word test-run-missing-board-file()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root) try
+    _flow-add(root, "11") try
+    _call(root, ["tell", "11"]) try
+    check.false(file.exists(root + "/home/tickets/1/board.json"))
+    let ran = _run(root, ["run"]) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    let items = _items(root) try
+    check.equal(list.length(items), 1)
+    check.equal(items[0].words, "11")
+    check.equal(items[0].status, "waiting", items[0].result)
+    check.equal(_column(root, "11") try, "opt-progress")
+    check.true(file.exists(root + "/build.taken"))
+    check.true(file.exists(root + "/home/tickets/1/board.json"))
+
+## Without a board, tickets is not passed to gh as --repo.
+word test-run-no-board-ignores-tickets()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root) try
+    let path = root + "/project.md"
+    let raw = text.replace(text.replace(file.read(path) try, "board: owner/8\n", ""), "tickets: owner/repo", "tickets: owner/other")
+    file.write(raw, path) try
+    _call(root, ["tell", "11"]) try
+    let ran = _run(root, ["run"]) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    let log = _lines(file.read(root + "/gh.log") try)
+    check.equal(log, ["issue view 11 --json title,body"])
+
+## A manually told number does not move a card from another repository.
+word test-run-manual-foreign-card()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root) try
+    _flow-add(root, "11") try
+    file.write("other/repo", root + "/gh-state/cards/card-11/repo") try
+    _call(root, ["tell", "11"]) try
+    let ran = _run(root, ["run"]) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    let items = _items(root) try
+    check.equal(list.length(items), 1)
+    check.equal(items[0].words, "11")
+    check.equal(items[0].status, "waiting", items[0].result)
+    check.equal(_column(root, "11") try, "opt-ready")
+    check.false(file.exists(root + "/home/tickets/1/board.json"))
+    check.true(file.exists(root + "/build.taken"))
+
+## A tell during the board read counts for board-open before another card is taken.
+word test-run-tell-during-read()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root, "1") try
+    _flow-add(root, "11") try
+    _flow-add(root, "12") try
+    file.write("x", root + "/gh-state/slow-read") try
+    let child = proc.spawn(list.append(_command(root) try, "run"), root, true, _env(root), "inherit") try
+    defer proc.kill(child)
+    var started = false
+    for i in range(0, 500)
+        if file.exists(root + "/gh-state/read-started")
+            started = true
+            break
+        duration.sleep(duration.from-milliseconds(10)) catch
+            pass
+    check.true(started, "the board read never started")
+    _call(root, ["tell", "99"]) try
+    let code = proc.wait(child, 20000) try
+    check.equal(code, 0)
+    let items = _items(root) try
+    check.equal(list.length(items), 1)
+    check.equal(items[0].words, "99")
+    check.equal(items[0].status, "waiting", items[0].result)
+    check.equal(_column(root, "11") try, "opt-ready")
+    check.equal(_column(root, "12") try, "opt-ready")
+
+## An orphan board.json for another issue never moves that card.
+word test-run-orphan-board-file()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root, "1") try
+    _flow-add(root, "11") try
+    let ticket = root + "/home/tickets/1"
+    file.make-folder(ticket, true) try
+    file.write("{\"id\":\"card-11\",\"column\":\"Ready\"}", ticket + "/board.json") try
+    _call(root, ["tell", "12"]) try
+    let ran = _run(root, ["run"]) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    let items = _items(root) try
+    check.equal(list.length(items), 1)
+    check.equal(items[0].words, "12")
+    check.equal(items[0].status, "waiting", items[0].result)
+    check.equal(_column(root, "11") try, "opt-ready")
+    check.true(file.exists(root + "/build.taken"))
