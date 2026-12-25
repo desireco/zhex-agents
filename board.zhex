@@ -232,6 +232,10 @@ word why(p: project.Project, home: String, items: List<agent.Item>, open: Int, c
 word take(p: project.Project, home: String, tell: (String) -> Result<Unit, Error>) -> Bool
     if p.board == ""
         return false
+    # Two runs that begin together: the second sees what the first has taken.
+    file.make-folder-private(home, true) try
+    let lock = file.lock(home + "/board.lock", false, true) try
+    defer file.unlock(lock)
     let found = cards(p) try
     let items = saved.every(home) try
     for card in found

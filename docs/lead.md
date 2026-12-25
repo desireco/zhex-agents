@@ -27,7 +27,7 @@ It plans and stops with a question:
 2. Greet by name (todo, after 1)
 ```
 
-Each step is a file, `step-1.md` and so on: the text its builder will get. Change them as you like, then:
+Each step is a file, `step-1.md` and so on: the text its builder will get. Change them as you like, delete the last ones to leave them out, then:
 
 ```bash
 lead answer 1 yes

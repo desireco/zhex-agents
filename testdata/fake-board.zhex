@@ -39,9 +39,9 @@ word _read(state: String, args: List<String>) -> Unit
     file.write(int.to-string(count), count-path) try
     if file.exists(state + "/slow-read")
         file.write("x", state + "/read-started") try
-        file.delete(state + "/slow-read") try
-        duration.sleep(duration.from-milliseconds(400)) catch
-            pass
+        # It answers when the test has done what it wanted to do meanwhile.
+        while file.exists(state + "/slow-read")
+            duration.sleep(duration.from-milliseconds(10)) try
     let options = [
         Json.Object({"id": Json.Text("opt-ready"), "name": Json.Text("Ready")}),
         Json.Object({"id": Json.Text("opt-progress"), "name": Json.Text("In Progress")}),

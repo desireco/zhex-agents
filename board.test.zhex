@@ -702,7 +702,7 @@ word test-run-tell-during-read()
     let child = proc.spawn(list.append(_command(root) try, "run"), root, true, _env(root), "inherit") try
     defer proc.kill(child)
     var started = false
-    for i in range(0, 500)
+    for i in range(0, 3000)
         if file.exists(root + "/gh-state/read-started")
             started = true
             break
@@ -710,7 +710,8 @@ word test-run-tell-during-read()
             pass
     check.true(started, "the board read never started")
     _call(root, ["tell", "99"]) try
-    let code = proc.wait(child, 20000) try
+    file.delete(root + "/gh-state/slow-read") try
+    let code = proc.wait(child, 60000) try
     check.equal(code, 0)
     let items = _items(root) try
     check.equal(list.length(items), 1)
@@ -718,6 +719,30 @@ word test-run-tell-during-read()
     check.equal(items[0].status, "waiting", items[0].result)
     check.equal(_column(root, "11") try, "opt-ready")
     check.equal(_column(root, "12") try, "opt-ready")
+
+## Two runs that begin at once take a card once, and one of them builds it.
+word test-run-two-at-once()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root, "3") try
+    _flow-add(root, "11") try
+    file.write("x", root + "/gh-state/slow-read") try
+    let first = proc.spawn(list.append(_command(root) try, "run"), root, true, _env(root), "inherit") try
+    defer proc.kill(first)
+    let second = proc.spawn(list.append(_command(root) try, "run"), root, true, _env(root), "inherit") try
+    defer proc.kill(second)
+    for i in range(0, 3000)
+        if file.exists(root + "/gh-state/read-started")
+            break
+        duration.sleep(duration.from-milliseconds(10)) try
+    # Long enough for the other one to come as far.
+    duration.sleep(duration.from-milliseconds(300)) try
+    file.delete(root + "/gh-state/slow-read") try
+    proc.wait(first, 60000) try
+    proc.wait(second, 60000) try
+    check.equal([item.words for item in _items(root) try], ["11"])
+    check.equal((_items(root) try)[0].status, "waiting")
+    check.equal(list.length(_flow-comments(root) try), 1)
 
 ## An orphan board.json for another issue never moves that card.
 word test-run-orphan-board-file()
