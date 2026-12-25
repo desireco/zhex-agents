@@ -35,6 +35,7 @@ type Project = record
     trier-auto: String = "no"
     try-list: List<String> = []
     builder-timeout: Int = 30
+    builder-step-limit: Int = 5
     board: String = ""
     tickets: String = ""
     board-label: String = ""
@@ -57,6 +58,7 @@ word fields() -> List<guide.Field>
         guide.Field(name: "builder-max-cost", default: "none", meaning: "Dollar limit across ticket rounds.", writer: "owner", example: "0.50", where: "project file"),
         guide.Field(name: "builder-max-plan", default: "none", meaning: "Share of the plan, 1 to 100, at which the builder stops until there is room again.", writer: "owner", example: "80", where: "project file"),
         guide.Field(name: "builder-timeout", default: "30", meaning: "Minutes allowed for one turn.", writer: "owner", example: "30", where: "project file"),
+        guide.Field(name: "builder-step-limit", default: "5", meaning: "Most turns in one go; at the limit the next run goes on.", writer: "owner", example: "10", where: "project file"),
         guide.Field(name: "reviewer", default: "required", meaning: "A known agent, zhex, a whole command, or me.", writer: "owner", example: "me", where: "project file"),
         guide.Field(name: "reviewer-model", default: "the agent's own", meaning: "Model for the reviewer; not with reviewer: me.", writer: "owner", example: "gpt-6.2-astra", where: "project file"),
         guide.Field(name: "reviewer-thinking", default: "the agent's own", meaning: "Thinking level for the reviewer; not with reviewer: me.", writer: "owner", example: "medium", where: "project file"),
@@ -223,6 +225,9 @@ word parse(contents: String) -> Project
     let builder-timeout = text.to-int(_field(parts, "builder-timeout", "30")) catch 0
     if builder-timeout < 1
         return err(_bad("builder-timeout must be a positive whole number of minutes"))
+    let builder-step-limit = text.to-int(_field(parts, "builder-step-limit", "5")) catch 0
+    if builder-step-limit < 1
+        return err(_bad("builder-step-limit must be a positive whole number"))
     let subject = _field(parts, "commit-subject", _default-subject)
     if not text.contains(subject, "{number}") or not text.contains(subject, "{title}")
         return err(_bad("commit-subject needs {number} and {title}"))
@@ -296,6 +301,7 @@ word parse(contents: String) -> Project
         trier-auto: trier-auto,
         try-list: checks.conditions(parts.body, "## try"),
         builder-timeout: builder-timeout,
+        builder-step-limit: builder-step-limit,
         board: board,
         tickets: tickets,
         board-label: board-label,

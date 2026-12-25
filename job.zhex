@@ -132,9 +132,13 @@ word _prepare(context: agent.Context, item: agent.Item, work: Job, feedback: Str
         return _new(path, work, tree, body) try
     let original = file.read(path) try
     let saved = _check(path, original, tree, body, work.agent, work.machine) try
-    if feedback == "" and _finished(saved)
+    let more = out-of-turns(saved.status, saved.reason)
+    if feedback == "" and _finished(saved) and not more
         return _File(path: path, body: body, saved: saved)
     let fields = _settings(work) try
+    if more
+        map.put(fields, "status", "building")
+        map.put(fields, "reason", "\"\"")
     var contents = original
     if feedback != ""
         map.put(fields, "status", "next")
@@ -160,6 +164,15 @@ word _save(entry: _File) -> Unit
 word _after(entry: _File) -> task.Task
     _check(entry.path, file.read(entry.path) try, entry.saved.workdir, entry.body, entry.saved.agent, entry.saved.machine) try
 
+## True when a job ended only because its turns were used up, with no check
+## that failed. `run` goes on with it, in the same conversation.
+## > out-of-turns("blocked", "step limit")
+## true
+## > out-of-turns("blocked", "step limit: `just test` failed")
+## false
+word out-of-turns(status: String, reason: String) -> Bool
+    status == "blocked" and reason == "step limit"
+
 word _finished(saved: task.Task) -> Bool
     saved.status == "review" or saved.status == "blocked"
 
@@ -168,7 +181,8 @@ word _end(saved: task.Task, reason: String) -> End
         return End(saved.status, saved.reason, saved.reply)
     End("building", reason, saved.reply)
 
-## Run one task in this process. Keep a finished result until explicitly sent back.
+## Run one task in this process. Keep a finished result until explicitly sent
+## back; one that only ran out of turns goes on.
 word run(context: agent.Context, item: agent.Item, work: Job) -> End
     _run(_prepare(context, item, work) try) try
 

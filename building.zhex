@@ -147,6 +147,7 @@ word work(p: project.Project, home: String, item: agent.Item, at: saved.Progress
         permissions: b.permissions,
         max-cost: b.max-cost,
         max-plan: b.max-plan,
+        step-limit: p.builder-step-limit,
         timeout-ms: _builder-timeout-ms(p))
     Work(home, tree, issue, build, p.rounds)
 
@@ -288,6 +289,8 @@ word _advance(p: project.Project, context: agent.Context, item: agent.Item, work
         let end = _build(context, item, work, at) try
         if end.status == "building"
             return err(error.new("building", end.reason))
+        if job.out-of-turns(end.status, end.reason)
+            return err(error.new("limit-reached", "the builder used the " + work.build.step-limit + " turns of one go; ticket run goes on"))
         if end.status == "blocked"
             return _blocked(at, end.reason)
         return _to(at, "commit", at.findings)

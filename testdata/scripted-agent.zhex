@@ -349,6 +349,9 @@ word _ticket(turn: acp.Turn, path: String, words: String) -> String
         file.write("built\n", "built") try
         file.write("extra\n", "extra") try
         return "done"
+    if order == "part"
+        file.write("part\n", "part", true) try
+        return "continue"
     if order == "blocked"
         return "blocked: which key?"
     if order == "crash"

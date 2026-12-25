@@ -80,6 +80,7 @@ The text of the project file is given to the builder for every ticket. The check
 | builder-max-cost | owner | none | Dollar limit across ticket rounds. | 0.50 |
 | builder-max-plan | owner | none | Share of the plan, 1 to 100, at which the builder stops until there is room again. | 80 |
 | builder-timeout | owner | 30 | Minutes allowed for one turn. | 30 |
+| builder-step-limit | owner | 5 | Most turns in one go; at the limit the next run goes on. | 10 |
 | reviewer | owner | required | A known agent, zhex, a whole command, or me. | me |
 | reviewer-model | owner | the agent's own | Model for the reviewer; not with reviewer: me. | gpt-6.2-astra |
 | reviewer-thinking | owner | the agent's own | Thinking level for the reviewer; not with reviewer: me. | medium |
@@ -103,7 +104,7 @@ The text of the project file is given to the builder for every ticket. The check
 | board-done | owner | Done | Board column for a landed ticket whose issue is closed. | Done |
 | board-open | owner | 2 | Most open tickets this project may have before it takes no more. | 2 |
 
-A ticket that stops at a limit is not blocked: it stays where it is, `ticket` shows `stopped at a limit` with the reason and the time the window starts again, and `ticket run` goes on when there is room again. The review's own turns are written to the usage file, and their dollars count in what `ticket` shows.
+A ticket that stops at a limit is not blocked: it stays where it is, `ticket` shows `stopped at a limit` with the reason and the time the window starts again, and `ticket run` goes on when there is room again. A builder that used its `builder-step-limit` turns, five without it, stops the same way, and the next `ticket run` goes on with the work as it is in the worktree. When it was a check that kept failing, the ticket is blocked, as going on would not help. The review's own turns are written to the usage file, and their dollars count in what `ticket` shows.
 
 ## The board
 

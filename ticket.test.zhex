@@ -413,6 +413,46 @@ word test-owner-limits()
     check.equal((_items(root) try)[0].status, "done")
     check.equal(_sh(["git", "rev-list", "--count", "main..ticket-436"], root + "/repo") try, "2")
 
+## Turns used up are a limit like any other: the ticket stops where it is, and
+## the next run goes on in the same conversation with the work in the worktree.
+word test-owner-step-limit()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "part\npart\npart\nbuild") try
+    let path = root + "/project.md"
+    file.write(text.replace(file.read(path) try, "reviewer: me", "reviewer: me\nbuilder-step-limit: 2"), path) try
+    _call(root, ["tell", "497"]) try
+    let first = _try(root, ["run"]) try
+    check.not-equal(first.exit-code, 0)
+    check.true(text.contains(first.stderr, "the builder used the 2 turns of one go"), first.stderr)
+    check.equal(file.read(root + "/build.taken") try, "xx")
+    check.equal((_items(root) try)[0].status, "next")
+    let shown = _call(root, ["status"]) try
+    check.true(text.contains(shown, "stopped at a limit"), shown)
+    check.equal(file.read(root + "/trees/ticket-497/part") try, "part\npart\n")
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+    let job = task.parse(file.read(root + "/home/jobs/1-build.md") try) try
+    check.equal(job.session, "scripted-1")
+    check.equal(job.attempts, 4)
+    check.equal(file.read(root + "/trees/ticket-497/part") try, "part\npart\npart\n")
+
+## A run killed when the job had stopped and the ticket did not know it yet
+## goes on the same way.
+word test-owner-step-limit-killed()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "part\nbuild") try
+    let path = root + "/project.md"
+    file.write(text.replace(file.read(path) try, "reviewer: me", "reviewer: me\nbuilder-step-limit: 1"), path) try
+    _call(root, ["tell", "498"]) try
+    _try(root, ["run"]) try
+    let progress = root + "/home/tickets/1/progress.json"
+    let known = json.text(json.parse(file.read(progress) try) try, "reason") try
+    file.write(text.replace(file.read(progress) try, known, ""), progress) try
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+
 ## A blocked build takes the owner's words as the next round too.
 word test-owner-blocked-build()
     let root = _sh(["mktemp", "-d"]) try
