@@ -1113,9 +1113,26 @@ word _guide-home(label: String, home: String) -> List<String>
         list.append(lines, label + " inbox: " + list.length(pending) + " waiting to start")
     lines
 
+word _given-project(root: String, name: String) -> project.Project
+    if name == ""
+        return project.read() try
+    choose.project-at(root, name) try
+
+## One line on whether a project can take a ticket now, and how. An empty name
+## is the one project of PROJECT or --home.
+word _guide-ready(root: String, name: String) -> String
+    let label = if name == ""
+        "this project"
+    else
+        "project " + name
+    let p = _given-project(root, name) catch problem
+        return label + " cannot be used: " + error.message(problem)
+    let tell = text.trim("ticket tell " + name) + " <file or number>"
+    label + " is set up and ready: repository " + p.repository + ", builder " + p.builder.name + ", reviewer " + p.reviewer.name + ". Hand over with `" + tell + "`, then `ticket run`."
+
 word _guide-state(parsed: _Args, hint: String) -> List<String>
     if _legacy-mode(parsed)
-        let lines = ["One project, set by PROJECT or --home: leave the project's name out of every command; `add` and `projects` are not for it."]
+        let lines = [_guide-ready("", ""), "It is the only project here, set by PROJECT or --home: leave the project's name out of every command; `add` and `projects` are not for it."]
         if parsed.home == ""
             return list.append(lines, "Set HOME or give --home <folder>.")
         return list.append-all(lines, _guide-home("this project", parsed.home))
@@ -1127,6 +1144,7 @@ word _guide-state(parsed: _Args, hint: String) -> List<String>
         return ["No projects yet; add one with `ticket add <name> <file>`."]
     let lines: List<String> = []
     for name in names
+        list.append(lines, _guide-ready(root, name))
         list.append-all(lines, _guide-home("project " + name, choose.home-at(root, name)))
     lines
 

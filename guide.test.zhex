@@ -159,7 +159,9 @@ word test-given-home()
     file.make-folder(home, true) try
     let state = agent.State(items: [agent.Item(1, "one", "next", "")])
     file.write(json.encode(state) try, home + "/state.json") try
-    let vars = {"HOME": root + "/empty"}
+    let vars = {"HOME": root + "/empty", "PROJECT": root + "/none.md"}
+    let unset = _cli("ticket.zhex", ["llm"], vars) try
+    check.true(text.contains(unset.stdout, "this project cannot be used"), unset.stdout)
     for args in [["-home", home, "llm"], ["llm", "-home", home]]
         let ticket = _cli("ticket.zhex", args, vars) try
         check.equal(ticket.exit-code, 0, ticket.stderr)
@@ -187,6 +189,7 @@ word test-damaged-state()
     let good = _cli("ticket.zhex", ["llm"], vars) try
     check.equal(good.exit-code, 0, good.stderr)
     check.true(text.contains(good.stdout, "project demo:"), good.stdout)
+    check.true(text.contains(good.stdout, "project demo is set up and ready: repository /work/app, builder opencode, reviewer me. Hand over with `ticket tell demo <file or number>`"), good.stdout)
     for secret in ["SECRET-TICKET-TEXT", "SECRET-REPLY"]
         check.false(text.contains(good.stdout, secret))
     file.write("{bad", projects + "/demo/state.json") try
