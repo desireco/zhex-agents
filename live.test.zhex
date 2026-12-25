@@ -277,6 +277,41 @@ word test-permission-mode()
     let wrong = open-failure(live.new("scripted", scripted-argv() try, 10_000, "", "", executor.ignore(_), "reckless"), "", root)
     check.equal(wrong.code, "mode-unknown")
 
+## A live conversation says what its agent offers, and can be given another
+## choice for itself.
+word test-a-talk-says-what-it-offers()
+    let root = scratch() try
+    defer clean(root)
+    let argv = scripted-argv() try
+    let talk = executor.open(live.new("scripted", argv, 10_000), "", root) try
+    defer executor.close(talk)
+    let have = talk.choices
+    check.equal(have.model, "openai/gpt-6.2-astra")
+    check.equal(list.length(have.models), 12)
+    check.equal(have.models[0].value, "nexus-fireworks/accounts/fireworks/routers/glm-latest")
+    check.equal(have.models[0].name, have.models[0].value)
+    check.equal(have.thinking, "medium")
+    check.equal(list.length(have.levels), 3)
+    let pick = talk.choose
+    let tiny = pick("local/tiny", "") try
+    check.equal(tiny.model, "local/tiny")
+    check.equal(list.length(tiny.levels), 1)
+    check.equal(tiny.levels[0].value, "low")
+    check.equal(tiny.thinking, "low")
+    var code = ""
+    let refused = pick("", "high") catch problem
+        code = error.code(problem)
+        executor.Choices(models: [], model: "", levels: [], thinking: "")
+    check.equal(code, "thinking-unknown")
+    check.equal(refused.model, "")
+    let repo = sh(["pwd"], ".") try
+    let clerk = executor.open(live.new("clerk", ["env", "CLERK_SCRIPT=ok", zhex(), "run", repo + "/example.zhex", "serve", "-home", root + "/clerk"], 10_000), "", root) try
+    defer executor.close(clerk)
+    check.equal(clerk.choices.model, "Default")
+    check.equal(list.length(clerk.choices.models), 1)
+    let choose = clerk.choose
+    check.equal((choose("Default", "") try).model, "Default")
+
 word test-thinking-level-depends-on-the-model()
     let root = scratch() try
     defer clean(root)
@@ -321,20 +356,23 @@ word test-session-continued-gets-settings-again()
     check.equal((executor.say(again, "Continue", executor.choose("allow_once", _)) try).words, "two")
     executor.close(again)
 
+const _fixed = "use agent\nuse scripted\n\n## A clerk whose model is fixed.\nword main()\n    agent.start(agent.Agent(name: \"clerk\", executor: scripted.new([], []), choose-model: false))\n"
+
 word test-missing-options-are-named()
     let root = scratch() try
     defer clean(root)
-    let repo = sh(["pwd"], ".") try
-    let path = repo + "/example.zhex"
-    let model-who = live.new("clerk", ["env", "CLERK_SCRIPT=ok", zhex(), "run", path, "serve", "-home", root + "/clerk1"], 10_000, "some-model", "")
+    sh(["sh", "testdata/stage-editor.sh", root], ".") try
+    file.write(_fixed, root + "/fixed.zhex") try
+    let path = root + "/fixed.zhex"
+    let model-who = live.new("clerk", [zhex(), "run", path, "serve", "-home", root + "/clerk1"], 10_000, "some-model", "")
     let model = open-failure(model-who, "", root)
     check.equal(model.code, "not-offered")
     check.true(text.index-of(model.message, "model") >= 0, model.message)
-    let thinking-who = live.new("clerk", ["env", "CLERK_SCRIPT=ok", zhex(), "run", path, "serve", "-home", root + "/clerk2"], 10_000, "", "high")
+    let thinking-who = live.new("clerk", [zhex(), "run", path, "serve", "-home", root + "/clerk2"], 10_000, "", "high")
     let thinking = open-failure(thinking-who, "", root)
     check.equal(thinking.code, "not-offered")
     check.true(text.index-of(thinking.message, "thinking") >= 0, thinking.message)
-    let plain = executor.open(live.new("clerk", ["env", "CLERK_SCRIPT=ok", zhex(), "run", path, "serve", "-home", root + "/clerk3"]), "", root) try
+    let plain = executor.open(live.new("clerk", [zhex(), "run", path, "serve", "-home", root + "/clerk3"]), "", root) try
     check.true(plain.session != "", "a plain session opens")
     executor.close(plain)
 
@@ -365,7 +403,7 @@ word test-the-log-line-shows-model-and-level()
     let clerk = [zhex(), "run", repo + "/example.zhex", "serve", "-home", root + "/clerk"]
     let silent = probe(root, clerk, "", "") try
     check.equal(silent.exit-code, 0, silent.stderr)
-    check.equal(text.trim(silent.stderr), "")
+    check.equal(text.trim(silent.stderr), "model: Default")
 
 ## Another client cannot prompt a session that is waiting for permission.
 word test-served-busy()

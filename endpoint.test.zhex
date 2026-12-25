@@ -214,6 +214,38 @@ word test-thinking-is-sent-as-reasoning()
     let reasoning = json.object(request, "reasoning") try
     check.equal(json.text(reasoning, "effort") try, "high")
 
+## A conversation offers the one model it was given and the effort levels,
+## and a choice holds for that conversation alone.
+word test-a-conversation-offers-its-model-and-levels()
+    let root = scratch() try
+    defer clean(root)
+    let srv = start(root, "ok", "choices") try
+    defer stop(srv.child)
+    let config = setup(srv.address, root, "test-model", "", 2000, 64, 0, 1, "test-endpoint", 200_000, "medium")
+    let who = endpoint.new(config)
+    let talk = executor.open(who, "", "") try
+    defer executor.close(talk)
+    let have = talk.choices
+    check.equal(list.length(have.models), 1)
+    check.equal(have.models[0].value, "test-model")
+    check.equal(have.model, "test-model")
+    check.equal(have.thinking, "medium")
+    check.equal(list.length(have.levels), 3)
+    let pick = talk.choose
+    let high = pick("", "high") try
+    check.equal(high.thinking, "high")
+    check.equal(high.model, "test-model")
+    var code = ""
+    let other = pick("another", "") catch problem
+        code = error.code(problem)
+        executor.Choices(models: [], model: "", levels: [], thinking: "")
+    check.equal(code, "model-unknown")
+    check.equal(other.model, "")
+    check.equal((executor.say(talk, "hi", no(_)) try).words, "Hello")
+    let reasoning = json.object(first-request(srv) try, "reasoning") try
+    check.equal(json.text(reasoning, "effort") try, "high")
+    check.equal(config.thinking, "medium")
+
 word test-send-messages-with-tools()
     let root = scratch() try
     defer clean(root)

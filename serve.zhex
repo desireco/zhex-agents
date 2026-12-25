@@ -2,31 +2,85 @@ use executor
 use memory
 use std/acp
 
-## The client's work folder and the prompt in progress.
+## The client's work folder, the prompt in progress, and the conversation the
+## session opened while it learned the model choices.
 type Turn = record
     cwd: String
     wire: acp.Turn
     errors: List<Error>
+    talk: Option<executor.Talk> = Option.None
 
 ## The requested item's reply and whether work remains after the last step.
 type Answer = record
     words: String
     limited: Bool = false
 
+## What a session keeps about what it thinks with: the executor conversation
+## it learned the choices with, the model and thinking level picked for it,
+## and a line to say once about a choice that is gone. Written whole into
+## the session's own folder.
+type _Kept = record
+    session: String = ""
+    model: String = ""
+    thinking: String = ""
+    note: String = ""
+
 type _Host = record
     root: String
     folders: Map<String, String>
+    who: executor.Executor
+    on: Bool
+    talks: Map<String, executor.Talk>
+    shown: Map<String, executor.Choices>
     open: (String) -> Result<Unit, Error>
     run: (String, Turn, String) -> Result<Answer, Error>
 
-## Serve one agent until the client closes its input.
-word start(name: String, home: String, open: (String) -> Result<Unit, Error>, run: (String, Turn, String) -> Result<Answer, Error>) -> Result<Unit, Error>
+## Serve one agent until the client closes its input. `who` is the executor
+## the steps think with; `choose-model` lets the client see and change its
+## model and thinking level.
+word start(name: String, home: String, who: executor.Executor, choose-model: Bool, open: (String) -> Result<Unit, Error>, run: (String, Turn, String) -> Result<Answer, Error>) -> Result<Unit, Error>
     let root = file.join(home, "sessions")
     file.make-folder-private(root, true) try
-    let host = _Host(root, {}, open, run)
+    let folders: Map<String, String> = {}
+    let talks: Map<String, executor.Talk> = {}
+    let shown: Map<String, executor.Choices> = {}
+    let host = _Host(root, folders, who, choose-model, talks, shown, open, run)
     let abilities = Json.Object({"loadSession": Json.Bool(true)})
-    acp.serve(acp.Agent(name, "1", abilities, _new(host, _, _), _prompt(host, _, _), _load(host, _, _))) try
+    let new = _new(host, _, _)
+    let prompt = _prompt(host, _, _)
+    let load = _load(host, _, _)
+    let set-option = _setter(host, choose-model)
+    let _served = acp.serve(acp.Agent(
+        name: name,
+        version: "1",
+        capabilities: abilities,
+        on-new-session: new,
+        on-prompt: prompt,
+        on-load-session: load,
+        on-set-config-option: set-option)) catch problem
+        _close-all(host)
+        return err(problem)
+    _close-all(host)
     ok()
+
+# A turn that failed may have lost its harness. Close it, so that the next
+# turn starts a new one.
+word _drop-talk(host: _Host, id: String) -> Unit
+    match host.talks[id]
+        case Option.Some(talk)
+            executor.close(talk)
+            map.remove(host.talks, id)
+        case Option.None
+            pass
+
+word _close-all(host: _Host) -> Unit
+    for id in map.keys(host.talks)
+        match host.talks[id]
+            case Option.Some(talk)
+                let close = talk.close
+                close("")
+            case Option.None
+                pass
 
 word _failure(problem: Error) -> acp.Reply
     if error.code(problem) == "file-lock" and error.detail(problem, "reason") == "busy"
@@ -38,7 +92,9 @@ word _new(host: _Host, conn: acp.Conn, params: Json) -> acp.Reply
         return _failure(problem)
     file.make-folder-private(file.join(host.root, id)) catch problem
         return _failure(problem)
-    _open(host, id, params, acp.new-session-result(id))
+    let options = _prepare(host, id, params) catch problem
+        return _failure(problem)
+    acp.Reply.Ok(acp.new-session-result-with-options(id, options))
 
 word _missing() -> acp.Reply
     acp.Reply.Failure(acp.resource-not-found, "no such session")
@@ -49,14 +105,191 @@ word _load(host: _Host, turn: acp.Turn, params: Json) -> acp.Reply
         return _missing()
     if not file.exists(file.join(host.root, id + "/state.json"))
         return _missing()
-    _open(host, id, params, Json.Object({}))
-
-word _open(host: _Host, id: String, params: Json, result: Json) -> acp.Reply
-    let open = host.open
-    open(file.join(host.root, id)) catch problem
+    let options = _prepare(host, id, params) catch problem
         return _failure(problem)
-    map.put(host.folders, id, json.text(params, "cwd") catch ".")
-    acp.Reply.Ok(result)
+    acp.Reply.Ok(acp.config-options-result(options))
+
+## Open the conversation in the session's folder and return the model options
+## to show the client.
+word _prepare(host: _Host, id: String, params: Json) -> Result<List<Json>, Error>
+    let open = host.open
+    open(file.join(host.root, id)) try
+    let cwd = json.text(params, "cwd") catch "."
+    map.put(host.folders, id, cwd)
+    if not host.on
+        return ok([])
+    ok(_offer(host, id, cwd) try)
+
+# Learn what the executor thinks with, and put the choice kept for this
+# conversation back. The conversation is kept for the first turn, so the
+# harness is not started twice. When it will not start, the session opens
+# all the same, with Default alone.
+word _offer(host: _Host, id: String, cwd: String) -> Result<List<Json>, Error>
+    let saved = _kept(host, id)
+    let talk = match _open-talk(host, id, saved.session, cwd)
+        case Option.Some(found)
+            found
+        case Option.None
+            return ok(_default-options())
+    map.put(host.talks, id, talk)
+    let have = talk.choices
+    map.put(host.shown, id, have)
+    var model = saved.model
+    var level = saved.thinking
+    var note = saved.note
+    var shown = have
+    if model != "" and not _among(have.models, model)
+        note = "[the model " + model + " kept for this conversation is not offered; the model in use is " + _present(have) + "]"
+        model = ""
+        level = ""
+    elif model != "" or level != ""
+        shown = _pick(host, id, talk, model, level) catch problem
+            note = "[the choice kept for this conversation could not be used: " + error.message(problem) + "]"
+            model = ""
+            level = ""
+            have
+    _write-kept(host, id, _Kept(talk.session, model, level, note)) try
+    ok(_options(shown))
+
+# The conversation a session already has, or a new one from the executor.
+word _open-talk(host: _Host, id: String, session: String, cwd: String) -> Option<executor.Talk>
+    match host.talks[id]
+        case Option.Some(found)
+            return Option.Some(found)
+        case Option.None
+            pass
+    let talk = executor.open(host.who, session, cwd) catch problem
+        return Option.None
+    Option.Some(talk)
+
+word _pick(host: _Host, id: String, talk: executor.Talk, model: String, thinking: String) -> Result<executor.Choices, Error>
+    let choose = talk.choose
+    let after = choose(model, thinking) try
+    map.put(host.shown, id, after)
+    ok(after)
+
+word _present(have: executor.Choices) -> String
+    if have.model == ""
+        "Default"
+    else
+        have.model
+
+# The model and thinking options a conversation offers, in its own order.
+word _options(have: executor.Choices) -> List<Json>
+    if list.length(have.models) == 0
+        return _default-options()
+    let options: List<Json> = [_option("model", "Model", "model", have.model, have.models)]
+    if list.length(have.levels) > 0
+        list.append(options, _option("thinking", "Thinking", "thought_level", have.thinking, have.levels))
+    options
+
+word _default-options() -> List<Json>
+    [_option("model", "Model", "model", "Default", [executor.Choice("Default", "Default")])]
+
+word _option(id: String, name: String, category: String, current: String, offered: List<executor.Choice>) -> Json
+    let values = [acp.config-value(item.value, item.name) for item in offered]
+    acp.config-option(id, name, category, current, values)
+
+word _among(offered: List<executor.Choice>, value: String) -> Bool
+    for item in offered
+        if item.value == value
+            return true
+    false
+
+# What the session keeps in its own folder, read back whole. A conversation
+# kept before the model was chosen has only its session in state.json.
+word _kept(host: _Host, id: String) -> _Kept
+    let raw = file.read(file.join(host.root, id + "/model.json")) catch ""
+    if raw == ""
+        return _Kept(_state-session(host, id), "", "", "")
+    json.decode(raw, _no-kept()) catch _no-kept()
+
+word _no-kept() -> _Kept
+    _Kept("", "", "", "")
+
+word _state-session(host: _Host, id: String) -> String
+    let raw = file.read(file.join(host.root, id + "/state.json")) catch ""
+    if raw == ""
+        return ""
+    let doc = json.parse(raw) catch (Json.Null)
+    json.text(doc, "session") catch ""
+
+word _write-kept(host: _Host, id: String, kept: _Kept) -> Result<Unit, Error>
+    let path = file.join(host.root, id + "/model.json")
+    let next = path + ".next"
+    file.write-private(json.encode(kept) try, next) try
+    file.sync(next) try
+    file.move(next, path, true) try
+    file.sync(file.join(host.root, id)) try
+    ok()
+
+# The handler for a change of the model or thinking level, when the program
+# lets the client choose.
+word _setter(host: _Host, on: Bool) -> Option<(acp.Turn, Json) -> acp.Reply>
+    if not on
+        return Option.None
+    let handle = _set(host, _, _)
+    Option.Some(handle)
+
+# Change what the conversation thinks with, keep the choice for the session,
+# and answer with the complete options the executor offers now.
+word _set(host: _Host, turn: acp.Turn, params: Json) -> acp.Reply
+    let id = turn.session-id
+    let config-id = json.text(params, "configId") catch ""
+    let value = json.text(params, "value") catch ""
+    let saved = _kept(host, id)
+    let have = match host.shown[id]
+        case Option.Some(kept)
+            kept
+        case Option.None
+            return _set-plain(config-id, value)
+    if not _asked(have, config-id, value)
+        return _refused(config-id, value)
+    if config-id == "model" and list.length(have.models) == 0
+        # The executor names no models, so choosing Default changes nothing.
+        return acp.Reply.Ok(acp.config-options-result(_options(have)))
+    var model = ""
+    var level = ""
+    if config-id == "model"
+        model = value
+    else
+        level = value
+    let talk = match host.talks[id]
+        case Option.Some(found)
+            found
+        case Option.None
+            return _refused(config-id, value)
+    let after = _pick(host, id, talk, model, level) catch problem
+        return _failure(problem)
+    var kept-model = saved.model
+    var kept-level = saved.thinking
+    if config-id == "model"
+        kept-model = value
+        kept-level = after.thinking
+    else
+        kept-level = value
+    _write-kept(host, id, _Kept(saved.session, kept-model, kept-level, "")) catch problem
+        return _failure(problem)
+    acp.Reply.Ok(acp.config-options-result(_options(after)))
+
+# A session with no conversation to choose for: Default alone can be picked,
+# and picking it changes nothing.
+word _set-plain(config-id: String, value: String) -> acp.Reply
+    if config-id == "model" and value == "Default"
+        return acp.Reply.Ok(acp.config-options-result(_default-options()))
+    _refused(config-id, value)
+
+word _asked(have: executor.Choices, config-id: String, value: String) -> Bool
+    if config-id == "model"
+        if list.length(have.models) == 0
+            return value == "Default"
+        return _among(have.models, value)
+    if config-id == "thinking"
+        return _among(have.levels, value)
+    false
+
+word _refused(config-id: String, value: String) -> acp.Reply
+    acp.Reply.Failure(-32602, "config option \"" + config-id + "\" was not offered with value \"" + value + "\"")
 
 word _words(params: Json) -> String
     let parts: List<String> = []
@@ -68,16 +301,29 @@ word _words(params: Json) -> String
     text.join(parts, "\n")
 
 word _prompt(host: _Host, wire: acp.Turn, params: Json) -> acp.Reply
-    let cwd = match host.folders[wire.session-id]
+    let id = wire.session-id
+    let cwd = match host.folders[id]
         case Option.Some(folder)
             folder
         case Option.None
             return _missing()
     let words = _words(params) catch problem
         return acp.Reply.Failure(-32602, error.message(problem))
-    let turn = Turn(cwd, wire, [])
+    # The conversation is gone after a turn that failed: open it again, with
+    # the choice kept for it.
+    if host.on and not map.contains(host.talks, id)
+        _offer(host, id, cwd) catch problem
+            return _failure(problem)
+    let turn = Turn(cwd, wire, [], host.talks[id])
+    let saved = _kept(host, id)
+    if saved.note != ""
+        _send(turn, "agent_message_chunk", saved.note) catch problem
+            return _failure(problem)
+        _write-kept(host, id, _Kept(saved.session, saved.model, saved.thinking, "")) catch problem
+            return _failure(problem)
     let run = host.run
-    let reply = run(file.join(host.root, wire.session-id), turn, words) catch problem
+    let reply = run(file.join(host.root, id), turn, words) catch problem
+        _drop-talk(host, id)
         if acp.turn-cancelled(wire)
             return acp.Reply.Ok(acp.prompt-result("cancelled"))
         return _failure(problem)

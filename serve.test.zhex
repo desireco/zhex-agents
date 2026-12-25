@@ -1,0 +1,436 @@
+# These tests serve an agent over the Agent Client Protocol and drive it as
+# an editor does. The served agent thinks with the scripted agent or a
+# scripted executor. They need mktemp, and Zhex on the PATH or named by the
+# ZHEX environment variable.
+
+use executor
+use std/acp
+use std/process
+
+word zhex() -> String
+    match env.get("ZHEX")
+        case Option.Some(path)
+            path
+        case Option.None
+            "zhex"
+
+word sh(argv: List<String>, folder: String) -> String
+    let result = process.run(argv, process.ProcessOptions(workdir: folder)) try
+    if result.exit-code != 0
+        return err(error.new("setup", argv[0] + " failed: " + result.stderr))
+    text.trim(result.stdout)
+
+word repo() -> String
+    sh(["pwd"], ".") try
+
+word scratch() -> String
+    sh(["mktemp", "-d"], ".") try
+
+word clean(root: String) -> Unit
+    file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+
+word start(root: String, program: String) -> acp.Client
+    file.write(program, root + "/program.zhex") try
+    sh(["sh", repo() try + "/testdata/stage-editor.sh", root], ".") try
+    let client = acp.spawn([zhex(), "run", root + "/program.zhex", "serve", "-home", root + "/home"], root, "inherit", 10_000) try
+    acp.initialize(client, acp.client-capabilities()) catch problem
+        acp.close(client)
+        return err(problem)
+    client
+
+word clerk(root: String) -> acp.Client
+    sh(["sh", repo() try + "/testdata/stage-editor.sh", root], ".") try
+    let client = acp.spawn(["env", "CLERK_SCRIPT=done", zhex(), "run", root + "/example.zhex", "serve", "-home", root + "/home"], root, "inherit", 10_000) try
+    acp.initialize(client, acp.client-capabilities()) catch problem
+        acp.close(client)
+        return err(problem)
+    client
+
+word program-live() -> String
+    text.join([
+        "use agent",
+        "use live",
+        "",
+        "word main()",
+        "    let command = [\"" + zhex() + "\", \"run\", \"" + repo() try + "/testdata/scripted-agent.zhex\"]",
+        "    agent.start(agent.Agent(name: \"clerk\", executor: live.new(\"agent\", command, 10_000)))"
+    ], "\n")
+
+word program-models() -> String
+    text.join([
+        "use agent",
+        "use executor",
+        "use scripted",
+        "",
+        "word _levels-of(model: String) -> List<executor.Choice>",
+        "    if model == \"m-two\"",
+        "        [executor.Choice(\"low\", \"low\")]",
+        "    else",
+        "        [executor.Choice(\"low\", \"low\"), executor.Choice(\"medium\", \"medium\"), executor.Choice(\"high\", \"high\")]",
+        "",
+        "word _current(id: String) -> String",
+        "    let raw = text.trim(file.read(\"current-\" + id) catch \"\")",
+        "    if raw == \"\"",
+        "        \"m-one\"",
+        "    else",
+        "        raw",
+        "",
+        "word _default-level(model: String) -> String",
+        "    if model == \"m-two\"",
+        "        \"low\"",
+        "    else",
+        "        \"medium\"",
+        "",
+        "word _offering(model: String, thinking: String) -> executor.Choices",
+        "    var level = thinking",
+        "    if level == \"\"",
+        "        level = _default-level(model)",
+        "    executor.Choices([executor.Choice(\"m-one\", \"Model One\"), executor.Choice(\"m-two\", \"Model Two\")], model, _levels-of(model), level)",
+        "",
+        "word models(id: String) -> executor.Choices",
+        "    _offering(_current(id), \"\")",
+        "",
+        "word pick(id: String, model: String, thinking: String) -> Result<executor.Choices, Error>",
+        "    var kept = _current(id)",
+        "    if model != \"\"",
+        "        kept = model",
+        "    file.write(kept, \"current-\" + id) try",
+        "    var level = thinking",
+        "    if level == \"\"",
+        "        level = _default-level(kept)",
+        "    file.write(kept + \" \" + level, \"picked-\" + id) try",
+        "    ok(_offering(kept, level))",
+        "",
+        "word main()",
+        "    agent.start(agent.Agent(name: \"clerk\", executor: scripted.with-models([\"done\", \"done\", \"done\", \"done\", \"done\", \"done\"], [], models(_), pick(_, _, _))))"
+    ], "\n")
+
+word program-one() -> String
+    text.join([
+        "use agent",
+        "use executor",
+        "use scripted",
+        "",
+        "word models(id: String) -> executor.Choices",
+        "    executor.Choices([executor.Choice(\"m-one\", \"Model One\")], \"m-one\", [executor.Choice(\"low\", \"low\"), executor.Choice(\"medium\", \"medium\"), executor.Choice(\"high\", \"high\")], \"medium\")",
+        "",
+        "word pick(id: String, model: String, thinking: String) -> Result<executor.Choices, Error>",
+        "    ok(models(id))",
+        "",
+        "word main()",
+        "    agent.start(agent.Agent(name: \"clerk\", executor: scripted.with-models([\"done\", \"done\"], [], models(_), pick(_, _, _))))"
+    ], "\n")
+
+word program-broken() -> String
+    text.join([
+        "use agent",
+        "use live",
+        "",
+        "word main()",
+        "    agent.start(agent.Agent(name: \"clerk\", executor: live.new(\"broken\", [\"false\"], 5000)))"
+    ], "\n")
+
+word program-fixed() -> String
+    text.join([
+        "use agent",
+        "use scripted",
+        "",
+        "word main()",
+        "    agent.start(agent.Agent(name: \"clerk\", executor: scripted.new([\"done\"], []), choose-model: false))"
+    ], "\n")
+
+word program-counting() -> String
+    text.join([
+        "use agent",
+        "use executor",
+        "",
+        "word _say(words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>",
+        "    ok(executor.Reply(\"done\"))",
+        "",
+        "word _close(reason: String) -> Unit",
+        "    pass",
+        "",
+        "word _open(session: String, folder: String) -> Result<executor.Talk, Error>",
+        "    file.write(\"open \" + session + \"\\n\", \"opens\", true) try",
+        "    var id = session",
+        "    if id == \"\"",
+        "        id = \"thread-1\"",
+        "    ok(executor.Talk(id, _say(_, _), _close(_)))",
+        "",
+        "word main()",
+        "    agent.start(agent.Agent(name: \"clerk\", executor: executor.Executor(\"counting\", false, _open(_, _))))"
+    ], "\n")
+
+word option-of(options: List<acp.ConfigOption>, category: String) -> Option<acp.ConfigOption>
+    for option in options
+        if option.category == category
+            return Option.Some(option)
+    Option.None
+
+word model-of(options: List<acp.ConfigOption>) -> acp.ConfigOption
+    match option-of(options, "model")
+        case Option.Some(found)
+            found
+        case Option.None
+            return err(error.new("test", "no model option"))
+
+word thinking-of(options: List<acp.ConfigOption>) -> acp.ConfigOption
+    match option-of(options, "thought_level")
+        case Option.Some(found)
+            found
+        case Option.None
+            return err(error.new("test", "no thinking option"))
+
+word values-of(option: acp.ConfigOption) -> List<String>
+    [item.value for item in option.values]
+
+word _note-updates(seen: List<String>, update: acp.SessionUpdate) -> Unit
+    if acp.update-kind(update) == "agent_message_chunk"
+        let content = json.object(update.update, "content") catch (Json.Null)
+        list.append(seen, json.text(content, "text") catch "")
+
+word _refuse(request: acp.PermissionRequest) -> acp.PermissionOutcome
+    acp.PermissionOutcome.Cancelled
+
+word set-failure(client: acp.Client, id: String, config: String, value: String) -> String
+    acp.set-config-option(client, id, config, value) catch problem
+        return error.code(problem)
+    ""
+
+word set-raw(client: acp.Client, id: String, config: String, value: String) -> Json
+    let params = Json.Object({"sessionId": Json.Text(id), "configId": Json.Text(config), "value": Json.Text(value)})
+    let line = "{\"jsonrpc\":\"2.0\",\"id\":99,\"method\":\"session/set_config_option\",\"params\":" + json.encode(params) try + "}"
+    proc.write-line(client.child, line) try
+    match proc.read-line(client.child, 5000) try
+        case Option.Some(got)
+            json.parse(got) try
+        case Option.None
+            return err(error.new("test", "no answer to set_config_option"))
+
+word rpc-code-of(answer: Json) -> Int
+    let problem = json.object(answer, "error") catch (Json.Null)
+    json.int(problem, "code") catch 0
+
+word saved(root: String, id: String) -> Json
+    json.parse(file.read(root + "/home/sessions/" + id + "/model.json") try) try
+
+## The served agent passes on the executor's model and thinking level, in its
+## order, and keeps its other options hidden.
+word test-the-model-and-level-are-shown()
+    let root = scratch() try
+    defer clean(root)
+    let client = start(root, program-live() try) try
+    defer acp.close(client)
+    let id = acp.new-session(client, root) try
+    let options = acp.config-options(client, id)
+    check.equal(list.length(options), 2)
+    let model = model-of(options) try
+    check.equal(model.id, "model")
+    check.equal(model.name, "Model")
+    check.equal(model.current-value, "openai/gpt-6.2-astra")
+    check.equal(list.length(model.values), 12)
+    check.equal(model.values[0].value, "nexus-fireworks/accounts/fireworks/routers/glm-latest")
+    check.equal(model.values[1].value, "openai/gpt-6.2-astra")
+    check.equal(model.values[0].name, model.values[0].value)
+    let thinking = thinking-of(options) try
+    check.equal(thinking.id, "thinking")
+    check.equal(thinking.current-value, "medium")
+    check.equal(values-of(thinking), ["low", "medium", "high"])
+    check.equal(option-of(options, "mode"), Option.None)
+
+## Another model changes the thinking levels on offer, and the answer has the
+## complete list.
+word test-a-model-change-changes-the-levels()
+    let root = scratch() try
+    defer clean(root)
+    let client = start(root, program-live() try) try
+    defer acp.close(client)
+    let id = acp.new-session(client, root) try
+    acp.set-config-option(client, id, "model", "local/tiny") try
+    let after = acp.config-options(client, id)
+    check.equal((model-of(after) try).current-value, "local/tiny")
+    let thinking = thinking-of(after) try
+    check.equal(values-of(thinking), ["low"])
+    check.equal(thinking.current-value, "low")
+    acp.set-config-option(client, id, "model", "openai/gpt-6.2-mini") try
+    let mini = acp.config-options(client, id)
+    check.equal((model-of(mini) try).current-value, "openai/gpt-6.2-mini")
+    check.equal(values-of(thinking-of(mini) try), ["low", "high"])
+    check.equal((thinking-of(mini) try).current-value, "low")
+    acp.set-config-option(client, id, "thinking", "high") try
+    let high = acp.config-options(client, id)
+    check.equal((thinking-of(high) try).current-value, "high")
+    check.equal(values-of(thinking-of(high) try), ["low", "high"])
+    check.equal((model-of(high) try).current-value, "openai/gpt-6.2-mini")
+
+## A choice is kept with the session, and there again when another process
+## loads it.
+word test-a-choice-is-kept-over-a-load-by-another-process()
+    let root = scratch() try
+    defer clean(root)
+    let program = program-models()
+    let first = start(root, program) try
+    let id = acp.new-session(first, root) try
+    let fresh = saved(root, id) try
+    check.equal(json.text(fresh, "model") try, "")
+    let session = json.text(fresh, "session") try
+    check.true(session != "", "the executor conversation is kept")
+    acp.set-config-option(first, id, "model", "m-two") try
+    let kept = saved(root, id) try
+    check.equal(json.text(kept, "model") try, "m-two")
+    check.equal(json.text(kept, "thinking") try, "low")
+    acp.close(first)
+    let second = start(root, program) try
+    defer acp.close(second)
+    acp.load-session(second, id, root, [], acp.ignore-update(_), acp.reject-reverse(_)) try
+    let options = acp.config-options(second, id)
+    check.equal((model-of(options) try).current-value, "m-two")
+    let thinking = thinking-of(options) try
+    check.equal(values-of(thinking), ["low"])
+    check.equal(thinking.current-value, "low")
+    check.equal(file.read(root + "/picked-" + session) try, "m-two low")
+
+## An unknown value is refused by the client and by the served agent, and
+## nothing reaches the executor.
+word test-an-unknown-value-is-refused()
+    let root = scratch() try
+    defer clean(root)
+    let client = start(root, program-models()) try
+    defer acp.close(client)
+    let id = acp.new-session(client, root) try
+    let session = json.text(saved(root, id) try, "session") try
+    check.equal(set-failure(client, id, "model", "m-three"), "acp-invalid-option")
+    check.false(file.exists(root + "/picked-" + session), "nothing reached the executor")
+    check.equal(rpc-code-of(set-raw(client, id, "model", "m-three") try), -32602)
+    check.equal(rpc-code-of(set-raw(client, id, "nope", "m-one") try), -32602)
+    check.false(file.exists(root + "/picked-" + session), "nothing reached the executor")
+    check.equal(set-failure(client, id, "thinking", "high"), "")
+    check.equal(file.read(root + "/picked-" + session) try, "m-one high")
+
+## A kept model that is no longer offered gives way to the executor's own, and
+## the agent says so once in the conversation.
+word test-a-kept-model-that-is-gone-is-said-once()
+    let root = scratch() try
+    defer clean(root)
+    let first = start(root, program-models()) try
+    let id = acp.new-session(first, root) try
+    acp.set-config-option(first, id, "model", "m-two") try
+    acp.close(first)
+    let second = start(root, program-one()) try
+    defer acp.close(second)
+    acp.load-session(second, id, root, [], acp.ignore-update(_), acp.reject-reverse(_)) try
+    let options = acp.config-options(second, id)
+    check.equal((model-of(options) try).current-value, "m-one")
+    let kept = saved(root, id) try
+    check.equal(json.text(kept, "model") try, "")
+    check.true(text.index-of(json.text(kept, "note") try, "not offered") >= 0, json.text(kept, "note") try)
+    let seen: List<String> = []
+    let watch = _note-updates(seen, _)
+    acp.prompt(second, id, acp.text-prompt("first"), watch, _refuse(_), acp.reject-reverse(_)) try
+    check.equal(list.length(seen), 2)
+    check.true(text.index-of(seen[0], "not offered") >= 0, seen[0])
+    check.equal(seen[1], "done")
+    list.remove-at(seen, 0)
+    list.remove-at(seen, 0)
+    acp.prompt(second, id, acp.text-prompt("second"), watch, _refuse(_), acp.reject-reverse(_)) try
+    check.equal(list.length(seen), 1)
+    check.equal(seen[0], "done")
+
+## An executor that names no models gives one, Default, chosen already, and
+## choosing it changes nothing.
+word test-no-models-named-gives-one-default()
+    let root = scratch() try
+    defer clean(root)
+    let client = clerk(root) try
+    defer acp.close(client)
+    let id = acp.new-session(client, root) try
+    let options = acp.config-options(client, id)
+    check.equal(list.length(options), 1)
+    let model = model-of(options) try
+    check.equal(model.id, "model")
+    check.equal(model.current-value, "Default")
+    check.equal(values-of(model), ["Default"])
+    check.equal(option-of(options, "thought_level"), Option.None)
+    acp.set-config-option(client, id, "model", "Default") try
+    let after = acp.config-options(client, id)
+    check.equal((model-of(after) try).current-value, "Default")
+    check.equal(values-of(model-of(after) try), ["Default"])
+
+## When the harness does not start, the session opens with Default alone and
+## the first turn gives the error.
+word test-a-harness-that-does-not-start-opens-with-default()
+    let root = scratch() try
+    defer clean(root)
+    let client = start(root, program-broken()) try
+    defer acp.close(client)
+    let id = acp.new-session(client, root) try
+    let options = acp.config-options(client, id)
+    check.equal(list.length(options), 1)
+    check.equal((model-of(options) try).current-value, "Default")
+    var code = ""
+    acp.prompt(client, id, acp.text-prompt("hello"), acp.ignore-update(_), _refuse(_), acp.reject-reverse(_)) catch problem
+        code = error.code(problem)
+        acp.PromptResult("", Json.Null)
+    check.equal(code, "acp-error")
+    let state = json.parse(file.read(root + "/home/sessions/" + id + "/state.json") try) try
+    let items = json.list(state, "items") try
+    check.equal(list.length(items), 1)
+    check.equal(json.text(items[0], "status") try, "next")
+
+## Two sessions keep their own model and thinking level, and a new thread
+## starts at the executor's own.
+word test-two-sessions-keep-different-models()
+    let root = scratch() try
+    defer clean(root)
+    let client = start(root, program-models()) try
+    defer acp.close(client)
+    let one = acp.new-session(client, root) try
+    let two = acp.new-session(client, root) try
+    check.equal((model-of(acp.config-options(client, one)) try).current-value, "m-one")
+    check.equal((model-of(acp.config-options(client, two)) try).current-value, "m-one")
+    acp.set-config-option(client, one, "model", "m-two") try
+    check.equal((model-of(acp.config-options(client, one)) try).current-value, "m-two")
+    check.equal((model-of(acp.config-options(client, two)) try).current-value, "m-one")
+    acp.set-config-option(client, two, "thinking", "high") try
+    let second = acp.config-options(client, two)
+    check.equal((model-of(second) try).current-value, "m-one")
+    check.equal((thinking-of(second) try).current-value, "high")
+    let three = acp.new-session(client, root) try
+    check.equal((model-of(acp.config-options(client, three)) try).current-value, "m-one")
+    let saved-one = saved(root, one) try
+    let saved-two = saved(root, two) try
+    check.equal(json.text(saved-one, "model") try, "m-two")
+    check.equal(json.text(saved-two, "model") try, "")
+    check.equal(json.text(saved-two, "thinking") try, "high")
+    let reply = acp.prompt(client, one, acp.text-prompt("hello"), acp.ignore-update(_), _refuse(_), acp.reject-reverse(_)) try
+    check.equal(reply.stop-reason, "end_turn")
+
+## Learning the options starts the harness, the first turn uses it, and a
+## later process opens the same conversation.
+word test-the-harness-is-opened-once-and-reused()
+    let root = scratch() try
+    defer clean(root)
+    let program = program-counting()
+    let first = start(root, program) try
+    let id = acp.new-session(first, root) try
+    check.equal(file.read(root + "/opens") try, "open \n")
+    let reply = acp.prompt(first, id, acp.text-prompt("hello"), acp.ignore-update(_), _refuse(_), acp.reject-reverse(_)) try
+    check.equal(reply.stop-reason, "end_turn")
+    check.equal(file.read(root + "/opens") try, "open \n")
+    acp.close(first)
+    let second = start(root, program) try
+    defer acp.close(second)
+    acp.load-session(second, id, root, [], acp.ignore-update(_), acp.reject-reverse(_)) try
+    check.equal(file.read(root + "/opens") try, "open \nopen thread-1\n")
+
+## An agent with a fixed model can switch the choice off.
+word test-the-model-choice-can-be-switched-off()
+    let root = scratch() try
+    defer clean(root)
+    let client = start(root, program-fixed()) try
+    defer acp.close(client)
+    let id = acp.new-session(client, root) try
+    check.equal(list.length(acp.config-options(client, id)), 0)
+    let result = acp.prompt(client, id, acp.text-prompt("hello"), acp.ignore-update(_), _refuse(_), acp.reject-reverse(_)) try
+    check.equal(result.stop-reason, "end_turn")

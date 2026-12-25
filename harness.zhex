@@ -84,9 +84,10 @@ word _open(setup: endpoint.Setup, settings: Settings, session: String, folder: S
         _save-last-good(home, repaired) try
         if not file.exists(file.join(home, "meter.json"))
             _save-meter(home, _Meter()) try
-    let say = _say(setup, settings, home, folder, _, _)
+    let kept = [setup]
+    let say = _say(kept, settings, home, folder, _, _)
     let close = _close(_)
-    ok(executor.Talk(home, say, close))
+    ok(executor.Talk(home, say, close, endpoint.choices(kept), endpoint.choose(kept, _, _)))
 
 word _session-folder(setup: endpoint.Setup, settings: Settings, session: String) -> String
     if session != ""
@@ -299,7 +300,8 @@ word _saved-turn(home: String, transcript: String, state: _Edit, meter: _Meter, 
     _save-meter(home, meter) try
     _Edit(state.messages, file.read(transcript) catch "", state.edited)
 
-word _say(setup: endpoint.Setup, settings: Settings, home: String, work: String, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+word _say(kept: List<endpoint.Setup>, settings: Settings, home: String, work: String, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+    let setup = kept[0]
     let transcript = _transcript-path(home)
     var messages = _load-messages(home) try
     messages = _repair(messages)

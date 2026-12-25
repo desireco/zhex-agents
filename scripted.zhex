@@ -10,6 +10,23 @@ word new(replies: List<String>, heard: List<String>, events: (executor.Event) ->
     let open = _open(replies, heard, events, _, _)
     executor.Executor("scripted", false, open)
 
+## A scripted executor that also offers models, for tests of a served agent:
+## `models` says what a conversation with `id` offers, and `pick` what a
+## choice for it does.
+word with-models(replies: List<String>, heard: List<String>, models: (String) -> executor.Choices, pick: (String, String, String) -> Result<executor.Choices, Error>) -> executor.Executor
+    let open = _open-with(replies, heard, models, pick, _, _)
+    executor.Executor("scripted", false, open)
+
+word _open-with(replies: List<String>, heard: List<String>, models: (String) -> executor.Choices, pick: (String, String, String) -> Result<executor.Choices, Error>, session: String, folder: String) -> Result<executor.Talk, Error>
+    let say = _say(replies, heard, executor.ignore(_), _, _)
+    var id = session
+    if session == ""
+        id = random.uuid() catch "scripted-1"
+    ok(executor.Talk(id, say, _close(_), models(id), _pick-of(id, pick, _, _)))
+
+word _pick-of(id: String, pick: (String, String, String) -> Result<executor.Choices, Error>, model: String, thinking: String) -> Result<executor.Choices, Error>
+    ok(pick(id, model, thinking) try)
+
 word _open(replies: List<String>, heard: List<String>, events: (executor.Event) -> Unit, session: String, folder: String) -> Result<executor.Talk, Error>
     let say = _say(replies, heard, events, _, _)
     let close = _close(_)

@@ -62,6 +62,50 @@ word new(setup: Setup) -> executor.Executor
     let open = _open(setup, used, _, _)
     executor.Executor(setup.name, false, open)
 
+## What a conversation offers to think with: the one model it was given, and
+## the thinking levels it takes, with the level in use. `kept` is the one-item
+## list that holds the conversation's own setup.
+word choices(kept: List<Setup>) -> executor.Choices
+    let setup = kept[0]
+    executor.Choices([executor.Choice(setup.model, setup.model)], setup.model, _efforts(), setup.thinking)
+
+## Make a choice hold for one conversation alone, in the one-item list `kept`:
+## its thinking level is kept for it, never in the settings of the harness.
+## The model is the one it was given; another is refused.
+word choose(kept: List<Setup>, model: String, thinking: String) -> Result<executor.Choices, Error>
+    let setup = kept[0]
+    if model != "" and model != setup.model
+        return err(error.new("model-unknown", "model \"" + model + "\" is not offered; the executor thinks with " + setup.model))
+    if thinking != "" and not _offered(_efforts(), thinking)
+        return err(error.new("thinking-unknown", "thinking \"" + thinking + "\" is not offered; closest: low, medium, high"))
+    if thinking != ""
+        kept[0] = Setup(
+            name: setup.name,
+            address: setup.address,
+            model: setup.model,
+            key-name: setup.key-name,
+            folder: setup.folder,
+            timeout-ms: setup.timeout-ms,
+            max-tokens: setup.max-tokens,
+            run-tokens: setup.run-tokens,
+            retries: setup.retries,
+            retry-ms: setup.retry-ms,
+            thinking: thinking,
+            events: setup.events)
+    ok(choices(kept))
+
+word _choosing(kept: List<Setup>, model: String, thinking: String) -> Result<executor.Choices, Error>
+    ok(choose(kept, model, thinking) try)
+
+word _efforts() -> List<executor.Choice>
+    [executor.Choice("low", "low"), executor.Choice("medium", "medium"), executor.Choice("high", "high")]
+
+word _offered(choices: List<executor.Choice>, value: String) -> Bool
+    for item in choices
+        if item.value == value
+            return true
+    false
+
 ## Send messages with tools to the service and return the reply. It keeps no
 ## conversation.
 word send(setup: Setup, messages: List<Message>, tools: List<Tool>, events: (executor.Event) -> Unit = executor.ignore(_)) -> executor.Reply
@@ -85,9 +129,10 @@ word _open(setup: Setup, used: List<Int>, session: String, folder: String) -> Re
             return err(error.new("endpoint", "cannot read conversation: " + error.message(problem)))
         messages = json.decode(raw, messages) catch problem
             return err(error.new("endpoint", "cannot read conversation: " + error.message(problem)))
-    let say = _say(setup, used, path, messages, _, _)
+    let kept = [setup]
+    let say = _say(kept, used, path, messages, _, _)
     let close = _close(_)
-    ok(executor.Talk(id, say, close))
+    ok(executor.Talk(id, say, close, choices(kept), _choosing(kept, _, _)))
 
 word _valid-session(id: String) -> Bool
     for i in range(0, text.length(id))
@@ -103,7 +148,8 @@ word _new-id() -> String
         return err(error.new("endpoint", "cannot make a session id: " + error.message(problem)))
     id
 
-word _say(setup: Setup, used: List<Int>, path: String, messages: List<Message>, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+word _say(kept: List<Setup>, used: List<Int>, path: String, messages: List<Message>, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+    let setup = kept[0]
     if used[0] >= setup.run-tokens
         return err(error.new("limit-reached", "the executor has used " + used[0] + " of its " + setup.run-tokens + " run tokens"))
     let next: List<Message> = [message for message in messages]

@@ -43,7 +43,7 @@ word _open(command: List<String>, timeout-ms: Int, model: String, thinking: Stri
         return err(_named(problem, timeout-ms))
     let say = _say(client, id, timeout-ms, events, stop, _, _)
     let close = _close(client, _)
-    ok(executor.Talk(id, say, close))
+    ok(executor.Talk(id, say, close, _saying(client, id), _choosing(client, id, _, _)))
 
 word _say(client: acp.Client, session: String, timeout-ms: Int, events: (executor.Event) -> Unit, stop: (executor.Event) -> String, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
     let titles: Map<String, String> = {}
@@ -119,6 +119,40 @@ word _apply(client: acp.Client, session: String, category: String, wanted: Strin
             let value = _resolve(option, wanted, code, label) try
             acp.set-config-option(client, session, option.id, value) try
             ok()
+
+# What the agent says it thinks with: its model option and its thinking level,
+# with the values and names it offers, in its order.
+word _saying(client: acp.Client, session: String) -> executor.Choices
+    let options = acp.config-options(client, session)
+    var model = ""
+    var models: List<executor.Choice> = []
+    match _by-category(options, "model")
+        case Option.Some(option)
+            model = option.current-value
+            models = _choices-of(option.values)
+        case Option.None
+            pass
+    var thinking = ""
+    var levels: List<executor.Choice> = []
+    match _by-category(options, "thought_level")
+        case Option.Some(option)
+            thinking = option.current-value
+            levels = _choices-of(option.values)
+        case Option.None
+            pass
+    executor.Choices(models, model, levels, thinking)
+
+word _choices-of(values: List<acp.ConfigValue>) -> List<executor.Choice>
+    [executor.Choice(value.value, value.name) for value in values]
+
+# Set the model first and then the thinking level on the agent, and answer
+# with what it offers now.
+word _choosing(client: acp.Client, session: String, model: String, thinking: String) -> Result<executor.Choices, Error>
+    if model != ""
+        _apply(client, session, "model", model, "model-unknown", "model") try
+    if thinking != ""
+        _apply(client, session, "thought_level", thinking, "thinking-unknown", "thinking") try
+    ok(_saying(client, session))
 
 word _by-category(options: List<acp.ConfigOption>, category: String) -> Option<acp.ConfigOption>
     for option in options

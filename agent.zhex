@@ -35,7 +35,9 @@ type Step = record
     result: String
     status: String = "done"
 
-## An agent and the six events it handles.
+## An agent and the six events it handles. `choose-model` lets a client that
+## serves the agent see and change its model and thinking level; false keeps
+## the model the executor was given.
 type Agent = record
     name: String
     executor: executor.Executor
@@ -49,6 +51,7 @@ type Agent = record
     note-limit: Int = memory.limit
     skills: String = ""
     runner: List<String> = []
+    choose-model: Bool = true
 
 word _keep(state: State) -> Result<State, Error>
     ok(state)
@@ -76,8 +79,30 @@ word converse(context: Context, state: State, item: Item) -> Result<Step, Error>
             serve.answer(turn, _)
         case Option.None
             executor.choose("reject_once", _)
+    let given = _given(context)
+    let answer = match given
+        case Option.Some(talk)
+            _converse(talk, context, state, item, choose) catch problem
+                return err(problem)
+        case Option.None
+            _converse-open(context, state, item, folder, choose) catch problem
+                return err(problem)
+    ok(answer)
+
+# The conversation a served session opened while it learned the model choices.
+word _given(context: Context) -> Option<executor.Talk>
+    match context.turn
+        case Option.Some(turn)
+            turn.talk
+        case Option.None
+            Option.None
+
+word _converse-open(context: Context, state: State, item: Item, folder: String, choose: (executor.Question) -> String) -> Step
     let talk = executor.open(context.executor, state.session, folder) try
     defer executor.close(talk)
+    _converse(talk, context, state, item, choose) try
+
+word _converse(talk: executor.Talk, context: Context, state: State, item: Item, choose: (executor.Question) -> String) -> Step
     let stamp = memory.fingerprint(state.notes) try
     let first = state.session == ""
     var catalog = ""
@@ -94,7 +119,7 @@ word converse(context: Context, state: State, item: Item) -> Result<Step, Error>
             memory.recall(state.notes, answer.name)
         answer = _ask(talk, choose, state, extra) try
     let after = State(state.version, state.items, state.notes, talk.session, memory.fingerprint(state.notes) try)
-    ok(Step(after, answer.result))
+    Step(after, answer.result)
 
 word _ask(talk: executor.Talk, choose: (executor.Question) -> String, state: State, words: String) -> memory.Answer
     let reply = executor.say(talk, words, choose) try
@@ -327,7 +352,7 @@ word start(definition: Agent) -> Unit
     if list.length(args) == 1 and args[0] == "serve"
         let open = command(definition, _, ["init"])
         let run = _prompt(definition, _, _, _)
-        serve.start(definition.name, home, open, run) catch problem
+        serve.start(definition.name, home, definition.executor, definition.choose-model, open, run) catch problem
             console.fail(error.message(problem))
         return
     command(definition, home, args) catch problem

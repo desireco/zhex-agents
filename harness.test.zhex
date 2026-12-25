@@ -176,6 +176,28 @@ word tool-results(session: String) -> List<String>
             list.append(out, json.text(message, "content") catch "")
     out
 
+## The harness conversation offers its one model and the three effort levels,
+## and a level picked holds for it alone.
+word test-a-harness-conversation-offers-levels()
+    let root = scratch() try
+    defer clean(root)
+    let srv = start(root, "levels") try
+    defer stop(srv.child)
+    let who = harness.new(setup(srv.address, root), harness.Settings())
+    let talk = executor.open(who, "", root) try
+    defer executor.close(talk)
+    let have = talk.choices
+    check.equal(have.model, "test-model")
+    check.equal(list.length(have.models), 1)
+    check.equal(list.length(have.levels), 3)
+    let pick = talk.choose
+    let high = pick("", "high") try
+    check.equal(high.thinking, "high")
+    check.equal((executor.say(talk, "hi", no(_)) try).words, "Hello")
+    let all = requests(srv) try
+    let reasoning = json.object(all[-1], "reasoning") try
+    check.equal(json.text(reasoning, "effort") try, "high")
+
 word test-a-task-done-in-several-commands()
     let root = scratch() try
     defer clean(root)

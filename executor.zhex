@@ -44,11 +44,32 @@ type Event = choice
 word ignore(event: Event) -> Unit
     pass
 
+## One value offered to choose, with the name shown for it.
+type Choice = record
+    value: String
+    name: String
+
+## The models and thinking levels a conversation offers, in order, with the
+## ones in use. `model` is "" when the executor has none of its own; the
+## served agent then offers one, Default.
+type Choices = record
+    models: List<Choice>
+    model: String = ""
+    levels: List<Choice> = []
+    thinking: String = ""
+
 ## A conversation in progress. Read `session` to continue it another time.
+## `choices` says what the conversation thinks with, and `choose` makes a
+## choice hold for it alone; an executor that offers none has both empty.
 type Talk = record
     session: String
     say: (String, (Question) -> String) -> Result<Reply, Error>
     close: (String) -> Unit
+    choices: Choices = Choices(models: [], model: "", levels: [], thinking: "")
+    choose: (String, String) -> Result<Choices, Error> = _keep-own(_, _)
+
+word _keep-own(model: String, thinking: String) -> Result<Choices, Error>
+    ok(Choices(models: [], model: "", levels: [], thinking: ""))
 
 ## Something that can hold a conversation. `edits-files` is true when it can
 ## do work in a folder. `open` takes a session, "" for a new one, and a folder.
