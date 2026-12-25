@@ -32,7 +32,7 @@ const _rules = "Use the program in the copy as its user would, and write down wh
 
 const _look = "Look for: what the program deletes or writes, and where, in its tests too; paths that lead out of the copy, through .. and links; a stop at every step, and whether the next run goes on; limits that do not hold; what is said when something fails; whether the guide (--llm) says what the program does."
 
-const _format = "End with what you found, one block for each finding:\n\nfinding\nexpected: what you expected\nhappened: what happened instead\nsure: seen or read\ncommands:\n- exit <end status>: <one command, run in the copy, that shows it>\n\nsure: seen is for something you ran; sure: read is for something you only read in the code. In a finding, write each command without the env part; it is run again with those set; one that takes several lines goes between backquotes. A finding is something that is wrong: leave out what works, and what your own sandbox kept you from doing. When you find nothing, end with a line that says `nothing found` and lists what you tried and what you could not try."
+const _format = "End with what you found, one block for each finding:\n\nfinding\nexpected: what you expected\nhappened: what happened instead\nsure: seen or read\ncommands:\n- exit <end status>: <one command, run in the copy, that shows it>\n\nsure: seen is for something you ran; sure: read is for something you only read in the code. In a finding, write each command without that beginning; it is run again with those set; one that takes several lines goes between backquotes. A finding is something that is wrong: leave out what works, and what your own sandbox kept you from doing. When you find nothing, end with a line that says `nothing found` and lists what you tried and what you could not try."
 
 const _timeout-ms = 120_000
 
@@ -42,7 +42,7 @@ const _no-bwrap = "not repeated: bwrap is not installed"
 ## ## Try list, the ticket, and the change.
 word instruction(copy: String, home: String, tmp: String, try-list: List<String>, ticket: String, change: String) -> String
     let quoted = text.replace(ticket, "\n", "\n> ")
-    var out = _rules + "\n\n" + _look + "\n\nYour copy of the worktree is " + copy + ", your home folder is " + home + ", and your temporary folder is " + tmp + ". Run your commands in the copy, and begin each with `env HOME=" + home + " TMPDIR=" + tmp + "`."
+    var out = _rules + "\n\n" + _look + "\n\nYour copy of the worktree is " + copy + ", your home folder is " + home + ", and your temporary folder is " + tmp + ". Run your commands in the copy, and begin each command line with `export HOME=" + home + " TMPDIR=" + tmp + ";`."
     if list.length(try-list) > 0
         out = out + "\n\nWhat this project had before:"
         for item in try-list

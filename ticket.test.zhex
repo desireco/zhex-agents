@@ -1422,7 +1422,7 @@ word test-try-findings()
     check.true(file.exists(try-home + "/findings.json"))
     check.true(file.exists(try-home + "/again/1/cache"), "the seen commands ran in a fresh copy")
     let told = file.read(root + "/try.0") try
-    for part in ["Never run anything that deletes or writes outside", "through .. and links", "whether the next run goes on", "limits that do not hold", "whether the guide", "the cache is kept after a build", "+built", "begin each with `env HOME=" + try-home + "/place/home TMPDIR=" + try-home + "/place/tmp`", "A finding is something that is wrong", "Never start a real agent and never use the network or an account", "has no .git"]
+    for part in ["Never run anything that deletes or writes outside", "through .. and links", "whether the next run goes on", "limits that do not hold", "whether the guide", "the cache is kept after a build", "+built", "begin each command line with `export HOME=" + try-home + "/place/home TMPDIR=" + try-home + "/place/tmp;`", "A finding is something that is wrong", "Never start a real agent and never use the network or an account", "has no .git"]
         check.true(text.contains(told, part), part)
     # A second try of the same round gives the saved findings at once.
     _call(root, ["try", "490"]) try
