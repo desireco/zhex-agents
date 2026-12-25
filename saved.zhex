@@ -13,12 +13,13 @@ type Issue = record
     title: String = ""
     body: String = ""
 
-## The board card a ticket came from: the card's id and the column it was last
-## put in.
+## The board card a ticket came from: the card's id, the column it was last
+## put in, the issue number, and the hidden mark of the last comment on it.
 type Board = record
     id: String = ""
     column: String = ""
     number: String = ""
+    said: String = ""
 
 ## How far a ticket is. `start` is the commit of the last round, `previous` the
 ## one before it. `instructions` and `checks` are the project's, as they were
@@ -110,6 +111,15 @@ word issue(ticket: String) -> Issue
         return Issue()
     json.decode(_read(path) try, Issue()) catch problem
         return err(_damaged(path, problem))
+
+## The commit a ticket landed as, or "".
+word landed(ticket: String) -> String
+    let path = ticket + "/land.json"
+    if not file.exists(path)
+        return ""
+    let doc = json.parse(_read(path) try) catch problem
+        return err(_damaged(path, problem))
+    json.text(doc, "landed") catch ""
 
 ## The digits a text begins with.
 word number(raw: String) -> String

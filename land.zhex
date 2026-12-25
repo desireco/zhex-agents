@@ -488,6 +488,7 @@ word command(p: project.Project, home: String, args: List<String>) -> Unit
             return err(error.new("land", "another land is going for " + item.words))
         return err(problem)
     defer file.unlock(lock)
+    defer board.tell-board(p, home)
     let before = read(home, item.id) try
     var at = match before
         case Option.Some(value)

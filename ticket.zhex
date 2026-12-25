@@ -114,6 +114,7 @@ word _tell(home: String, words: String) -> Unit
 
 word _run(p: project.Project, home: String) -> Unit
     _recover(home) try
+    board.tell-board(p, home)
     _notes(p, home) try
     var took = board.take(p, home, _tell(home, _)) try
     _queue(Option.Some(p), home, ["run"]) try

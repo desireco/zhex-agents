@@ -150,7 +150,9 @@ word _column(root: String, number: String) -> String
 word _flow-fake(root: String) -> Unit
     let state = root + "/gh-state"
     let script = test-support.repo() try + "/testdata/fake-board.zhex"
-    let body = "#!/bin/sh\nset -u\nif [ -f " + state + "/kill-on-move ]; then\n  case \"$*\" in\n    *updateProjectV2ItemFieldValue*)\n      kill -9 \"$PPID\"\n      exit 1\n      ;;\n  esac\nfi\nZHEX_FAKE_STATE=" + state + " ZHEX_FAKE_ROOT=" + root + " exec \"" + _zhex() + "\" run \"" + script + "\" -- \"$@\"\n"
+    let env = "ZHEX_FAKE_STATE=" + state + " ZHEX_FAKE_ROOT=" + root
+    let run = "\"" + _zhex() + "\" run \"" + script + "\" -- \"$@\""
+    let body = "#!/bin/sh\nset -u\nif [ -f " + state + "/kill-on-move ]; then\n  case \"$*\" in\n    *updateProjectV2ItemFieldValue*)\n      kill -9 \"$PPID\"\n      exit 1\n      ;;\n  esac\nfi\nif [ -f " + state + "/kill-on-comment ]; then\n  case \"$*\" in\n    *\"issue comment\"*)\n      " + env + " " + run + "\n      code=$?\n      kill -9 \"$PPID\"\n      exit $code\n      ;;\n  esac\nfi\n" + env + " exec " + run + "\n"
     _exec(root + "/fake", body)
 
 word _flow-add(root: String, number: String, column: String = "opt-ready") -> Unit
@@ -177,6 +179,26 @@ word _flow-setup(root: String, open: String = "2", extra: String = "") -> Unit
     file.write(config, root + "/project.md") try
     _flow-fake(root) try
     file.write(json.encode({"title": "Fix it", "body": "do it"}) try, root + "/issue.json") try
+
+word _flow-comments(root: String) -> List<String>
+    let folder = root + "/gh-state/comments"
+    if not file.exists(folder)
+        return []
+    let out: List<String> = []
+    for name in list.sort(file.list(folder) try)
+        list.append(out, file.read(folder + "/" + name) try)
+    out
+
+word _flow-board(root: String) -> Json
+    json.parse(file.read(root + "/home/tickets/1/board.json") try) try
+
+word _flow-remote(root: String) -> Unit
+    let repo = root + "/repo"
+    test-support.sh(["git", "init", "-q", "--bare", "-b", "main", root + "/remote"], root) try
+    test-support.sh(["git", "remote", "add", "origin", root + "/remote"], repo) try
+    test-support.sh(["git", "push", "-q", "-u", "origin", "main"], repo) try
+    let path = root + "/project.md"
+    file.write(text.replace(file.read(path) try, "base: main", "base: origin/main"), path) try
 
 ## A board needs its tickets and label, a strict <owner>/<number>, and a strict board-open.
 word test-board-settings()
@@ -715,3 +737,247 @@ word test-run-orphan-board-file()
     check.equal(items[0].status, "waiting", items[0].result)
     check.equal(_column(root, "11") try, "opt-ready")
     check.true(file.exists(root + "/build.taken"))
+
+## A board ticket says it is ready once for each round, and not again.
+word test-board-comment-ready()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root) try
+    file.write("build\nbuild\n", root + "/build") try
+    _flow-add(root, "11") try
+    let first = _run(root, ["run"]) try
+    check.equal(first.exit-code, 0, first.stderr)
+    let one = _flow-comments(root) try
+    check.equal(list.length(one), 1)
+    check.equal(one[0], "Ready for review, round 1, branch ticket-11.\n\n<!-- ticket 11 round 1 ready -->")
+    check.equal(json.text(_flow-board(root) try, "said") try, "<!-- ticket 11 round 1 ready -->")
+    let again = _run(root, ["run"]) try
+    check.equal(again.exit-code, 0, again.stderr)
+    check.equal(list.length(_flow-comments(root) try), 1)
+    let log = file.read(root + "/gh.log") try
+    check.equal(list.length([line for line in text.split(log, "\n") if text.contains(line, "issue comment")]), 1, log)
+    _call(root, ["change", "11", "more"]) try
+    let second = _run(root, ["run"]) try
+    check.equal(second.exit-code, 0, second.stderr)
+    let two = _flow-comments(root) try
+    check.equal(list.length(two), 2)
+    check.equal(two[1], "Ready for review, round 2, branch ticket-11.\n\n<!-- ticket 11 round 2 ready -->")
+
+## A blocked board ticket says so, without the reason.
+word test-board-comment-blocked()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root) try
+    file.write("blocked\n", root + "/build") try
+    _flow-add(root, "11") try
+    let ran = _run(root, ["run"]) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    let said = _flow-comments(root) try
+    check.equal(list.length(said), 1)
+    check.equal(said[0], "Blocked in round 1. See `ticket show 11`.\n\n<!-- ticket 11 round 1 blocked -->")
+    check.equal(json.text(_flow-board(root) try, "said") try, "<!-- ticket 11 round 1 blocked -->")
+    let again = _run(root, ["run"]) try
+    check.equal(again.exit-code, 0, again.stderr)
+    check.equal(list.length(_flow-comments(root) try), 1)
+    let log = file.read(root + "/gh.log") try
+    check.false(text.contains(log, "which key"), log)
+    check.false(text.contains(log, root), log)
+
+## A landed board ticket says so with the short commit, and not again.
+word test-board-comment-landed()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root, "2", "land: push\nland-close: no\n") try
+    _flow-remote(root) try
+    _flow-add(root, "11") try
+    let ran = _run(root, ["run"]) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    _call(root, ["approve", "11"]) try
+    let head = _sh(["git", "rev-parse", "HEAD"], root + "/trees/ticket-11") try
+    let out = _call(root, ["land", "11"]) try
+    check.true(text.contains(out, "landed"), out)
+    let said = _flow-comments(root) try
+    check.equal(list.length(said), 2)
+    let short = text.slice(head, 0, 7)
+    check.equal(said[1], "Landed as " + short + ".\n\n<!-- ticket 11 round 1 landed -->")
+    check.equal(json.text(_flow-board(root) try, "said") try, "<!-- ticket 11 round 1 landed -->")
+    let again = _call(root, ["land", "11"]) try
+    check.true(text.contains(again, "landed"), again)
+    check.equal(list.length(_flow-comments(root) try), 2)
+
+## A close failure after landing still posts the landed comment.
+word test-board-comment-landed-close-fails()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root, "2", "land: push\nland-close: yes\n") try
+    _flow-remote(root) try
+    _flow-add(root, "11") try
+    let ran = _run(root, ["run"]) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    _call(root, ["approve", "11"]) try
+    let head = _sh(["git", "rev-parse", "HEAD"], root + "/trees/ticket-11") try
+    file.write("x", root + "/gh-state/refuse-close") try
+    let land = _run(root, ["land", "11"]) try
+    check.not-equal(land.exit-code, 0)
+    let said = _flow-comments(root) try
+    check.equal(list.length(said), 2)
+    let short = text.slice(head, 0, 7)
+    check.equal(said[1], "Landed as " + short + ".\n\n<!-- ticket 11 round 1 landed -->")
+    check.equal(json.text(_flow-board(root) try, "said") try, "<!-- ticket 11 round 1 landed -->")
+    let shown = _call(root, ["show", "11"]) try
+    check.false(text.contains(shown, "not said on the ticket yet"), shown)
+
+## Killed after the comment and before saving, the next run finds the mark and
+## writes only board.json.
+word test-board-comment-killed()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root) try
+    _flow-add(root, "11") try
+    file.write("x", root + "/gh-state/kill-on-comment") try
+    let first = _run(root, ["run"]) try
+    check.not-equal(first.exit-code, 0)
+    let one = _flow-comments(root) try
+    check.equal(list.length(one), 1)
+    check.true(text.contains(one[0], "Ready for review, round 1, branch ticket-11."), one[0])
+    check.equal(json.text(_flow-board(root) try, "said") catch "", "")
+    file.delete(root + "/gh-state/kill-on-comment") try
+    let second = _run(root, ["run"]) try
+    check.equal(second.exit-code, 0, second.stderr)
+    check.equal(list.length(_flow-comments(root) try), 1)
+    check.equal(json.text(_flow-board(root) try, "said") try, "<!-- ticket 11 round 1 ready -->")
+    let third = _run(root, ["run"]) try
+    check.equal(third.exit-code, 0, third.stderr)
+    check.equal(list.length(_flow-comments(root) try), 1)
+
+## A refused comment is one line on stderr, the work goes on, show says it is
+## not said yet, and the next run writes it.
+word test-board-comment-refused()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root) try
+    _flow-add(root, "11") try
+    file.write("x", root + "/gh-state/refuse-comment") try
+    let first = _run(root, ["run"]) try
+    check.equal(first.exit-code, 0, first.stderr)
+    check.equal(list.length(_flow-comments(root) try), 0)
+    let items = _items(root) try
+    check.equal(list.length(items), 1)
+    check.equal(items[0].status, "waiting", items[0].result)
+    check.true(file.exists(root + "/build.taken"))
+    let refused = [line for line in _lines(first.stderr) if text.starts-with(line, "note: nothing was said on ticket 11")]
+    check.equal(list.length(refused), 1, first.stderr)
+    let shown = _call(root, ["show", "11"]) try
+    check.true(text.contains(shown, "not said on the ticket yet"), shown)
+    let status = _call(root, ["status"]) try
+    check.false(text.contains(status, "not said on the ticket yet"), status)
+    let second = _run(root, ["run"]) try
+    check.equal(second.exit-code, 0, second.stderr)
+    check.equal(list.length(_flow-comments(root) try), 1)
+    let after = _call(root, ["show", "11"]) try
+    check.false(text.contains(after, "not said on the ticket yet"), after)
+
+## A ticket blocked before progress is saved still gets its comment in that run.
+word test-board-comment-blocked-before-save()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root) try
+    let path = root + "/project.md"
+    file.write(text.replace(file.read(path) try, "base: main", "base: no-such-base"), path) try
+    _flow-add(root, "11") try
+    let ran = _run(root, ["run"]) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    let items = _items(root) try
+    check.equal(list.length(items), 1)
+    check.equal(items[0].status, "blocked", items[0].result)
+    check.true(text.contains(_call(root, ["show", "11"]) try, "no branch yet"))
+    let said = _flow-comments(root) try
+    check.equal(list.length(said), 1)
+    check.equal(said[0], "Blocked in round 1. See `ticket show 11`.\n\n<!-- ticket 11 round 1 blocked -->")
+    check.equal(json.text(_flow-board(root) try, "said") try, "<!-- ticket 11 round 1 blocked -->")
+
+## An orphan board.json is not this ticket's and gets no comment or rewrite.
+word test-board-comment-orphan()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root, "1") try
+    _flow-add(root, "11") try
+    let ticket = root + "/home/tickets/1"
+    file.make-folder(ticket, true) try
+    let orphan = "{\"id\":\"card-11\",\"column\":\"Ready\"}"
+    file.write(orphan, ticket + "/board.json") try
+    _call(root, ["tell", "12"]) try
+    let ran = _run(root, ["run"]) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    check.equal(list.length(_flow-comments(root) try), 0)
+    check.equal(file.read(ticket + "/board.json") try, orphan)
+    check.equal(_column(root, "11") try, "opt-ready")
+
+## Long issue comments are still looked through, and the ready comment is written.
+word test-board-comment-long-comments()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root) try
+    _flow-add(root, "11") try
+    let folder = root + "/gh-state/comments"
+    file.make-folder(folder, true) try
+    file.write(text.repeat("x", 4_200_000), folder + "/0001") try
+    let ran = _run(root, ["run"]) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    let said = _flow-comments(root) try
+    check.equal(list.length(said), 2)
+    check.equal(said[1], "Ready for review, round 1, branch ticket-11.\n\n<!-- ticket 11 round 1 ready -->")
+
+## Two concurrent tell-board calls on two tickets write one comment for each.
+word test-board-comment-concurrent()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root) try
+    file.write("build\nbuild\n", root + "/build") try
+    _flow-add(root, "11") try
+    _flow-add(root, "12") try
+    let first = _run(root, ["run"]) try
+    check.equal(first.exit-code, 0, first.stderr)
+    check.equal(list.length(_flow-comments(root) try), 2)
+    file.delete-tree(root + "/gh-state/comments") try
+    file.delete(root + "/gh.log") try
+    file.write("{\"id\":\"card-11\",\"column\":\"In Progress\",\"number\":\"11\"}", root + "/home/tickets/1/board.json") try
+    file.write("{\"id\":\"card-12\",\"column\":\"In Progress\",\"number\":\"12\"}", root + "/home/tickets/2/board.json") try
+    file.write("x", root + "/gh-state/slow-comments") try
+    test-support.copy-modules(root) try
+    let tell = "use board\nuse project\n\nword main()\n    let home = console.arg(0) catch \"\"\n    let p = project.read() catch problem\n        console.fail(error.message(problem))\n    board.tell-board(p, home)\n"
+    file.write(tell, root + "/tell.zhex") try
+    let argv = [test-support.zhex(), "run", root + "/tell.zhex", root + "/home"]
+    let a = proc.spawn(argv, root, true, _env(root), "discard") try
+    defer proc.kill(a)
+    let b = proc.spawn(argv, root, true, _env(root), "discard") try
+    defer proc.kill(b)
+    check.equal(proc.wait(a, 30000) try, 0)
+    check.equal(proc.wait(b, 30000) try, 0)
+    let said = _flow-comments(root) try
+    check.equal(list.length(said), 2, text.join(said, "\n"))
+    let ready11 = "Ready for review, round 1, branch ticket-11.\n\n<!-- ticket 11 round 1 ready -->"
+    let ready12 = "Ready for review, round 1, branch ticket-12.\n\n<!-- ticket 12 round 1 ready -->"
+    check.equal(list.length([one for one in said if one == ready11]), 1, text.join(said, "\n"))
+    check.equal(list.length([one for one in said if one == ready12]), 1, text.join(said, "\n"))
+    let log = file.read(root + "/gh.log") try
+    check.equal(list.length(text.split(log, "issue comment")) - 1, 2, log)
+
+## No gh argument holds the builder's file, the trier's words, or a path.
+word test-board-comment-gh-args()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let script = " " + _zhex() + " run " + test-support.repo() try + "/testdata/scripted-agent.zhex"
+    let extra = "trier: env TICKET_SCRIPT=" + root + "/trier" + script + "\ntrier-auto: yes\n"
+    _flow-setup(root, "2", extra) try
+    file.write("take\n", root + "/build") try
+    file.write("try-bad\n", root + "/trier") try
+    _flow-add(root, "11") try
+    let ran = _run(root, ["run"]) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    let items = _items(root) try
+    check.equal(items[0].status, "waiting", items[0].result)
+    check.equal(list.length(_flow-comments(root) try), 1)
+    let log = file.read(root + "/gh.log") try
+    for bad in ["noise.log", "I looked", "All is well", root]
+        check.false(text.contains(log, bad), bad + ": " + log)

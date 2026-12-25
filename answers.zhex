@@ -3,6 +3,7 @@
 
 use agent
 use basics
+use board
 use building
 use checkout
 use checks
@@ -33,6 +34,10 @@ word show(p: project.Project, home: String, args: List<String>) -> Unit
     let state = saved.state(home) try
     let item = saved.one(state.items, args[0]) try
     let ticket = saved.folder(home, item.id)
+    if not file.exists(ticket + "/tree.json")
+        # Its text could not be read, or its branch not planned.
+        print(item.words + " has no branch yet: " + item.status + " " + item.result)
+        return
     let tree = saved.tree(ticket) try
     let at = saved.progress(ticket) try
     let note = building.changed-line(p, item, at)
@@ -40,6 +45,8 @@ word show(p: project.Project, home: String, args: List<String>) -> Unit
         print(note)
     for line in land.lines(home, item.id) try
         print(line)
+    if board.unsaid(p, home, item)
+        print("not said on the ticket yet; the next run does it")
     print("branch: " + tree.branch)
     print("worktree: " + tree.folder)
     print("round: " + at.round)

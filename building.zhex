@@ -392,12 +392,16 @@ word _limit-word(problem: Error) -> String
 # Take one ticket as far as it goes without the owner.
 word _step(p: project.Project, context: agent.Context, state: agent.State, item: agent.Item) -> agent.Step
     let home = saved.folder(context.home, item.id)
+    defer board.tell-board(p, context.home)
     var at = if saved.begun(home)
         saved.progress(home) try
     else
         saved.Progress(instructions: p.instructions, checks: p.checks)
     var current = work(p, home, item, at) catch problem
         if error.code(problem) == "ticket" or error.code(problem) == "git"
+            let stopped = _blocked(at, error.message(problem), at.phase)
+            saved.save-progress(home, stopped) catch keep-problem
+                console.err("note: " + error.message(keep-problem))
             return agent.Step(state, error.message(problem), "blocked")
         return err(problem)
     saved.save-progress(home, at) try

@@ -128,13 +128,44 @@ word main()
             args[2]
         else
             ""
+        if list.contains(args, "comments")
+            if file.exists(state + "/slow-comments")
+                duration.sleep(duration.from-milliseconds(400)) catch problem
+                    console.err(error.message(problem))
+            let folder = state + "/comments"
+            let bodies: List<Json> = []
+            if file.exists(folder)
+                for name in list.sort(file.list(folder) try)
+                    list.append(bodies, Json.Object({"body": Json.Text(file.read(folder + "/" + name) try)}))
+            print(json.encode(Json.Object({"comments": Json.List(bodies)})) try)
+            return
         let path = root + "/issue.json"
         if file.exists(path)
             print(file.read(path) try)
         else
             print(json.encode(Json.Object({"title": Json.Text("Fix " + number), "body": Json.Text("do it"), "state": Json.Text("OPEN")})) try)
         return
+    if list.length(args) >= 2 and args[0] == "issue" and args[1] == "comment"
+        if file.exists(state + "/refuse-comment")
+            file.delete(state + "/refuse-comment") try
+            console.fail("github refused the comment")
+        var body = ""
+        var i = 0
+        while i < list.length(args)
+            if args[i] == "--body" and i + 1 < list.length(args)
+                body = args[i + 1]
+            i = i + 1
+        let folder = state + "/comments"
+        file.make-folder(folder, true) try
+        let count = list.length(file.list(folder) catch [])
+        let name = text.pad-left(int.to-string(count + 1), 4, "0")
+        file.write(body, folder + "/" + name) try
+        print("https://github.com/owner/repo/issues/" + args[2] + "#issuecomment-" + int.to-string(count + 1))
+        return
     if list.length(args) >= 2 and args[0] == "issue" and args[1] == "close"
+        if file.exists(state + "/refuse-close")
+            file.delete(state + "/refuse-close") try
+            console.fail("github refused the close")
         file.write("closed\n", state + "/closed") try
         return
     console.fail("unexpected gh: " + text.join(args, " "))

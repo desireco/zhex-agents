@@ -286,6 +286,83 @@ word repo-args(p: project.Project) -> List<String>
         return []
     ["--repo", p.tickets]
 
+# A comment on an issue: its words, and the hidden mark it is known by.
+type _Comment = record
+    mark: String = ""
+    body: String = ""
+
+word _comment(number: String, round: Int, event: String, words: String) -> _Comment
+    let mark = "<!-- ticket " + number + " round " + round + " " + event + " -->"
+    _Comment(mark, words + "\n\n" + mark)
+
+# What is still to be said on the issue of a ticket that came from the board,
+# as follows from where the ticket stands; no mark when nothing is. The words
+# are fixed: nothing an agent wrote may get here.
+word _due(home: String, item: agent.Item) -> _Comment
+    let ticket = saved.folder(home, item.id)
+    let card = saved.board(ticket) try
+    if card.number != item.words or not saved.begun(ticket)
+        return _Comment()
+    let at = saved.progress(ticket) try
+    let landed = saved.landed(ticket) try
+    let due = if landed != ""
+        _comment(card.number, at.round, "landed", "Landed as " + text.slice(landed, 0, 7) + ".")
+    elif at.phase == "blocked"
+        _comment(card.number, at.round, "blocked", "Blocked in round " + at.round + ". See `ticket show " + card.number + "`.")
+    elif at.phase == "waiting"
+        _comment(card.number, at.round, "ready", "Ready for review, round " + at.round + ", branch ticket-" + card.number + ".")
+    else
+        _Comment()
+    if due.mark == card.said
+        return _Comment()
+    due
+
+# Run gh for an issue in the tickets repository.
+word _on-issue(p: project.Project, action: String, number: String, args: List<String>) -> String
+    let argv = list.append-all(list.append-all([_gh(), "issue", action, number], repo-args(p)), args)
+    let ran = process.run(argv, process.ProcessOptions(workdir: p.repository, max-bytes: 64_000_000)) try
+    if ran.exit-code != 0 or ran.truncated
+        return err(error.new("board", text.trim(ran.stderr)))
+    ran.stdout
+
+# A stop can come between the comment and saving that it was made, so the
+# issue is looked through for the mark first. Nothing else in it is read.
+word _say(p: project.Project, home: String, item: agent.Item) -> Unit
+    let due = _due(home, item) try
+    if due.mark == ""
+        return
+    var there = false
+    for comment in json.list(json.parse(_on-issue(p, "view", item.words, ["--json", "comments"]) try) try, "comments") try
+        there = there or text.contains(_text(comment, "body"), due.mark)
+    if not there
+        _on-issue(p, "comment", item.words, ["--body", due.body]) try
+    let ticket = saved.folder(home, item.id)
+    let card = saved.board(ticket) try
+    saved.save-board(ticket, saved.Board(id: card.id, column: card.column, number: card.number, said: due.mark)) try
+
+## Say on each ticket that came from the board where it stands: ready, blocked
+## or landed. What fails is one line on stderr, and the next call does it.
+word tell-board(p: project.Project, home: String) -> Unit
+    if p.board == "" or not file.exists(home + "/state.json")
+        return
+    # A run and a landing can come here at once.
+    let lock = file.lock(home + "/board.lock", false, true) catch problem
+        console.err("note: " + _flat(error.message(problem)))
+        return
+    defer file.unlock(lock)
+    let items = saved.every(home) catch []
+    for item in items
+        _say(p, home, item) catch problem
+            console.err("note: nothing was said on ticket " + item.words + ": " + _flat(error.message(problem)))
+
+## True when something is still to be said on the issue of this ticket.
+word unsaid(p: project.Project, home: String, item: agent.Item) -> Bool
+    if p.board == ""
+        return false
+    let due = _due(home, item) catch
+        return false
+    due.mark != ""
+
 ## List, in board order, the cards of board-from that would be taken and why
 ## not for the others. It changes nothing; without a board it says so.
 word command(p: project.Project, home: String, args: List<String>) -> Unit
