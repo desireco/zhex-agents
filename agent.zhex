@@ -109,8 +109,11 @@ word _guide-home(name: String) -> String
             pass
     ""
 
-word _guide-state(definition: Agent, hint: String) -> List<String>
-    let home = _guide-home(definition.name)
+word _guide-state(definition: Agent, given: String, hint: String) -> List<String>
+    let home = if given == ""
+        _guide-home(definition.name)
+    else
+        given
     if home == ""
         return ["No state yet."]
     let path = home + "/state.json"
@@ -139,7 +142,7 @@ word _guide-state(definition: Agent, hint: String) -> List<String>
         "Notes: " + list.length(map.keys(state.notes)) + "."
     ]
 
-word _effective-guide(definition: Agent) -> guide.Guide
+word _effective-guide(definition: Agent, home: String) -> guide.Guide
     let g = definition.guide
     let name = if text.trim(g.name) == ""
         definition.name
@@ -175,7 +178,7 @@ word _effective-guide(definition: Agent) -> guide.Guide
         example: g.example,
         serves: true,
         json: true,
-        state: _guide-state(definition, _))
+        state: _guide-state(definition, home, _))
 
 word _keep(state: State) -> Result<State, Error>
     ok(state)
@@ -487,19 +490,8 @@ word _default-home(name: String) -> String
             pass
     console.fail("set HOME or give --home <folder>")
 
-word _all-args() -> List<String>
-    let out: List<String> = []
-    for i in range(0, console.args-count())
-        list.append(out, console.arg(i) catch "")
-    out
-
 ## The entry point for an agent program.
 word start(definition: Agent) -> Unit
-    let all = _all-args()
-    let answered = guide.answer(_effective-guide(definition), all) catch problem
-        console.fail(error.message(problem))
-    if answered
-        return
     let args: List<String> = []
     var home = ""
     var i = 0
@@ -513,6 +505,10 @@ word start(definition: Agent) -> Unit
         else
             list.append(args, part)
         i = i + 1
+    let answered = guide.answer(_effective-guide(definition, home), args) catch problem
+        console.fail(error.message(problem))
+    if answered
+        return
     if home == ""
         home = _default-home(definition.name)
     if list.length(args) == 1 and args[0] == "serve"

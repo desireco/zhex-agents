@@ -1080,7 +1080,42 @@ word _guide-files() -> List<guide.Place>
         guide.Place("a GitHub issue", "read through ZHEX_GH", "read only; never written")
     ]
 
-word _guide-state(hint: String) -> List<String>
+## Lines on one home folder, without a word of what is in its tickets.
+word _guide-home(label: String, home: String) -> List<String>
+    let path = home + "/state.json"
+    if not file.exists(path)
+        return [label + ": no tickets yet"]
+    let raw = file.read(path) catch problem
+        return [label + ": state unreadable"]
+    let state = json.decode(raw, agent.State()) catch problem
+        return [label + ": state damaged or unreadable"]
+    if state.version != 2
+        return [label + ": state damaged or unsupported version"]
+    var next = 0
+    var done = 0
+    var blocked = 0
+    var waiting = 0
+    for item in state.items
+        if item.status == "next"
+            next = next + 1
+        elif item.status == "done"
+            done = done + 1
+        elif item.status == "blocked"
+            blocked = blocked + 1
+        elif item.status == "waiting"
+            waiting = waiting + 1
+    let lines = [label + ": " + list.length(state.items) + " tickets (" + next + " next, " + done + " done, " + blocked + " blocked, " + waiting + " waiting)"]
+    let pending = inbox.pending(home, state)
+    if list.length(pending) > 0
+        list.append(lines, label + " inbox: " + list.length(pending) + " waiting to start")
+    lines
+
+word _guide-state(parsed: _Args, hint: String) -> List<String>
+    if _legacy-mode(parsed)
+        let lines = ["One project, set by PROJECT or --home: leave the project's name out of every command; `add` and `projects` are not for it."]
+        if parsed.home == ""
+            return list.append(lines, "Set HOME or give --home <folder>.")
+        return list.append-all(lines, _guide-home("this project", parsed.home))
     let root = choose.root() catch ""
     if root == ""
         return ["No HOME set; named projects need HOME."]
@@ -1089,40 +1124,10 @@ word _guide-state(hint: String) -> List<String>
         return ["No projects yet; add one with `ticket add <name> <file>`."]
     let lines: List<String> = []
     for name in names
-        let home = choose.home-at(root, name)
-        let path = home + "/state.json"
-        if not file.exists(path)
-            list.append(lines, "project " + name + ": no tickets yet")
-            continue
-        let raw = file.read(path) catch problem
-            list.append(lines, "project " + name + ": state unreadable")
-            continue
-        let state = json.decode(raw, agent.State()) catch problem
-            list.append(lines, "project " + name + ": state damaged or unreadable")
-            continue
-        if state.version != 2
-            list.append(lines, "project " + name + ": state damaged or unsupported version")
-            continue
-        var next = 0
-        var done = 0
-        var blocked = 0
-        var waiting = 0
-        for item in state.items
-            if item.status == "next"
-                next = next + 1
-            elif item.status == "done"
-                done = done + 1
-            elif item.status == "blocked"
-                blocked = blocked + 1
-            elif item.status == "waiting"
-                waiting = waiting + 1
-        let pending = inbox.pending(home, state)
-        list.append(lines, "project " + name + ": " + list.length(state.items) + " tickets (" + next + " next, " + done + " done, " + blocked + " blocked, " + waiting + " waiting)")
-        if list.length(pending) > 0
-            list.append(lines, "project " + name + " inbox: " + list.length(pending) + " waiting to start")
+        list.append-all(lines, _guide-home("project " + name, choose.home-at(root, name)))
     lines
 
-word _manual() -> guide.Guide
+word _manual(parsed: _Args) -> guide.Guide
     guide.Guide(
         name: "ticket",
         purpose: "Turn a ticket into a branch: one agent builds it, another agent or the owner reviews it, findings go back until it is done or blocked.",
@@ -1139,7 +1144,7 @@ word _manual() -> guide.Guide
         example: "---\nrepository: /work/app\nbase: main\nworktrees: /work/app-tickets\nbuilder: opencode\nreviewer: me\n---\n\nRead AGENTS.md first. Write the tests before the change.\n\n## Done when\n\n- just test\n\nThen run: ticket add app project.md; ticket tell app 12; ticket run",
         serves: false,
         json: true,
-        state: _guide-state(_))
+        state: _guide-state(parsed, _))
 
 word _project-for-home(home: String) -> project.Project
     match env.get("PROJECT")
@@ -1304,6 +1309,8 @@ word _legacy-main(parsed: _Args) -> Unit
     if action == "help" or action == "-h" or action == "--help"
         _print-help()
         return
+    if action == "add" or action == "projects"
+        console.fail("PROJECT or --home names one project, so there are no named ones here; leave them out to use ticket " + action)
     if action == "" or action == "status"
         if parsed.home == ""
             console.fail("set HOME or give --home <folder>")
@@ -1351,18 +1358,8 @@ word _legacy-main(parsed: _Args) -> Unit
     _print-help()
     console.exit(1)
 
-word _all-args() -> List<String>
-    let out: List<String> = []
-    for i in range(0, console.args-count())
-        list.append(out, console.arg(i) catch "")
-    out
-
 ## Take tickets in order and leave reviewed branches for the owner.
 word main()
-    let answered = guide.answer(_manual(), _all-args()) catch problem
-        console.fail(error.message(problem))
-    if answered
-        return
     if (console.arg(0) catch "") == "work"
         let home = console.arg(1) catch ""
         let id = text.to-int(console.arg(2) catch "") catch 0
@@ -1375,6 +1372,10 @@ word main()
         return
     let parsed = _parse-args() catch problem
         console.fail(error.message(problem))
+    let answered = guide.answer(_manual(parsed), parsed.rest) catch problem
+        console.fail(error.message(problem))
+    if answered
+        return
     if list.length(parsed.rest) > 0 and (parsed.rest[0] == "help" or parsed.rest[0] == "-h" or parsed.rest[0] == "--help")
         _print-help()
         return

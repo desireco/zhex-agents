@@ -151,6 +151,28 @@ word test-no-state()
     check.equal(config.exit-code, 0, config.stderr)
     check.equal(_count(home), 0)
 
+## A caller that names its home folder gets the page too, with the state of that folder.
+word test-given-home()
+    let root = _scratch() try
+    defer _clean(root)
+    let home = root + "/mine"
+    file.make-folder(home, true) try
+    let state = agent.State(items: [agent.Item(1, "one", "next", "")])
+    file.write(json.encode(state) try, home + "/state.json") try
+    let vars = {"HOME": root + "/empty"}
+    for args in [["-home", home, "llm"], ["llm", "-home", home]]
+        let ticket = _cli("ticket.zhex", args, vars) try
+        check.equal(ticket.exit-code, 0, ticket.stderr)
+        check.true(text.contains(ticket.stdout, "this project: 1 tickets (1 next"), ticket.stdout)
+        let clerk = _cli("example.zhex", args, vars) try
+        check.equal(clerk.exit-code, 0, clerk.stderr)
+        check.true(text.contains(clerk.stdout, "Items: 1 (1 next"), clerk.stdout)
+    let page = _cli("ticket.zhex", ["-home", home, "llm", "json"], vars) try
+    check.equal(page.exit-code, 0, page.stderr)
+    let named = _cli("ticket.zhex", ["-home", home, "projects"], vars) try
+    check.equal(named.exit-code, 1)
+    check.true(text.contains(named.stderr, "names one project"), named.stderr)
+
 ## A damaged state is named and never printed, and ticket text or a reply never appears.
 word test-damaged-state()
     let root = _scratch() try
