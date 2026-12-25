@@ -122,7 +122,7 @@ word inbox(context: agent.Context, state: agent.State, item: agent.Item) -> Resu
     ok(agent.Step(state, "new: " + context.seen))
 ```
 
-`watch.path` waits for a change of a file, or of the files directly in a folder. `watch.command` waits until a command prints something else; its parts are given as a list and no shell reads them. It can watch files beside it, as `also`. `watch.after(duration.from-milliseconds(60_000))` waits for a length of time, and `watch.until` for an instant. Make the watch before you read what it watches, so that nothing is missed in between. For a file of more than 64 KB only a change of its size is seen.
+`watch.path` waits for a change of a file, or of the files directly in a folder. `watch.command` waits until a command prints something else; its parts are given as a list and no shell reads them. It can watch files beside it, as `also`. `watch.after(duration.from-milliseconds(60_000))` waits for a length of time, and `watch.until` for an instant. Make the watch before you read what it watches, so that nothing is missed in between. A file of more than 64 KB is not read: it counts as changed when its size or the time of its last change is another one.
 
 `context.seen` says what is new and is never empty then: the names of the files, what was printed, or the time that has come.
 

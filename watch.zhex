@@ -35,12 +35,14 @@ word path(path: String, every-ms: Int = 60_000) -> Watch
 word command(argv: List<String>, folder: String = ".", every-ms: Int = 60_000, also: List<String> = []) -> Watch
     Watch(kind: "command", target: argv, folder: folder, also: also, every-ms: every-ms, last: _printed(argv, folder) try, last-also: _all(also))
 
-word _hash(path: String) -> String
+# What tells one state of a file from another: its contents, or for a large
+# file, which is not read at every look, when it was last changed.
+word _state(path: String) -> String
     if file.size(path) try > _hash-up-to
-        return ""
+        return instant.to-string(file.modified(path) try)
     encoding.hex-encode(hash.sha256(file.read-bytes(path) try))
 
-# One line for each file: its name, its size, and its contents when small.
+# One line for each file: its name, its size, and its state.
 word _files(path: String) -> String
     if not file.exists(path)
         return "missing"
@@ -52,8 +54,8 @@ word _files(path: String) -> String
 word _mark(path: String, name: String) -> String
     let size = file.size(path) catch
         return name + "\tgone"
-    let sum = _hash(path) catch ""
-    name + "\t" + size + "\t" + sum
+    let state = _state(path) catch ""
+    name + "\t" + size + "\t" + state
 
 word _all(paths: List<String>) -> String
     text.join([_files(path) for path in paths], "\n")

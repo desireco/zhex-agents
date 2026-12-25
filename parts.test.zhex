@@ -169,6 +169,12 @@ word test-watch-kinds()
     let missing = watch.path(root + "/later")
     file.write("x", root + "/later") try
     check.true(_news(missing))
+    file.write(text.repeat("a", 70_000), root + "/large") try
+    let large = watch.path(root + "/large")
+    check.false(_news(large))
+    duration.sleep(duration.from-milliseconds(20)) try
+    file.write(text.repeat("b", 70_000), root + "/large") try
+    check.true(_news(large), "a large file of the same size")
 
 word _news(w: watch.Watch) -> Bool
     match watch.look(w)
