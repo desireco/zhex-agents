@@ -308,6 +308,8 @@ word test-owner-approved()
     check.true(text.contains(items[0].result, "waiting since"), items[0].result)
     let status = _call(root, ["status"]) try
     check.true(text.contains(status, "waiting"), status)
+    let passed = _call(root, ["show", "463"]) try
+    check.true(text.contains(passed, "checks, all passed:"), passed)
     check.true(text.contains(status, "463  waiting for you, 0 min"), status)
     let base = _sh(["git", "rev-parse", "main"], root + "/repo") try
     let tree = root + "/trees/ticket-463"
