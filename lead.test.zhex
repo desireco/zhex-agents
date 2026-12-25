@@ -144,7 +144,8 @@ word test-asks()
     # After the change, so that it is not taken for old words.
     let last = text.split(_heard(root) try, "The change:\n")[-1]
     check.true(text.contains(last, "The owner has now said: red"), last)
-    check.true(text.contains(file.read(root + "/home/.zhex-agents/lead/goals/1/notes.md") try, "likes red"))
+    let notes = file.read(root + "/home/.zhex-agents/lead/goals/1/notes.md") try
+    check.true(text.contains(notes, "likes red") and text.contains(notes, "Red or blue? The owner: red"), notes)
 
 ## After four rounds only the owner can ask for another, and then there is one.
 word test-owner-asks-for-another-round()

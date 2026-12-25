@@ -316,6 +316,9 @@ word _step(context: agent.Context, state: agent.State, item: agent.Item) -> Resu
         # Last in the question: a leader that read it before the change took it
         # for something the builder had been told already.
         let news = "\n\nYou asked the owner about this change: " + context.question + "\nThe owner has now said: " + context.answer + "\nThe builder has not seen this, and the change is still the one you asked about. Do now what the owner says; when that is to send it back, give the builder all of the owner's points."
+        # Later steps need to know what the owner decided.
+        let said = "- asked: " + text.slice(journal.one-line(context.question), 0, 300) + " The owner: " + text.slice(journal.one-line(context.answer), 0, 700) + "\n"
+        file.write(said, folder + "/notes.md", true) try
         # The step the question was about is judged again, with the answer.
         let about = text.split(text.slice(context.question, 5), ",")[0] + " "
         let judged = [one for one in mind.judged if not text.starts-with(one, about)]
