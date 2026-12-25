@@ -194,6 +194,7 @@ A task can have a limit: `max-cost: 0.50` in dollars, or `max-plan: 80` for a sh
 | [docs/chat.md](docs/chat.md) | The terminal chat, keys, commands, plain output and `--llm`. |
 | [docs/other-machines.md](docs/other-machines.md) | Running a task on another machine, `runner doctor`, installing the runner. |
 | [docs/lead.md](docs/lead.md) | From a goal to finished work: `lead` plans, hands the steps to `ticket` and judges what comes back. |
+| [docs/look.md](docs/look.md) | Several questions about a whole project, each finding checked by a second reader. |
 | [docs/writing-an-agent.md](docs/writing-an-agent.md) | Everything to make an agent of your own: state, steps, questions to the owner, decisions, waiting, a journal, limits, jobs, notes, skills and the `--llm` guide. |
 | [docs/serve.md](docs/serve.md) | Serving an agent over ACP, sessions, options, prompts, cancel, editors. |
 | [docs/executors.md](docs/executors.md) | The executor shape, known agents, live agents, events, the endpoint. |

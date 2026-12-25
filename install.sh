@@ -1,5 +1,5 @@
 #!/bin/sh
-# Build ticket.zhex and lead.zhex as native programs and move them into
+# Build ticket.zhex, lead.zhex and look.zhex as native programs and move them into
 # ~/.local/bin or the folder given as the first argument.
 set -eu
 
@@ -16,10 +16,10 @@ mkdir -p "$target"
 tmp=$(mktemp -d "$target/.ticket-install.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 
-for name in ticket lead; do
+for name in ticket lead look; do
     "$zhex" compile --target=native -o "$tmp/$name" "$here/$name.zhex"
     chmod 755 "$tmp/$name/$name"
 done
-for name in ticket lead; do
+for name in ticket lead look; do
     mv "$tmp/$name/$name" "$target/$name"
 done

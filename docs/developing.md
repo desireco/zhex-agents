@@ -47,7 +47,7 @@ What every agent is made of. `reader.zhex` below uses all of it.
 
 ### 2. What answers
 
-- `known.zhex` — the agents known by name.
+- `known.zhex` — the agents known by name, and the one the owner chose for a program.
 - `live.zhex` — any agent that speaks the Agent Client Protocol; `endpoint.zhex` — a chat completions service.
 - `harness.zhex` — the `zhex` coding agent: bash, transcript, meter and limits; `sandbox.zhex` — what its commands may reach.
 
@@ -63,8 +63,9 @@ What every agent is made of. `reader.zhex` below uses all of it.
 
 - `ticket.zhex` — the command line of the ticket agent. `building.zhex` holds its steps, `answers.zhex` what the owner says about a built ticket, `board.zhex` the GitHub board, `land.zhex` the way to the base branch, `clean.zhex` the disk, `status.zhex` the list, `manual.zhex` the guide. They share `saved.zhex`, the one place that reads and writes a ticket's files, `project.zhex`, the project file, and `choose.zhex`, which project is meant.
 - `lead.zhex` — from a goal to finished work, with `ticket` as a program.
+- `look.zhex` — several questions about a whole project, and one list of what is so.
 - `reader.zhex` — reads what lands in a folder; the example to begin with. `example.zhex` — a scripted clerk. `reviewer.zhex` — a review by itself.
 - `runner.zhex` — one task; `many.zhex` — several.
 - `chat.zhex`, `chat-worker.zhex`, `screen.zhex` — the chat in the terminal.
 
-`install.sh` compiles `ticket.zhex` and `lead.zhex` into `~/.local/bin` or the folder given, `test.sh` runs all checks, and `THIRD_PARTY.md` holds FreeHand's copyright and licence.
+`install.sh` compiles `ticket.zhex`, `lead.zhex` and `look.zhex` into `~/.local/bin` or the folder given, `test.sh` runs all checks, and `THIRD_PARTY.md` holds FreeHand's copyright and licence.

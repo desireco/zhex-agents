@@ -1,0 +1,70 @@
+# look with a real repository and scripted readers.
+
+use std/process
+use test-support
+
+word _answer(fields: Map<String, String>) -> String
+    json.encode(fields) try
+
+word _setup(root: String, answers: List<String>) -> Unit
+    let repo = root + "/repo"
+    test-support.sh(["git", "init", "-q", "-b", "main", repo]) try
+    file.write("original\n", repo + "/source") try
+    for args in [["config", "user.name", "Owner"], ["config", "user.email", "owner@example.invalid"], ["add", "."], ["commit", "-qm", "start"]]
+        test-support.sh(list.append-all(["git"], args), repo) try
+    file.write("---\nrepository: " + repo + "\n---\n\n# Colours\nIs it red?\n\n# Sizes\nIs it big?\n", root + "/look.md") try
+    file.write(text.join(answers, "\n===\n"), root + "/script") try
+
+word _look(root: String, args: List<String>) -> process.ProcessResult
+    let vars = {"HOME": root + "/home", "LOOK_SCRIPT": root + "/script", "LOOK_MAX_COST": ""}
+    file.make-folder(root + "/home", true) try
+    process.run(list.append-all([test-support.zhex(), "run", test-support.repo() try + "/look.zhex", "--"], args), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 60_000)) try
+
+## Two questions and three findings, each read again: one is so, one is worse,
+## one is not so. The worst comes first and the project is as it was.
+word test-look()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    _setup(root, [
+        _answer({"decision": "found", "why": "two", "findings": "Here:\n# It is blue\nsource:1\n# It is lost\nsource:2"}) try,
+        _answer({"decision": "found", "why": "one", "findings": "# It is small\nsource:3"}) try,
+        _answer({"decision": "true", "why": "seen", "shows": "source:1 says so", "weight": "3"}) try,
+        _answer({"decision": "true", "why": "seen", "shows": "source:2 says so", "weight": "1, since it is lost"}) try,
+        _answer({"decision": "false", "why": "it is big"}) try
+    ]) try
+    check.equal((_look(root, ["tell", "look.md"]) try).exit-code, 0)
+    let ran = _look(root, ["run"]) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    check.true(text.contains(ran.stdout, "2 of 3 findings are so"), ran.stdout)
+    let folder = root + "/home/.zhex-agents/look/looks/1"
+    let page = file.read(folder + "/findings.md") try
+    check.true(text.contains(page, "## 1. It is lost") and text.contains(page, "## 2. It is blue"), page)
+    check.true(text.contains(page, "- It is small (false: it is big)"), page)
+    check.false(file.exists(folder + "/code"))
+    check.equal(test-support.sh(["git", "status", "--porcelain"], root + "/repo") try, "")
+    # The second question knows what was found, the second reader only the claim.
+    let heard = text.split(file.read(root + "/script.heard") try, "\n===\n")
+    check.true(text.contains(heard[1], "- It is blue") and text.contains(heard[1], "Is it big?"), heard[1])
+    check.true(text.contains(heard[2], "Do not believe them") and not text.contains(heard[2], "Is it red?"), heard[2])
+
+## A project without questions of its own gets four, and nothing found is an answer.
+word test-nothing()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    let none = _answer({"decision": "nothing", "why": "looked"}) try
+    _setup(root, [none, none, none, none]) try
+    check.equal((_look(root, ["tell", "repo"]) try).exit-code, 0)
+    let ran = _look(root, ["run"]) try
+    check.true(text.contains(ran.stdout, "0 of 0 findings are so"), ran.stdout + ran.stderr)
+
+## What cannot be looked at is refused when it is told.
+word test-refused()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    _setup(root, []) try
+    file.write("---\nrepository: repo\n---\n\nNo question.\n", root + "/none.md") try
+    file.make-folder(root + "/plain/sub", true) try
+    for bad in ["none.md", "missing.md", "plain"]
+        let ran = _look(root, ["tell", bad]) try
+        check.not-equal(ran.exit-code, 0, bad)
+        check.true(ran.stderr != "", bad)

@@ -118,3 +118,16 @@ word field(found: Decision, name: String) -> String
             value
         case Option.None
             ""
+
+## The parts of a longer text the model gave, each with its first line, which
+## begins with "# ". What stands before the first is left out.
+## > list.length(parts("Here:\n# One\na\n# Two\nb"))
+## 2
+word parts(words: String) -> List<String>
+    let out: List<String> = []
+    for line in text.split(text.trim(words), "\n")
+        if text.starts-with(line, "# ")
+            list.append(out, line)
+        elif list.length(out) > 0
+            out[-1] = out[-1] + "\n" + line
+    out

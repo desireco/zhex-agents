@@ -4,15 +4,12 @@
 
 use agent
 use basics
-use budget
 use decide
-use executor
 use frontmatter
 use git
 use guide
 use journal
 use known
-use scripted
 use std/process
 use watch
 
@@ -43,12 +40,13 @@ type Mind = record
 
 const _rounds = 4
 
-word _setting(name: String, fallback: String) -> String
-    match env.get(name)
+# The ticket program, as words of a command.
+word _program() -> List<String>
+    match env.get("LEAD_TICKET")
         case Option.Some(value)
-            value
+            basics.words(value)
         case Option.None
-            fallback
+            ["ticket"]
 
 word _goal(path: String) -> Goal
     let parts = frontmatter.split(file.read(path) try) catch
@@ -66,17 +64,6 @@ word _text(fields: Map<String, String>, name: String, fallback: String) -> Strin
         case Option.None
             fallback
 
-# The step files the model writes, one after the other: a line `# title`, a line
-# `needs: 1, 2` or `needs: none`, and the ticket.
-word _drafts(words: String) -> List<String>
-    let out: List<String> = []
-    for line in text.split(text.trim(words), "\n")
-        if text.starts-with(line, "# ")
-            list.append(out, line)
-        elif list.length(out) > 0
-            out[-1] = out[-1] + "\n" + line
-    out
-
 word _number(words: String) -> Int
     text.to-int(text.trim(words)) catch 0
 
@@ -88,7 +75,7 @@ word _needs(words: String) -> List<Int>
 
 # What is wrong with steps that begin after `count` others, or "".
 word _wrong(count: Int, words: String) -> String
-    let drafts = _drafts(words)
+    let drafts = decide.parts(words)
     if list.length(drafts) == 0
         return "there is no step: each begins with a line `# title`"
     for at in range(0, list.length(drafts))
@@ -104,7 +91,7 @@ word _print(words: String) -> String
     encoding.hex-encode(hash.sha256(bytes.from-utf8(words)))
 
 word _ticket(args: List<String>) -> String
-    let ran = process.run(list.append-all(basics.words(_setting("LEAD_TICKET", "ticket")), args), process.ProcessOptions(timeout-ms: 86_400_000)) try
+    let ran = process.run(list.append-all(_program(), args), process.ProcessOptions(timeout-ms: 86_400_000)) try
     if ran.exit-code != 0
         return err(error.new("ticket", "ticket " + args[0] + ": " + text.trim(ran.stderr)))
     ran.stdout
@@ -182,7 +169,7 @@ word _save(mind: Mind) -> String
 # Write new steps after the ones that are there, and ask the owner about them.
 word _propose(state: agent.State, folder: String, count: Int, words: String, mind: Mind) -> agent.Step
     file.make-folder(folder, true) try
-    let drafts = _drafts(words)
+    let drafts = decide.parts(words)
     for at in range(0, list.length(drafts))
         basics.replace(_path(folder, count + at + 1), text.trim(drafts[at]) + "\n") try
     agent.next(state, "work", _save(mind) try)
@@ -291,7 +278,7 @@ word _work(context: agent.Context, state: agent.State, path: String, folder: Str
 word _wait(state: agent.State, path: String, folder: String, steps: List<Step>, mind: Mind) -> agent.Step
     if list.length(mind.asks) > 0
         return agent.ask(state, mind.asks[0], [], _save(mind) try)
-    let news = watch.command(list.append-all(basics.words(_setting("LEAD_TICKET", "ticket")), _status()), ".", 5000, [path, folder]) try
+    let news = watch.command(list.append-all(_program(), _status()), ".", 5000, [path, folder]) try
     let rows = ["waits for the owner or for a run that is going:"]
     for step in steps
         if step.state == "waiting for you"
@@ -338,27 +325,16 @@ word _receive(state: agent.State, words: String) -> Result<agent.State, Error>
     list.append(state.items, agent.Item(id, path))
     ok(state)
 
-word _who() -> executor.Executor
-    let script = _setting("LEAD_SCRIPT", "")
-    if script != ""
-        return scripted.from-file(script)
-    known.agent(_setting("LEAD", "opencode"), known.Choice(model: _setting("LEAD_MODEL", ""))) try
-
 ## Lead other agents to a goal: lead tell goal.md, then lead run.
 word main()
-    let who = _who() catch problem
+    let who = known.chosen("LEAD") catch problem
         console.fail(error.message(problem))
-    let settings = [
-        guide.Field(name: "LEAD", default: "opencode", meaning: "The agent that plans and judges; take a strong one.", writer: "owner", example: "claude", where: "environment"),
-        guide.Field(name: "LEAD_MODEL", default: "the agent's own", meaning: "Its model.", writer: "owner", example: "some/model", where: "environment"),
-        guide.Field(name: "LEAD_MAX_COST", default: "5.00", meaning: "Most dollars for planning and judging; builders have their own limits in the project file. Empty for an agent that reports no cost.", writer: "owner", example: "2.00", where: "environment")
-    ]
     agent.start(agent.Agent(
         name: "lead",
         executor: who,
         step: _step(_, _, _),
         receive: _receive(_, _),
-        limits: budget.Limits(max-cost: _setting("LEAD_MAX_COST", "5.00")),
+        limits: known.limits("LEAD", "5.00"),
         guide: guide.Guide(
             purpose: "Takes a goal to finished work: plans it in steps, hands each to `ticket`, judges what comes back, sends it back or calls it ready, and remembers what was learned.",
             when-not: "Not for one ticket; use ticket.",
@@ -366,6 +342,6 @@ word main()
             owner: "The owner writes the goal, says yes to the plan, answers questions, and approves and lands every step.",
             never: "It never approves, lands, pushes, writes to GitHub or changes a project file.",
             reads: ["a goal file: `project:` between two --- lines, then the goal (`lead tell goal.md`)"],
-            settings: settings,
+            settings: known.settings("LEAD", "plans and judges", "5.00"),
             files: [guide.Place("~/.zhex-agents/lead/goals/<item>/", "step-<n>.md, the ticket of each step; notes.md, what was learned", "the owner may change a step until it begins; it is asked about again")],
             example: "---\nproject: app\n---\n\nThe app greets people by name, also after a restart.")))

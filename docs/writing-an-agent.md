@@ -145,6 +145,20 @@ word main()
 
 `max-cost` in dollars, `max-turns` and `max-hours` hold over all runs and conversations of an agent's home, served ones and its own commands included. At a limit the run ends with `limit-reached` and the item stays; raise the limit to go on. Hours are the time spent in turns, not the time it waits. A limit is looked at between turns, so one turn can go past it. An executor that does not say what a turn costs is refused after its first turn when there is a `max-cost`. `status` shows what was used.
 
+## Let the owner choose who thinks
+
+`known.chosen("CLERK")` gives the agent that the variable `CLERK` names, OpenCode without it, with `CLERK_MODEL` and `CLERK_THINKING`. `known.limits("CLERK", "2.00")` takes the limit from `CLERK_MAX_COST`, and `known.settings` says all four in the guide:
+
+```zhex
+agent.start(agent.Agent(
+    name: "clerk",
+    executor: known.chosen("CLERK") try,
+    limits: known.limits("CLERK", "2.00"),
+    guide: guide.Guide(settings: known.settings("CLERK", "files receipts", "2.00"))))
+```
+
+A test sets `CLERK_SCRIPT` to a file of answers with lines of `===` between them, and needs no account.
+
 ## Commands of its own
 
 ```zhex
@@ -162,6 +176,8 @@ word main()
 `help` and `--llm` list them without more. With `writes: true` the state is locked while the command works, and what it returns is saved.
 
 ## All of it together
+
+`look.zhex` is one that reads code with a strong model: several questions, a second reader for every finding, and a list, in less than 200 lines.
 
 `reader.zhex` uses all of this in about 120 lines, and has nothing to do with code: it waits for texts in a folder, decides which topic each belongs to, asks when it is not sure, remembers the answers and keeps a list for each topic.
 
