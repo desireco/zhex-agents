@@ -118,7 +118,7 @@ board-from: Ready
 
 `board` is the board as `<owner>/<number>`. `tickets` is required with `board` and names the repository whose issues the board links, as `<owner>/<repo>`. `board-label` is required with `board`, and a missing or empty one is refused: it names the label an issue needs, besides not being `epic`. `board-from` (Ready) is the column whose cards may be taken, `board-working` (In Progress) and `board-done` (Done) name the other columns, and `board-open` (2) is the most open tickets the project may have. Without `board` none of these settings is used: every other command behaves as it did, and `ticket board` says in one line that the project has no board.
 
-`ticket board` changes nothing. It lists, in board order, the cards of `board-from` that would be taken, and for every other card in `board-from` why not. Archived cards are skipped. A card would be taken when
+`ticket board` changes nothing. It lists, in board order, the cards of `board-from` that would be taken, and for every other card in `board-from` why not. Archived cards are skipped. When the column has no card, it says so: `no card in Ready on desireco/8`. A card would be taken when
 
 - only the board owner moved it to `board-from` — the owner part of `board`, matched without case. The last move of the card on this board counts, as the issue's own history tells it. Only the owner moves cards to `board-from`, and no agent may move a card there;
 - its issue is open in `tickets`, and is from that repository, matched without case; a card from another repository is skipped and its number is never read as an issue here;

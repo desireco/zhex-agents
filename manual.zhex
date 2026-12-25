@@ -18,7 +18,7 @@ word commands() -> List<guide.Command>
         guide.Command("change", "change <ticket> <words> | --file <path> | --new-instructions [<words>]", "ticket change 12 \"missing case\"", "Sends words or a file back to the builder, or takes new project instructions."),
         guide.Command("add", "add <name> <file>", "ticket add app project.md", "Checks a project file and copies it to ~/.zhex-agents/projects/<name>.md."),
         guide.Command("projects", "projects", "ticket projects", "Lists project names."),
-        guide.Command("board", "board", "ticket board", "Lists, in board order, what would be taken from board-from and why not for the rest; changes nothing."),
+        guide.Command("board", "board", "ticket board", "Lists, in board order, what would be taken from board-from and why not for the rest, or says that no card is there; changes nothing."),
         guide.Command("clean", "clean [--yes]", "ticket clean --yes", "Lists or removes finished caches, review copies and merged worktrees."),
         guide.Command("help", "help (-h, --help)", "ticket help", "Prints this command list; -h and --help do the same."),
         guide.Command("--llm", "--llm [config|serve|json|files]", "ticket --llm config", "Prints one guide page; under zhex run use llm.")

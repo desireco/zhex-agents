@@ -416,6 +416,9 @@ word command(p: project.Project, home: String, args: List<String>) -> Unit
     let items = saved.every(home) try
     var open = _open-count(items)
     let found = cards(p) try
+    if list.length(found) == 0
+        print("no card in " + p.board-from + " on " + p.board)
+        return
     for card in found
         let said = why(p, home, items, open, card)
         let title = _flat(card.title)

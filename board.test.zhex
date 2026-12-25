@@ -322,6 +322,33 @@ word test-board-order()
     let lines = _lines(_call(root, ["board"]) try)
     check.equal(lines, ["take #31 Fix 31", "take #30 Fix 30"])
 
+## An empty board-from column names the column and board.
+word test-board-empty()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _setup(root, []) try
+    check.equal(_lines(_call(root, ["board"]) try), ["no card in Ready on owner/8"])
+
+## A column whose cards are all skipped is not an empty one.
+word test-board-all-skipped()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _setup(root, [_node("11", "Ready", "other"), _node("12", "Ready", "owner", "CLOSED")]) try
+    let lines = _lines(_call(root, ["board"]) try)
+    check.equal(list.length(lines), 2)
+    for line in lines
+        check.true(text.starts-with(line, "skip #"), line)
+
+## An empty custom board-from column uses its configured name.
+word test-board-empty-custom-column()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _setup(root, [], "5", "board-from: Todo\n") try
+    let path = root + "/board-1.json"
+    let raw = text.replace(text.replace(file.read(path) try, "Ready", "Todo"), "opt-ready", "opt-todo")
+    file.write(raw, path) try
+    check.equal(_lines(_call(root, ["board"]) try), ["no card in Todo on owner/8"])
+
 ## Every page of the board is read, in board order.
 word test-board-pages()
     let root = test-support.scratch() try
