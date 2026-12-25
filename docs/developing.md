@@ -2,7 +2,7 @@
 
 ## Tests
 
-The tests use a scripted agent, a scripted executor, and a stand-in chat server on `127.0.0.1`, so they need no outside network and no account or real key. They do need git, `ps`, `kill`, `stat`, `du`, `mktemp`, `ln`, `realpath`, `bwrap`, and `python3` for the terminal tests. The remote tests use a stand-in for `ssh` set with `ZHEX_SSH`, and also need `mkfifo` and `setsid`.
+The tests use a scripted agent, a scripted executor, and a stand-in chat server on `127.0.0.1`, so they need no outside network and no account or real key. They do need git, `ps`, `kill`, `stat`, `du`, `mktemp`, `ln`, `realpath`, `bwrap`, and `python3` for the terminal tests. The remote tests use a stand-in for `ssh` set with `ZHEX_SSH`, and also need `mkfifo` and `setsid`. The stand-in chat server holds a lock with the test program that started it and ends by itself when that program is gone, so a killed test leaves no server behind.
 
 The runner and the harness build into one native binary:
 

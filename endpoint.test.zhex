@@ -80,7 +80,7 @@ word test-a-reply-streams-with-tokens-and-cost()
     let root = test-support.scratch() try
     defer test-support.clean(root)
     let srv = test-support.start(root, "ok", "ok") try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let config = setup(srv.address, root)
     let reply = say-once(config, "", "hi") try
     check.equal(reply.words, "Hello")
@@ -106,7 +106,7 @@ word test-tool-calls-are-assembled()
     let root = test-support.scratch() try
     defer test-support.clean(root)
     let srv = test-support.start(root, "tool", "tool") try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let config = setup(srv.address, root)
     let who = endpoint.new(config)
     let talk = executor.open(who, "", "") try
@@ -146,7 +146,7 @@ word test-thinking-is-sent-as-reasoning()
     let root = test-support.scratch() try
     defer test-support.clean(root)
     let srv = test-support.start(root, "thinking", "ok") try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     check.equal((say-once(setup(srv.address, root), "", "hi") try).words, "Hello")
     check.false(has-field(first-request(srv) try, "reasoning"))
     let picked = setup(srv.address, root, "test-model", "", 2000, 64, 0, 1, "test-endpoint", 200_000, "high")
@@ -162,7 +162,7 @@ word test-a-conversation-offers-its-model-and-levels()
     let root = test-support.scratch() try
     defer test-support.clean(root)
     let srv = test-support.start(root, "choices", "ok") try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let config = setup(srv.address, root, "test-model", "", 2000, 64, 0, 1, "test-endpoint", 200_000, "medium")
     let who = endpoint.new(config)
     let talk = executor.open(who, "", "") try
@@ -192,7 +192,7 @@ word test-send-messages-with-tools()
     let root = test-support.scratch() try
     defer test-support.clean(root)
     let srv = test-support.start(root, "send", "ok") try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let config = setup(srv.address, root)
     let messages: List<endpoint.Message> = [
         endpoint.Message(role: "system", content: "Be brief."),
@@ -222,7 +222,7 @@ word test-run-tokens-limit-all-conversations()
     let root = test-support.scratch() try
     defer test-support.clean(root)
     let srv = test-support.start(root, "limit", "ok") try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let config = setup(srv.address, root, "test-model", "", 2000, 64, 0, 1, "test-endpoint", 5)
     let who = endpoint.new(config)
     let first = executor.open(who, "", "") try
@@ -247,7 +247,7 @@ word test-zero-run-tokens-has-no-limit()
     let root = test-support.scratch() try
     defer test-support.clean(root)
     let srv = test-support.start(root, "zero", "ok") try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let config = setup(srv.address, root, "test-model", "", 2000, 64, 0, 1, "test-endpoint", 0)
     let talk = executor.open(endpoint.new(config), "", "") try
     defer executor.close(talk)
@@ -258,14 +258,14 @@ word test-max-tokens-zero-is-omitted()
     let root = test-support.scratch() try
     defer test-support.clean(root)
     let srv = test-support.start(root, "no-max", "ok") try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let config = setup(srv.address, root, "test-model", "", 2000, 0)
     check.equal((say-once(config, "", "hi") try).words, "Hello")
     check.false(has-field(first-request(srv) try, "max_tokens"))
 
 word expect-failure(root: String, name: String, scenario: String, wanted: String, wanted-word: String = "") -> Result<Unit, Error>
     let srv = test-support.start(root, name, scenario) try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let got = fail-say(setup(srv.address, root), "", "hi") try
     check.equal(got.code, wanted, scenario)
     if wanted-word != ""
@@ -276,7 +276,7 @@ word test-retry-wait-is-limited()
     let root = test-support.scratch() try
     defer test-support.clean(root)
     let srv = test-support.start(root, "retry-long", "retry-long") try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let started = instant.now()
     let got = fail-say(setup(srv.address, root, "test-model", "", 1000, 64, 1, 1), "", "hi") try
     let elapsed = duration.to-milliseconds(duration.between(started, instant.now()))
@@ -284,7 +284,7 @@ word test-retry-wait-is-limited()
     check.true(text.index-of(got.message, "2000") >= 0, got.message)
     check.true(elapsed < 1500, "the too-long wait failed at once: " + elapsed + " ms")
     let zero = test-support.start(root, "retry-long-zero", "retry-long") try
-    defer test-support.stop(zero.child)
+    defer test-support.stop(zero)
     let no-retry = fail-say(setup(zero.address, root, "test-model", "", 1000, 64, 0, 1), "", "hi") try
     check.equal(no-retry.code, "busy")
     check.true(text.index-of(no-retry.message, "2000") >= 0, no-retry.message)
@@ -317,7 +317,7 @@ word test-invalid-session-is-refused()
 
 word expect-code(root: String, name: String, scenario: String, wanted: String) -> Result<Unit, Error>
     let srv = test-support.start(root, name, scenario) try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let got = fail-say(setup(srv.address, root), "", "hi") try
     check.equal(got.code, wanted, scenario)
     ok()
@@ -345,7 +345,7 @@ word test-a-silent-connection-times-out()
     let root = test-support.scratch() try
     defer test-support.clean(root)
     let srv = test-support.start(root, "silent", "silent") try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let started = instant.now()
     let got = fail-say(setup(srv.address, root, "test-model", "", 300), "", "hi") try
     let elapsed = duration.to-milliseconds(duration.between(started, instant.now()))
@@ -362,11 +362,11 @@ word test-stream-cut-in-the-middle-leaves-the-file()
     check.equal((executor.say(first, "first", no(_)) try).words, "Hello")
     let session = first.session
     executor.close(first)
-    test-support.stop(good.child)
+    test-support.stop(good)
     let path = file.join(config.folder, session + ".json")
     let before = file.read(path) try
     let cut = test-support.start(root, "cut", "cut") try
-    defer test-support.stop(cut.child)
+    defer test-support.stop(cut)
     let got = fail-say(setup(cut.address, root), session, "second") try
     check.equal(got.code, "cut-short")
     check.equal(file.read(path) try, before)
@@ -375,24 +375,24 @@ word test-a-busy-service-is-tried-again()
     let root = test-support.scratch() try
     defer test-support.clean(root)
     let retry = test-support.start(root, "retry", "retry") try
-    defer test-support.stop(retry.child)
+    defer test-support.stop(retry)
     let reply = say-once(setup(retry.address, root, "test-model", "", 2000, 64, 2, 1), "", "hi") try
     check.equal(reply.words, "Hello")
     check.equal(request-count(retry) try, 2)
     let retry5 = test-support.start(root, "retry5", "retry5") try
-    defer test-support.stop(retry5.child)
+    defer test-support.stop(retry5)
     let again = say-once(setup(retry5.address, root, "test-model", "", 2000, 64, 1, 1), "", "hi") try
     check.equal(again.words, "Hello")
     check.equal(request-count(retry5) try, 2)
     let waited = test-support.start(root, "retry-after", "retry-after") try
-    defer test-support.stop(waited.child)
+    defer test-support.stop(waited)
     let started = instant.now()
     let after = say-once(setup(waited.address, root, "test-model", "", 3000, 64, 1, 1), "", "hi") try
     let elapsed = duration.to-milliseconds(duration.between(started, instant.now()))
     check.equal(after.words, "Hello")
     check.true(elapsed >= 800, "Retry-After was honored: " + elapsed + " ms")
     let busy = test-support.start(root, "busy", "always-busy") try
-    defer test-support.stop(busy.child)
+    defer test-support.stop(busy)
     let got = fail-say(setup(busy.address, root, "test-model", "", 2000, 64, 2, 1), "", "hi") try
     check.equal(got.code, "busy")
     check.equal(request-count(busy) try, 3)
@@ -401,7 +401,7 @@ word test-a-conversation-continues-on-a-second-run()
     let root = test-support.scratch() try
     defer test-support.clean(root)
     let srv = test-support.start(root, "continue", "ok") try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let config = setup(srv.address, root)
     let who = endpoint.new(config)
     let first = executor.open(who, "", "") try
@@ -427,9 +427,9 @@ word test-a-second-service-needs-only-a-setup()
     let root = test-support.scratch() try
     defer test-support.clean(root)
     let one = test-support.start(root, "one", "ok") try
-    defer test-support.stop(one.child)
+    defer test-support.stop(one)
     let two = test-support.start(root, "two", "ok") try
-    defer test-support.stop(two.child)
+    defer test-support.stop(two)
     let a = setup(one.address, root, "model-a", "", 2000, 64, 0, 1, "service-a")
     let b = setup(two.address, root, "model-b", "", 2000, 64, 0, 1, "service-b")
     check.equal((endpoint.new(a)).name, "service-a")
@@ -458,7 +458,7 @@ word test-key-stays-with-the-executor()
     test-support.copy-modules(root) try
     file.write(_probe, root + "/probe.zhex") try
     let srv = test-support.start(root, "auth", "require-auth") try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let script = root + "/probe.zhex"
     let ran = process.run([test-support.zhex(), "run", script, srv.address, root + "/chats", keyname], process.ProcessOptions(workdir: root)) try
     check.equal(ran.exit-code, 0, ran.stderr)
@@ -479,7 +479,7 @@ word test-key-stays-with-the-executor()
     no-secret-in-folder(root, env-secret, ".env") try
     no-secret-in-folder(root + "/chats", env-secret, "") try
     let bad = test-support.start(root, "echo", "echo-auth-error") try
-    defer test-support.stop(bad.child)
+    defer test-support.stop(bad)
     let failed = process.run([test-support.zhex(), "run", script, bad.address, root + "/chats", keyname], process.ProcessOptions(workdir: root)) try
     check.equal(failed.exit-code, 1)
     check.true(text.index-of(failed.stderr, "endpoint") >= 0, failed.stderr)

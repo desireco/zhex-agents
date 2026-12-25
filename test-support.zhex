@@ -1,10 +1,12 @@
 use std/process
 
-## The child and address of the test chat server.
+## The test chat server. It ends by itself when `lease`, a lock its starter
+## holds, is free: the system frees it however the starter ends.
 type Server = record
     child: Proc
     address: String
     log: String
+    lease: Lock
 
 ## The Zhex executable used by tests.
 word zhex() -> String
@@ -92,18 +94,21 @@ word start(root: String, name: String, scenario: String = "ok", script: String =
         scenario
     else
         "script"
-    let argv: List<String> = [zhex(), "run", repo() try + "/testdata/chat-server.zhex", portfile, mode, log]
-    if script != ""
-        list.append(argv, script)
+    let lease-path = root + "/lease-" + name
+    let lease = file.lock(lease-path, false, false) try
+    let argv: List<String> = [zhex(), "run", repo() try + "/testdata/chat-server.zhex", portfile, mode, log, script, lease-path]
     let no-env: Map<String, String> = {}
-    let child = proc.spawn(argv, ".", true, no-env, "inherit") try
+    let child = proc.spawn(argv, ".", true, no-env, "inherit") catch problem
+        file.unlock(lease)
+        return err(problem)
     let port = wait-file(portfile, 3000) catch problem
         proc.kill(child)
+        file.unlock(lease)
         return err(problem)
-    Server(child, "http://127.0.0.1:" + port, log)
+    Server(child, "http://127.0.0.1:" + port, log, lease)
 
 ## Stop the test chat server.
-word stop(child: Proc) -> Unit
-    proc.kill(child)
-    let _code = proc.wait(child, 1000) catch -1
-    pass
+word stop(server: Server) -> Unit
+    proc.kill(server.child)
+    let _code = proc.wait(server.child, 1000) catch -1
+    file.unlock(server.lease)

@@ -113,7 +113,7 @@ word test-a-harness-conversation-offers-levels()
     let root = test-support.scratch(".", true) try
     defer test-support.clean(root)
     let srv = test-support.start(root, "levels") try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let who = harness.new(setup(srv.address, root), harness.Settings())
     let talk = executor.open(who, "", root) try
     defer executor.close(talk)
@@ -142,7 +142,7 @@ word test-a-task-done-in-several-commands()
     ]
     let script = write-script(root, "several", turns) try
     let srv = test-support.start(root, "several", "script", script) try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let settings = harness.Settings(sessions: root + "/sessions", turns: 10, run-tokens: 200_000, confine: true)
     let who = harness.new(setup(srv.address, root), settings)
     let talk = executor.open(who, session, work) try
@@ -213,7 +213,7 @@ word test-open-session-cache-is-used-when-unconfined()
     let turns: List<Json> = [_turn("", [_bash("call_1", "printf %s $GOCACHE") try]), _turn("done", [])]
     let script = write-script(root, "cache", turns) try
     let srv = test-support.start(root, "cache", "script", script) try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: false))
     let talk = executor.open(who, session, work) try
     defer executor.close(talk)
@@ -238,7 +238,7 @@ word test-invalid-tool-arguments-are-answered()
     let turns: List<Json> = [_turn("", calls), _turn("ok", [])]
     let script = write-script(root, "bad-args", turns) try
     let srv = test-support.start(root, "bad-args", "script", script) try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: true))
     let talk = executor.open(who, session, work) try
     defer executor.close(talk)
@@ -263,7 +263,7 @@ word test-command-over-limit-and-long-output()
     ]
     let script = write-script(root, "limits", turns) try
     let srv = test-support.start(root, "limits", "script", script) try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: true))
     let talk = executor.open(who, session, work) try
     defer executor.close(talk)
@@ -293,7 +293,7 @@ word test-an-edited-transcript-is-used-next()
     ]
     let script = write-script(root, "edit", turns) try
     let srv = test-support.start(root, "edit", "script", script) try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: true))
     let talk = executor.open(who, session, work) try
     defer executor.close(talk)
@@ -316,7 +316,7 @@ word test-a-broken-edit-restores-the-last-good()
     ]
     let script = write-script(root, "broken", turns) try
     let srv = test-support.start(root, "broken", "script", script) try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: true))
     let talk = executor.open(who, session, work) try
     defer executor.close(talk)
@@ -346,7 +346,7 @@ word test-a-refused-edit-restores-the-last-good()
     ]
     let script = write-script(root, "refused", turns) try
     let srv = test-support.start(root, "refused", "script", script) try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: true))
     let talk = executor.open(who, session, work) try
     defer executor.close(talk)
@@ -375,7 +375,7 @@ word test-limits-and-continuing()
     ]
     let script = write-script(root, "continue", turns) try
     let srv = test-support.start(root, "continue", "script", script) try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let config = setup(srv.address, root)
     let session1 = root + "/sessions/session1"
     let limited1 = harness.Settings(sessions: root + "/sessions", turns: 1, run-tokens: 200_000, max-cost: 0, confine: true)
@@ -444,7 +444,7 @@ word test-confinement-hidden-and-key()
     ]
     let script = write-script(root, "confine", turns) try
     let srv = test-support.start(root, "confine", "script", script) try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let config = setup(srv.address, root, keyname)
     let session1 = root + "/sessions/session1"
     let locked = harness.Settings(sessions: root + "/sessions", confine: true, hidden: [work + "/secret"])
@@ -485,7 +485,7 @@ word test-session-files-are-protected()
     ]
     let script = write-script(root, "session-files", turns) try
     let srv = test-support.start(root, "session-files", "script", script) try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: true))
     let talk = executor.open(who, session, work) try
     defer executor.close(talk)
@@ -519,7 +519,7 @@ word test-run-is-private-and-socket-vars-are-gone()
     let turns: List<Json> = [_turn("", [_bash("call_1", command) try]), _turn("ok", [])]
     let script = write-script(root, "run-private", turns) try
     let srv = test-support.start(root, "run-private", "script", script) try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let env-map: Map<String, String> = {
         "HOME": root,
         "DBUS_SESSION_BUS_ADDRESS": "dbus-secret-455",
@@ -556,7 +556,7 @@ word test-secret-environment-variables-are-left-out()
     ]
     let script = write-script(root, "secrets", turns) try
     let srv = test-support.start(root, "secrets", "script", script) try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let config = setup(srv.address, root)
     let session1 = root + "/sessions/session1"
     let plain = harness.Settings(sessions: root + "/sessions", confine: true)
@@ -596,7 +596,7 @@ word test-worktree-git-file-is-read-only()
     ]
     let script = write-script(root, "git-file", turns) try
     let srv = test-support.start(root, "git-file", "script", script) try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: true))
     let talk = executor.open(who, session, work) try
     defer executor.close(talk)
@@ -616,7 +616,7 @@ word test-an-impossible-cost-is-zero()
     ]
     let script = write-script(root, "cost", turns) try
     let srv = test-support.start(root, "cost", "script", script) try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let config = setup(srv.address, root)
     let session1 = root + "/sessions/session1"
     let talk1 = executor.open(harness.new(config, harness.Settings(sessions: root + "/sessions", confine: true)), session1, work) try
@@ -651,7 +651,7 @@ word test-a-cancelled-command-ends-the-turn()
     ]
     let script = write-script(root, "cancel-command", turns) try
     let srv = test-support.start(root, "cancel-command", "script", script) try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     test-support.copy-modules(root) try
     file.write(_probe, root + "/probe.zhex") try
     let pidfile = root + "/probe.pid"
@@ -685,7 +685,7 @@ word test-a-planted-link-is-not-followed()
     let turns: List<Json> = [_turn("", [_bash("call_1", plant) try]), _turn("finished", [])]
     let script = write-script(root, "plant", turns) try
     let srv = test-support.start(root, "plant", "script", script) try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let who = harness.new(setup(srv.address, root), harness.Settings())
     let talk = executor.open(who, session, work) try
     defer executor.close(talk)
@@ -715,12 +715,12 @@ word test-a-cancelled-model-call-ends-the-turn()
     let sent = process.run(["kill", "-INT", pid], process.ProcessOptions()) try
     check.equal(sent.exit-code, 0, sent.stderr)
     let code = proc.wait(child, 5000) catch -1
-    test-support.stop(slow.child)
+    test-support.stop(slow)
     check.equal(code, 1)
     let turns: List<Json> = [_turn("continued", [])]
     let script = write-script(root, "after-cancel", turns) try
     let srv = test-support.start(root, "after-cancel", "script", script) try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: false))
     let talk = executor.open(who, session, work) try
     defer executor.close(talk)
@@ -747,7 +747,7 @@ word test-default-hidden-files-and-key-in-a-child()
     let turns: List<Json> = [_turn("", [_bash("call_1", command) try]), _turn("ok", [])]
     let script = write-script(root, "probe", turns) try
     let srv = test-support.start(root, "probe", "script", script) try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     test-support.copy-modules(root) try
     file.write(_probe, root + "/probe.zhex") try
     let env-map: Map<String, String> = {"HOME": root, "ZHEX_PROBE_KEY": env-secret}
@@ -778,7 +778,7 @@ word test-without-bwrap-it-refuses-unless-open()
     let turns: List<Json> = [_turn("", [_bash("call_1", "printf open") try]), _turn("ok", [])]
     let script = write-script(root, "open", turns) try
     let srv = test-support.start(root, "open", "script", script) try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let ran = process.run([test-support.zhex(), "run", root + "/probe.zhex", srv.address, root, root + "/sessions/session-open", work, "", "off"], process.ProcessOptions(workdir: root, env: env-map)) try
     check.equal(ran.exit-code, 0, ran.stderr)
     check.equal(text.trim(ran.stdout), "ok")
@@ -795,7 +795,7 @@ word test-a-stop-in-the-middle-is-repaired()
     ]
     let script = write-script(root, "stop", turns) try
     let srv = test-support.start(root, "stop", "script", script) try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     test-support.copy-modules(root) try
     file.write(_probe, root + "/probe.zhex") try
     let none: Map<String, String> = {}
@@ -827,7 +827,7 @@ word test-runner-takes-the-harness-to-review()
     ]
     let script = write-script(root, "runner", turns) try
     let srv = test-support.start(root, "runner", "script", script) try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let path = root + "/task.md"
     let contents = "---\nid: harness-task\ntitle: Try harness\nstatus: next\nagent: zhex\nmodel: test-model\nworkdir: " + work + "\n---\n\nCreate fixed.\n\n## Done when\n\n- test -e fixed\n"
     file.write(contents, path) try

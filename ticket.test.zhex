@@ -2010,7 +2010,7 @@ word test-try-repeat-confined()
     let root = test-support.scratch(".", true) try
     defer test-support.clean(root)
     let srv = test-support.start(root, "try") try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let port = text.slice(srv.address, text.length("http://127.0.0.1:"))
     _setup-me(root, "build") try
     _trier-on(root, "try-file\n") try

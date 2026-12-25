@@ -50,7 +50,7 @@ word test-check-network-off-keeps-loopback()
     let work = root + "/work"
     file.make-folder(work) try
     let srv = test-support.start(root, "checks") try
-    defer test-support.stop(srv.child)
+    defer test-support.stop(srv)
     let port = text.slice(srv.address, text.length("http://127.0.0.1:"))
     let script = "#!/bin/bash\nset -eu\nif (exec 3<>/dev/tcp/127.0.0.1/$1) 2>/dev/null; then\n    echo reached-outside\n    exit 9\nfi\n" + test-support.zhex() + " run " + test-support.repo() try + "/testdata/chat-server.zhex /tmp/port ok /tmp/log &\npid=$!\ntrap 'kill $pid 2>/dev/null || true' EXIT\ni=0\nwhile [ ! -s /tmp/port ] && [ $i -lt 100 ]; do\n    sleep 0.05\n    i=$((i + 1))\ndone\nport=$(cat /tmp/port)\nexec 3<>/dev/tcp/127.0.0.1/$port\n"
     file.write(script, work + "/net.sh") try

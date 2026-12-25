@@ -307,18 +307,29 @@ word _handle(exchange: http.ServerExchange, scenario: String, count: Int, log: S
         _status-response(exchange, 404, "no such scenario")
     ok()
 
+word _parent-alive(lease: String) -> Bool
+    if lease == ""
+        return true
+    let got = file.lock(lease, false, false) catch problem
+        return error.code(problem) == "file-lock" and error.detail(problem, "reason") == "busy"
+    file.unlock(got)
+    false
+
 word main()
     let portfile = console.arg(0) catch
         console.fail("usage: chat-server <port-file> <scenario> <request-log>")
     let scenario = console.arg(1) catch ""
     let log = console.arg(2) catch ""
     let script = console.arg(3) catch ""
+    let lease = console.arg(4) catch ""
     let listener = http.listen("127.0.0.1", 0) try
     defer http.close(listener)
     file.write(int.to-string(http.port(listener)), portfile) try
     var count = 0
     while true
-        match http.accept(listener, 0) try
+        if not _parent-alive(lease)
+            return
+        match http.accept(listener, 100) try
             case Option.Some(exchange)
                 count = count + 1
                 _handle(exchange, scenario, count, log, script) catch problem

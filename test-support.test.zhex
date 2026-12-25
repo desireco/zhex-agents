@@ -1,4 +1,19 @@
+use std/process
 use test-support
+
+const _holder = "use test-support\n\nword main()\n    let root = console.arg(0) try\n    let ready = console.arg(1) try\n    let srv = test-support.start(root, \"holder\") try\n    defer test-support.stop(srv)\n    file.write(srv.address, ready) try\n    while true\n        test-support.pause(1000)\n"
+
+word _port-open(port: String) -> Bool
+    let script = "exec 3<>/dev/tcp/127.0.0.1/" + port + " || exit 1\nprintf 'GET / HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n' >&3\ncat <&3 >/dev/null\n"
+    let ran = process.run(["bash", "-c", script], process.ProcessOptions()) catch problem
+        return false
+    ran.exit-code == 0
+
+word _stop-pid(pid: String) -> Unit
+    if pid != ""
+        let _out = test-support.sh(["kill", "-9", pid]) catch problem
+            ""
+    pass
 
 word test-field-and-zhex()
     check.true(test-support.zhex() != "")
@@ -15,3 +30,46 @@ word test-copy-modules()
     check.true(file.exists(root + "/task.zhex"))
     check.true(file.exists(root + "/test-support.zhex"))
     check.false(file.exists(root + "/task.test.zhex"))
+
+## The chat server ends when the program that started it is killed.
+word test-server-ends-when-its-program-is-killed()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    file.write(file.read(test-support.repo() try + "/test-support.zhex") try, root + "/test-support.zhex") try
+    file.write(_holder, root + "/holder.zhex") try
+    let ready = root + "/ready"
+    let helper-pidfile = root + "/holder.pid"
+    let wrapper = "echo $$ > " + helper-pidfile + "; exec \"$@\""
+    let argv: List<String> = ["sh", "-c", wrapper, "sh", test-support.zhex(), "run", root + "/holder.zhex", root, ready]
+    let no-env: Map<String, String> = {}
+    let child = proc.spawn(argv, ".", true, no-env, "inherit") try
+    defer proc.kill(child)
+    let address = test-support.wait-file(ready, 5000) catch problem
+        return err(problem)
+    let helper-pid = test-support.wait-file(helper-pidfile, 3000) catch problem
+        return err(problem)
+    let server-pid = test-support.sh(["ps", "-o", "pid=", "--ppid", helper-pid]) try
+    let shown = text.to-int(server-pid) catch 0
+    check.true(shown > 1, "one server: " + server-pid)
+    let port = text.slice(address, text.length("http://127.0.0.1:"))
+    defer _stop-pid(server-pid)
+    check.true(_port-open(port), "the server listens while its program runs")
+    test-support.pause(300)
+    check.true(_port-open(port), "the server stays while its program runs")
+    proc.kill(child)
+    let _code = proc.wait(child, 1000) catch -1
+    let started = instant.now()
+    var ended = false
+    while duration.to-milliseconds(duration.between(started, instant.now())) < 4000
+        if not _port-open(port)
+            ended = true
+            break
+        test-support.pause(50)
+    check.true(ended, "the server ended after the program that started it was killed")
+
+## A stopped server frees its name for the next one.
+word test-server-starts-again()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    test-support.stop(test-support.start(root, "same") try)
+    test-support.stop(test-support.start(root, "same") try)
