@@ -326,6 +326,9 @@ word _ticket(turn: acp.Turn, path: String, words: String) -> String
     file.write(words, path + "." + n) try
     file.write("x", path + ".taken", true) try
     let order = orders[n]
+    if order == "try-noted"
+        file.write("finding\nexpected: it starts\nhappened: it does not\nsure: seen\ncommands:\n- exit 1: false\n\n", "home/findings.txt", true) try
+        return "refused"
     if order == "try-refused"
         ask(turn)
         return "refused"

@@ -1558,6 +1558,21 @@ word test-try-second-chance()
     let failed = _try(third, ["try", "493"]) try
     check.true(text.contains(failed.stderr, "refused 3 times"), failed.stderr)
 
+## A try that ends before the trier is done gives what it had written down.
+word test-try-ends-early()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    _trier-on(root, "try-noted\n") try
+    _call(root, ["tell", "493"]) try
+    _call(root, ["run"]) try
+    _call(root, ["try", "493"]) try
+    let shown = _call(root, ["show", "493"]) try
+    check.true(text.contains(shown, "try:\nended early: "), shown)
+    check.true(text.contains(shown, "1. expected: it starts"), shown)
+    let sent = _call(root, ["change", "493", "--", "--findings"]) try
+    check.true(text.contains(sent, "round 2"), sent)
+
 ## Killed in the middle of an automatic try, the next run goes on at the try
 ## and repeats no build; the findings are there when it waits.
 word test-try-interrupted()
