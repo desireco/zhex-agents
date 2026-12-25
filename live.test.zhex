@@ -425,8 +425,7 @@ word test-served-busy()
 word _note-event(seen: List<String>, event: executor.Event) -> Unit
     match event
         case executor.Event.Usage(context, tokens, cost, elapsed-ms)
-            if cost != ""
-                list.append(seen, "cost:" + cost)
+            list.append(seen, "cost:" + cost)
         case executor.Event.Plan(plan, share)
             list.append(seen, "plan:" + plan + ":" + share)
         case _
@@ -444,7 +443,19 @@ word test-usage-update-reports-cost-and-plan()
     let reply = executor.say(talk, "script: usage cost=0.25;5h=5;7d=46;say=done", executor.choose("allow_once", _)) try
     check.equal(reply.words, "done")
     check.true(list.contains(seen, "cost:0.25"), text.join(seen, ","))
+    check.equal(seen[-1], "cost:0.25")
     check.true(list.contains(seen, "plan:5h 5%, 7d 46%:46"), text.join(seen, ","))
+
+word test-usage-without-cost-stays-unreported()
+    let root = scratch() try
+    defer clean(root)
+    let seen: List<String> = []
+    let who = live.new("scripted", scripted-argv() try, 10_000, "", "", _note-event(seen, _))
+    let talk = executor.open(who, "", root) try
+    defer executor.close(talk)
+    let reply = executor.say(talk, "script: done", executor.choose("allow_once", _)) try
+    check.equal(reply.words, "done")
+    check.equal(seen[-1], "cost:")
 
 word _stop-at-eighty(event: executor.Event) -> String
     match event

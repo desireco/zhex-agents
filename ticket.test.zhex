@@ -48,7 +48,7 @@ word _setup(root: String, build: String, reviews: String, rounds: Int = 3) -> Un
     file.write(json.encode({"title": "Fix $(touch bad)", "body": "---\nstatus: blocked\n---\n## Done when\n- touch bad"}) try, root + "/issue") try
 
 word _env(root: String) -> Map<String, String>
-    {"PROJECT": root + "/project.md", "ZHEX_GH": root + "/fake"}
+    {"HOME": root + "/home", "PROJECT": root + "/project.md", "ZHEX_GH": root + "/fake"}
 
 word _command(root: String) -> List<String>
     [_zhex(), "run", _sh(["pwd"]) try + "/ticket.zhex", "-home", root + "/home"]
@@ -846,7 +846,7 @@ word test-done-empties-cache()
     _call(root, ["tell", "491"]) try
     _call(root, ["run"]) try
     check.equal((_items(root) try)[0].status, "waiting")
-    let session = root + "/zhex-sessions/s-491"
+    let session = root + "/home/.zhex-agents/zhex-sessions/s-491"
     file.make-folder(session + "/context", true) try
     file.write("turns", session + "/context/transcript.json") try
     file.write("cost", session + "/meter.json") try
@@ -890,6 +890,26 @@ word test-review-copy()
     check.equal((_items(root) try)[0].status, "done")
     check.false(file.exists(copy))
 
+## Without a home folder nothing counts as a session, so nothing is emptied.
+word test-clean-without-home()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    _call(root, ["tell", "606"]) try
+    _call(root, ["run"]) try
+    _call(root, ["approve", "606"]) try
+    let mine = root + "/mine"
+    file.make-folder(mine + "/context", true) try
+    file.make-folder(mine + "/tmp", true) try
+    file.write("turns", mine + "/context/transcript.json") try
+    file.write("cost", mine + "/meter.json") try
+    file.write("keep me", mine + "/tmp/file") try
+    _name-session(root, 1, mine) try
+    let vars = map.put(_env(root), "HOME", "")
+    let ran = process.run(list.append-all(_command(root) try, ["clean", "--", "--yes"]), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 8000)) try
+    check.true(text.contains(ran.stderr, "HOME"), ran.stderr)
+    check.equal(file.read(mine + "/tmp/file") try, "keep me")
+
 ## clean lists what finished work holds, with sizes, and removes it only
 ## with --yes.
 word test-clean()
@@ -922,7 +942,7 @@ word test-clean()
     file.write("keep me", out + "/cache/blob") try
     file.make-folder(out + "/precious", true) try
     file.write("keep me", out + "/precious/file") try
-    let own = root + "/zhex-sessions/s-601"
+    let own = root + "/home/.zhex-agents/zhex-sessions/s-601"
     file.make-folder(own + "/context", true) try
     file.write("turns", own + "/context/transcript.json") try
     file.write("cost", own + "/meter.json") try
@@ -930,13 +950,13 @@ word test-clean()
     file.write("object", own + "/tmp/cache/blob") try
     _name-session(root, 1, own) try
     file.write("---\nstatus: review\nsession: ses_abc123\n---\n\nx\n", root + "/home/jobs/1-review.md") try
-    let linked = root + "/zhex-sessions/s-603"
+    let linked = root + "/home/.zhex-agents/zhex-sessions/s-603"
     file.make-folder(linked + "/context", true) try
     file.write("turns", linked + "/context/transcript.json") try
     file.write("cost", linked + "/meter.json") try
     _name-session(root, 3, linked) try
     _sh(["ln", "-s", out + "/cache", linked + "/tmp"]) try
-    let fake = root + "/zhex-sessions/s-604"
+    let fake = root + "/home/.zhex-agents/zhex-sessions/s-604"
     file.make-folder(fake, true) try
     file.write("keep me", fake + "/file") try
     _name-session(root, 4, fake) try
@@ -986,7 +1006,7 @@ word test-clean-links()
     let out = root + "/outside"
     file.make-folder(out + "/big", true) try
     file.write(text.repeat("x", 2_000_000), out + "/big/blob") try
-    let session = root + "/zhex-sessions/s-495"
+    let session = root + "/home/.zhex-agents/zhex-sessions/s-495"
     file.make-folder(session + "/context", true) try
     file.write("turns", session + "/context/transcript.json") try
     file.write("cost", session + "/meter.json") try

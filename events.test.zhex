@@ -186,7 +186,7 @@ word test-harness-emits-text-commands-and-usage()
         retry-ms: 1)
     let settings = harness.Settings(sessions: root + "/sessions", confine: true, events: sink)
     let who = harness.new(config, settings)
-    let talk = executor.open(who, root + "/session", work) try
+    let talk = executor.open(who, root + "/sessions/session", work) try
     defer executor.close(talk)
     check.equal((executor.say(talk, "go", no(_)) try).words, "finished")
     check.true(_has-prefix(seen, "start:echo hello"), "a command started")

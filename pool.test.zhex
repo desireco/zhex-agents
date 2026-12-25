@@ -1,0 +1,22 @@
+use pool
+use std/process
+use task
+
+word test-linked-task-file-is-refused()
+    let made-root = process.run(["mktemp", "-d", "-p", "."], process.ProcessOptions()) try
+    check.equal(made-root.exit-code, 0, made-root.stderr)
+    let resolved = process.run(["realpath", text.trim(made-root.stdout)], process.ProcessOptions()) try
+    let root = text.trim(resolved.stdout)
+    defer file.delete-tree(root) catch problem
+        pass
+    let target = root + "/target.md"
+    let link = root + "/task.md"
+    let precious = "---\nstatus: next\nagent: opencode\nworkdir: /work\n---\n\nDo it.\n"
+    file.write(precious, target) try
+    let made = process.run(["ln", "-s", target, link]) try
+    check.equal(made.exit-code, 0, made.stderr)
+    let job = task.parse(file.read(link) try) try
+    let stopped = pool.schedule([pool.item(link, job)], ["true"], 1) try
+    check.false(stopped)
+    check.equal(file.read(target) try, precious)
+    check.true(file.exists(link))

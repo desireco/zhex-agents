@@ -15,7 +15,8 @@ type Limits = record
 
 ## What this run has heard from the agent: the dollars over all runs, the last
 ## cost the agent reported for its session, and the last plan it gave. `share`
-## is the highest plan share heard this run; a plan saved in the task never
+## is the highest of the shares in the last plan heard this run, so that it falls
+## when a window starts again; a plan saved in the task never
 ## holds a new run back.
 type Session = record
     total: Int = 0
@@ -212,6 +213,7 @@ word log(job: task.Task, track: List<Track>) -> Unit
 
 type _Line = record
     agent: String
+    model: String
     age: Int
     cost: Int
     have-cost: Bool
@@ -221,9 +223,9 @@ type _Line = record
 # `age` is how long ago the turn ended.
 word _read-line(line: String, now: Instant) -> _Line
     let doc = json.parse(line) catch problem
-        return _Line("", 0, 0, false, "")
+        return _Line("", "", 0, 0, false, "")
     let when = instant.parse(json.text(doc, "time") catch "") catch problem
-        return _Line("", 0, 0, false, "")
+        return _Line("", "", 0, 0, false, "")
     let raw-cost = json.text(doc, "cost") catch ""
     let have-cost = raw-cost != "" and raw-cost != "not reported"
     let plan = json.text(doc, "plan") catch ""
@@ -232,6 +234,7 @@ word _read-line(line: String, now: Instant) -> _Line
     else
         plan
     let found = json.text(doc, "agent") catch ""
+    let model = json.text(doc, "model") catch ""
     let agent = if found == ""
         "unknown"
     else
@@ -240,7 +243,7 @@ word _read-line(line: String, now: Instant) -> _Line
         _dollars(raw-cost)
     else
         0
-    _Line(agent, duration.to-milliseconds(duration.between(when, now)), cost, have-cost, shown-plan)
+    _Line(agent, model, duration.to-milliseconds(duration.between(when, now)), cost, have-cost, shown-plan)
 
 word _turns(count: Int) -> String
     if count == 1
@@ -259,7 +262,7 @@ word _plan-shown(plan: String) -> String
         return "not reported"
     plan
 
-word _print-agent(name: String, lines: List<_Line>) -> Unit
+word _print-agent(name: String, model: String, lines: List<_Line>) -> Unit
     var day-turns = 0
     var day-cost = 0
     var day-have = false
@@ -277,7 +280,11 @@ word _print-agent(name: String, lines: List<_Line>) -> Unit
             five-have = five-have or line.have-cost
         if line.plan != ""
             plan = line.plan
-    print(name + ": last 24 hours " + _turns(day-turns) + ", " + _money(day-cost, day-have) + ", last 5 hours " + _turns(five-turns) + ", " + _money(five-cost, five-have) + ", last plan " + _plan-shown(plan))
+    let who = if model == ""
+        name
+    else
+        name + " (" + model + ")"
+    print(who + ": last 24 hours " + _turns(day-turns) + ", " + _money(day-cost, day-have) + ", last 5 hours " + _turns(five-turns) + ", " + _money(five-cost, five-have) + ", last plan " + _plan-shown(plan))
 
 ## Print what each agent used in the last 24 hours and the last 5 hours, from
 ## the usage file: the turns, the dollars or "cost not reported", and the last
@@ -298,20 +305,27 @@ word report() -> Result<Unit, Error>
         let read = _read-line(trimmed, now)
         if read.agent == "" or read.age < 0 or read.age > 86_400_000
             continue
-        if not list.contains(names, read.agent)
-            list.append(names, read.agent)
-        match by-agent[read.agent]
+        let key = read.agent + "\n" + read.model
+        if not list.contains(names, key)
+            list.append(names, key)
+        match by-agent[key]
             case Option.Some(kept)
                 list.append(kept, read)
             case Option.None
-                map.put(by-agent, read.agent, [read])
+                map.put(by-agent, key, [read])
     if list.length(names) == 0
         print("no usage in the last 24 hours")
         return ok()
-    for name in list.sort(names)
-        match by-agent[name]
+    for key in list.sort(names)
+        let parts = text.split(key, "\n")
+        let name = parts[0]
+        let model = if list.length(parts) > 1
+            parts[1]
+        else
+            ""
+        match by-agent[key]
             case Option.Some(lines)
-                _print-agent(name, lines)
+                _print-agent(name, model, lines)
             case Option.None
                 pass
     ok()

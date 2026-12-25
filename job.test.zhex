@@ -131,7 +131,7 @@ word test-invalid()
     check.equal(_rejected(context, [job.Job("bad", "build\n## Done when\n- false", ["true"], root)], 1), "job-invalid")
     check.false(file.exists(root + "/jobs/1-code.md"))
 
-## A runner that cannot start names the command. A later run can still take the job.
+## An agent that cannot start names its command. A later run can still take the job.
 word test-runner()
     let root = _sh(["mktemp", "-d"]) try
     defer _clean(root)
@@ -142,7 +142,7 @@ word test-runner()
     let end = (job.run-all(context, item, [work], 1) try)[0]
     check.equal(end.status, "building")
     check.true(text.contains(end.reason, root + "/missing"), end.reason)
-    check.true(text.contains(end.reason, "context.runner"), end.reason)
+    check.true(text.contains(end.reason, "agent command"), end.reason)
     check.equal((job.run(_context(root), item, work) try).status, "review")
 
 ## Empty checks use the task defaults. Mixed results keep their input positions.
@@ -337,3 +337,17 @@ word test-relative-workdir()
     check.equal((_saved(root + "/jobs/1-build.md") try).workdir, root + "/one")
     check.equal(_sh(argv, root + "/one") try, "review")
     check.equal(file.read(root + "/one/taken") try, "x")
+
+word test-pool-refuses-linked-task-log()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _trees(root, ["work"]) try
+    file.make-folder(root + "/jobs", true) try
+    let precious = root + "/precious"
+    file.write("keep", precious) try
+    _sh(["ln", "-s", precious, root + "/jobs/1-link.md.log"]) try
+    let work = job.Job("link", "script: done", ["true"], root + "/work", _worker() try)
+    let ends = job.run-all(_context(root), agent.Item(1, "release"), [work], 1) try
+    check.equal(list.length(ends), 1)
+    check.equal(file.read(precious) try, "keep")
+    check.true(text.contains(ends[0].reason, "agent"), ends[0].reason)

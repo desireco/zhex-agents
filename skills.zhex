@@ -44,10 +44,13 @@ word read(root: String, name: String) -> Skill
         return err(_invalid())
     let folder = file.join(root, name)
     let path = file.join(folder, "SKILL.md")
-    let parts = task.split(file.read(path) try) try
+    let raw = file.read(path) catch problem
+        return err(error.new("skill-invalid", path + ": " + error.message(problem)))
+    let parts = task.split(raw) catch problem
+        return err(error.new("skill-invalid", path + ": " + error.message(problem)))
     let description = _description(parts)
     if _field(parts, "name") != name or text.trim(description) == "" or text.length(description) > 1024 or parts.body == ""
-        return err(_invalid())
+        return err(error.new("skill-invalid", path + ": invalid SKILL.md"))
     Skill(folder, name, description, parts.body)
 
 ## Give the executor a directory of skills without their bodies.

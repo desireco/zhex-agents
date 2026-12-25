@@ -29,6 +29,17 @@ word test-only-named-lines-change()
     let expected = text.replace(text.replace(sample, "status: next", "status: building"), "workdir: /w\n", "workdir: /w\nsession: s1\n")
     check.equal(after, expected)
 
+word test-replace-if-keeps-an-owner-change()
+    let path = "task-replace-if.test"
+    defer file.delete(path) catch problem
+        pass
+    file.write("owner version", path) try
+    var code = ""
+    let _saved = task.replace-file(path, "runner update", "runner version") catch problem
+        code = error.code(problem)
+    check.equal(code, "file-changed")
+    check.equal(file.read(path) try, "owner version")
+
 word test-quoted-values-come-back()
     let reason = "a: \"b\"\n--- c\\d"
     let after = task.with-fields(sample, {"session": task.quoted(reason) try}) try
@@ -167,7 +178,7 @@ word test-cost-and-plan-fields()
     check.equal(job.cost, "0.25")
     check.equal(job.plan, "5h 5%, 7d 46%")
     check.equal(task.unknown-fields(filled) try, [])
-    task.check-ready(job) try
+    check-fails(filled, "max-plan is not available for agent zhex")
 
 word test-max-plan-is-checked()
     let good = "---\nstatus: next\nagent: claude\nmax-plan: 80\nworkdir: /w\n---\n\nDo it.\n"
@@ -177,4 +188,4 @@ word test-max-plan-is-checked()
     check-fails("---\nstatus: next\nagent: claude\nmax-plan: lots\nworkdir: /w\n---\n\nDo it.\n", "max-plan")
     check-fails("---\nstatus: next\nagent: codex\nmax-plan: 80\nworkdir: /w\n---\n\nDo it.\n", "codex")
     let zhex-plan = text.replace(_zhex, "confine: off\n", "confine: off\nmax-plan: 80\n")
-    task.check-ready(task.parse(zhex-plan) try) try
+    check-fails(zhex-plan, "max-plan is not available for agent zhex")

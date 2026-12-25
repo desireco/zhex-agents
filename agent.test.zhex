@@ -275,6 +275,28 @@ word test-old-state()
     check.equal(after.items[0].result, "filed")
     check.true(text.index-of(heard[0], "blue") >= 0)
 
+word test-damaged-state-names-its-file()
+    let root = _scratch() try
+    defer _clean(root)
+    let path = root + "/state.json"
+    file.write("not json", path) try
+    var message = ""
+    agent.command(agent.Agent(name: "a", executor: _who()), root, ["status"]) catch problem
+        message = error.message(problem)
+    check.true(text.index-of(message, path) >= 0, message)
+
+word test-bad-skill-names-its-skill-file()
+    let root = _scratch() try
+    defer _clean(root)
+    let path = root + "/bad/SKILL.md"
+    file.make-folder(root + "/bad", true) try
+    file.write("---\nname: bad\ndescription: broken\n---\n", path) try
+    var message = ""
+    skills.read(root, "bad") catch problem
+        message = error.message(problem)
+        skills.Skill(root, "bad", "", "")
+    check.true(text.index-of(message, path) >= 0, message)
+
 ## Only trailing directives take effect. Forgetting the last note clears the list.
 word test-memory()
     let root = _scratch() try

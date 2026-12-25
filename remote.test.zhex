@@ -239,6 +239,9 @@ word test-a-task-on-a-machine-goes-to-review()
     check.equal(field(path, "reply"), "\"done\"")
     check.equal(field(path, "cost"), "0.250000000")
     check.equal(field(path, "plan"), "5h 5%, 7d 46%")
+    let saved-task = file.read(path) try
+    check.true(text.contains(saved-task, "dirty:"), saved-task)
+    check.true(text.contains(saved-task, "check-files:"), saved-task)
     let files = [name for name in file.list(remote-home + "/.zhex-agents/remote") try if text.ends-with(name, ".md")]
     check.equal(list.length(files), 1)
     let copy = remote-home + "/.zhex-agents/remote/" + files[0]

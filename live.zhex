@@ -16,6 +16,7 @@ type _Watch = record
     titles: Map<String, String>
     decide: (executor.Event) -> String
     stopped: List<String>
+    last-cost: List<String>
 
 type _Plan = record
     text: String
@@ -47,7 +48,7 @@ word _open(command: List<String>, timeout-ms: Int, model: String, thinking: Stri
 
 word _say(client: acp.Client, session: String, timeout-ms: Int, events: (executor.Event) -> Unit, stop: (executor.Event) -> String, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
     let titles: Map<String, String> = {}
-    let watch = _Watch(client, instant.now(), timeout-ms, buffer.new(), [], events, titles, stop, [""])
+    let watch = _Watch(client, instant.now(), timeout-ms, buffer.new(), [], events, titles, stop, [""], [""])
     let on-update = _on-update(watch, _)
     let on-permission = _on-permission(watch, answer, _)
     let refuse = acp.reject-reverse(_)
@@ -63,7 +64,7 @@ word _say(client: acp.Client, session: String, timeout-ms: Int, events: (executo
         return err(error.new("turn-failed", "the turn ended with \"" + result.stop-reason + "\""))
     let tokens = _tokens(result.usage)
     let elapsed = duration.to-milliseconds(duration.between(watch.started, instant.now()))
-    events(executor.Event.Usage(tokens, tokens, "", elapsed))
+    events(executor.Event.Usage(tokens, tokens, watch.last-cost[0], elapsed))
     ok(executor.Reply(_tidy(buffer.to-text(watch.reply) try), "done", tokens))
 
 word _close(client: acp.Client, reason: String) -> Unit
@@ -315,11 +316,14 @@ word _on-usage-update(watch: _Watch, update: acp.SessionUpdate, events: (executo
     let body = update.update
     let used = json.int(body, "used") catch 0
     let elapsed = duration.to-milliseconds(duration.between(watch.started, instant.now()))
-    let amount = match _cost-amount(body)
+    let reported = match _cost-amount(body)
         case Option.Some(shown)
             shown
         case Option.None
             ""
+    if reported != ""
+        watch.last-cost[0] = reported
+    let amount = watch.last-cost[0]
     let usage = executor.Event.Usage(used, used, amount, elapsed)
     events(usage)
     _stop-watch(watch, usage, update.session-id)

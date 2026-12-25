@@ -151,15 +151,24 @@ word _load(definition: Agent, home: String) -> State
         let fresh = init(State()) try
         _save(home, fresh) try
         return fresh
-    let raw = file.read(file.join(home, "state.json")) try
-    if json.int(json.parse(raw) try, "version") try == 1
-        return _upgrade(raw) try
+    let path = file.join(home, "state.json")
+    let raw = file.read(path) try
+    let parsed = json.parse(raw) catch problem
+        return err(error.new("state-invalid", path + ": " + error.message(problem)))
+    let version = json.int(parsed, "version") catch problem
+        return err(error.new("state-invalid", path + ": " + error.message(problem)))
+    if version == 1
+        let upgraded = _upgrade(raw) catch problem
+            return err(error.new("state-invalid", path + ": " + error.message(problem)))
+        return upgraded
     # List elements have no decoder defaults. Require every saved field.
     let none: List<State> = []
-    let states = json.decode("[" + raw + "]", none) try
+    let states = json.decode("[" + raw + "]", none) catch problem
+        return err(error.new("state-invalid", path + ": " + error.message(problem)))
     if list.length(states) != 1
-        return err(error.new("state-invalid", "expected one state"))
-    _validate(states[0]) try
+        return err(error.new("state-invalid", path + ": expected one state"))
+    _validate(states[0]) catch problem
+        return err(error.new("state-invalid", path + ": " + error.message(problem)))
     states[0]
 
 type _Old = record
@@ -290,7 +299,7 @@ word _limit(args: List<String>) -> Int
             return limit
     return err(error.new("usage", "run [--step-limit <positive number>]"))
 
-## Run one command under the home folder's lock.
+## Run one command under the home folder's lock; status reads without a lock.
 word command(definition: Agent, home: String, args: List<String>) -> Result<Unit, Error>
     if home == "" or list.length(args) == 0
         return err(error.new("usage", "expected init, tell, run or status"))

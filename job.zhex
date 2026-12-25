@@ -196,9 +196,8 @@ word _pooled(saved: task.Task, path: String, runner: List<String>) -> End
     let last = pool.last-line(path + ".log")
     if saved.status == "building" and last != "" and not text.starts-with(last, "process-spawn")
         return _end(saved, last)
-    let command = text.join(runner, " ")
-    let hint = "Check context.runner or RUNNER and the task settings."
-    _end(saved, "Runner \"" + command + "\" could not finish " + path + ". " + hint + " " + last)
+    let hint = "Check that the task's agent command is installed and can start."
+    _end(saved, "The agent for " + path + " could not start. " + hint + " " + last)
 
 ## Add findings to a finished task and continue it in its own session.
 word again(context: agent.Context, item: agent.Item, work: Job, words: String) -> End

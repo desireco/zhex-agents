@@ -3,6 +3,7 @@ use checkout
 use choose
 use executor
 use inbox
+use harness
 use job
 use known
 use project
@@ -134,7 +135,10 @@ word _changed-line(p: project.Project, item: agent.Item, at: _Progress) -> Strin
 word _read-state(home: String) -> agent.State
     if not file.exists(home + "/state.json")
         return agent.State()
-    json.decode(file.read(home + "/state.json") try, agent.State()) try
+    let path = home + "/state.json"
+    let raw = file.read(path) try
+    json.decode(raw, agent.State()) catch problem
+        return err(error.new("state-invalid", path + ": " + error.message(problem)))
 
 word _save-state(home: String, state: agent.State) -> Unit
     task.replace-file(home + "/state.json", json.encode(state) try) try
@@ -432,13 +436,16 @@ word _forget-result(ticket: String) -> Unit
     if file.exists(path)
         file.delete(path) try
 
-## The sessions folder of the zhex agent, beside the ticket home.
-word _sessions(home: String) -> String
-    file.join(file.directory-of(home), "zhex-sessions")
+## The sessions folder used by the harness.
+## Without one, nothing may be taken for a session, so this fails.
+word _sessions() -> String
+    project.absolute(harness.sessions-root(harness.Settings()) try) try
 
 ## True when path, resolved, is the folder itself or inside it, so a link
 ## that leads out is refused.
 word _inside(path: String, folder: String) -> Bool
+    if folder == "" or folder == "/"
+        return false
     let real = project.absolute(path) catch ""
     real != "" and (real == folder or text.starts-with(real, folder + "/"))
 
@@ -470,7 +477,7 @@ word _finish(home: String, item: agent.Item) -> Unit
             if session == "" or not text.starts-with(session, "/")
                 continue
             let real = project.absolute(session) try
-            if not _inside(real, _sessions(root))
+            if not _inside(real, _sessions() try)
                 continue
             if not file.exists(real + "/meter.json") or not file.exists(real + "/context/transcript.json")
                 continue
@@ -600,7 +607,7 @@ word _clean-command(p: project.Project, home: String, args: List<String>) -> Uni
                 if not text.starts-with(session, "/")
                     continue
                 let real = project.absolute(session) try
-                if not _inside(real, _sessions(root)) or not file.exists(real + "/meter.json") or not file.exists(real + "/context/transcript.json")
+                if not _inside(real, _sessions() try) or not file.exists(real + "/meter.json") or not file.exists(real + "/context/transcript.json")
                     list.append(others, session + " (not ours)")
                     continue
                 let cache = real + "/tmp"

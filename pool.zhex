@@ -2,6 +2,7 @@
 # keep same-worktree tasks apart, and collect their status at the end.
 
 use task
+use std/process
 
 ## One task file chosen for a run, with its worktree top folder.
 type Item = record
@@ -105,6 +106,14 @@ word select(folder: String) -> List<Item>
 
 word _start(item: Item, runner: List<String>) -> Proc
     let log = item.path + ".log"
+    let task-link = process.run(["test", "-L", item.path]) catch problem
+        return err(problem)
+    if task-link.exit-code == 0
+        return err(error.new("pool-link", item.path + " is a link; refusing to run it"))
+    let log-link = process.run(["test", "-L", log]) catch problem
+        return err(problem)
+    if log-link.exit-code == 0
+        return err(error.new("pool-link", log + " is a link; refusing to write it"))
     file.write("", log) try
     let argv: List<String> = []
     for part in runner
@@ -114,6 +123,11 @@ word _start(item: Item, runner: List<String>) -> Proc
     proc.spawn(argv, ".", true, no-env, "file:" + log) try
 
 word _append(path: String, content: String) -> Unit
+    let linked = process.run(["test", "-L", path]) catch problem
+        console.err(error.message(problem))
+        return
+    if linked.exit-code == 0
+        return
     file.write(content, path, true) catch problem
         console.err("note: " + path + ": " + error.message(problem))
 
@@ -178,6 +192,10 @@ word _show-end(item: Item, show: Bool) -> Unit
 
 ## The last line of a runner log, or empty if it printed nothing.
 word last-line(path: String) -> String
+    let linked = process.run(["test", "-L", path]) catch problem
+        return ""
+    if linked.exit-code == 0
+        return ""
     let contents = file.read(path) catch ""
     let clean = text.trim(text.replace(contents, "\r", ""))
     if clean == ""

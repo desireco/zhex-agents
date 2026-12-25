@@ -268,24 +268,40 @@ word _finish(path: String, outcome: Outcome, on-write: (String) -> Unit) -> Outc
 # Change the runner's lines in the file as it is now. An owner who moved the
 # task out of building has taken it back, and then nothing is written.
 word _write(path: String, changes: Map<String, String>, on-write: (String) -> Unit) -> Result<Unit, Error>
-    let contents = file.read(path) try
-    let now = task.parse(contents) try
-    if now.status != "building"
-        return err(error.new("taken-back", "the task was changed to \"" + now.status + "\" during the run; nothing more was written"))
-    task.replace-file(path, task.with-fields(contents, changes) try) try
-    on-write(path)
-    ok()
+    var tries = 0
+    while tries < 20
+        tries = tries + 1
+        let contents = file.read(path) try
+        let now = task.parse(contents) try
+        if now.status != "building"
+            return err(error.new("taken-back", "the task was changed to \"" + now.status + "\" during the run; nothing more was written"))
+        let updated = task.with-fields(contents, changes) try
+        let saved = task.replace-file(path, updated, contents) catch problem
+            if error.code(problem) == "file-changed"
+                continue
+            return err(problem)
+        on-write(path)
+        return ok()
+    return err(error.new("taken-back", "the task kept changing during the run; nothing more was written"))
 
 # Claim a task only while it still has the status the run started with. The
 # claim and the session are written together after the session opens.
 word _claim(path: String, expected: String, changes: Map<String, String>, on-write: (String) -> Unit) -> Result<Unit, Error>
-    let contents = file.read(path) try
-    let now = task.parse(contents) try
-    if now.status != expected
-        return err(error.new("taken-back", "the task was changed to \"" + now.status + "\" during the run; nothing more was written"))
-    task.replace-file(path, task.with-fields(contents, changes) try) try
-    on-write(path)
-    ok()
+    var tries = 0
+    while tries < 20
+        tries = tries + 1
+        let contents = file.read(path) try
+        let now = task.parse(contents) try
+        if now.status != expected
+            return err(error.new("taken-back", "the task was changed to \"" + now.status + "\" during the run; nothing more was written"))
+        let updated = task.with-fields(contents, changes) try
+        let saved = task.replace-file(path, updated, contents) catch problem
+            if error.code(problem) == "file-changed"
+                continue
+            return err(problem)
+        on-write(path)
+        return ok()
+    return err(error.new("taken-back", "the task kept changing during the run; nothing more was written"))
 
 ## What the last line of a reply reports. Only that line counts: an agent may
 ## write "done" and then find that it was wrong.

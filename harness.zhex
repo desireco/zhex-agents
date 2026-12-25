@@ -61,7 +61,7 @@ word new(setup: endpoint.Setup, settings: Settings) -> executor.Executor
 
 word _open(setup: endpoint.Setup, settings: Settings, session: String, folder: String) -> Result<executor.Talk, Error>
     if settings.confine and not sandbox.available()
-        return err(error.new("not-confined", "bwrap is needed to confine commands; install bubblewrap or set confine to false"))
+        return err(error.new("not-confined", "bwrap is needed to confine commands; install bubblewrap or set confine: off in the task"))
     let home = _session-folder(setup, settings, session) try
     _prepare(home) try
     let transcript = _transcript-path(home)
@@ -91,7 +91,18 @@ word _open(setup: endpoint.Setup, settings: Settings, session: String, folder: S
 
 word _session-folder(setup: endpoint.Setup, settings: Settings, session: String) -> String
     if session != ""
-        return session
+        let root = _sessions-root(setup, settings) try
+        let made = process.run(["realpath", "-m", "--", root], process.ProcessOptions()) try
+        if made.exit-code != 0
+            return err(error.new("harness", "cannot resolve sessions folder " + root))
+        let checked = process.run(["realpath", "-m", "--", session], process.ProcessOptions()) try
+        if checked.exit-code != 0
+            return err(error.new("harness", "cannot resolve session " + session))
+        let real-root = text.trim(made.stdout)
+        let real-session = text.trim(checked.stdout)
+        if not text.starts-with(real-session, real-root + "/")
+            return err(error.new("harness", "session " + session + " is outside the sessions folder " + real-root))
+        return real-session
     let root = _sessions-root(setup, settings) try
     file.make-folder(root, true) catch problem
         return err(error.new("harness", "cannot make the session folder: " + error.message(problem)))
@@ -111,6 +122,10 @@ word _sessions-root(setup: endpoint.Setup, settings: Settings) -> String
         case Option.None
             pass
     return err(error.new("harness", "set HOME or settings.sessions"))
+
+## The folder that holds zhex sessions for these settings.
+word sessions-root(settings: Settings) -> Result<String, Error>
+    ok(_sessions-root(endpoint.Setup(name: "", address: "", model: "", key-name: "", folder: ""), settings) try)
 
 word _prepare(home: String) -> Result<Unit, Error>
     file.make-folder(home, true) try
@@ -212,14 +227,18 @@ word _repair(messages: List<endpoint.Message>) -> List<endpoint.Message>
             list.append(messages, endpoint.Message(role: "tool", content: "[no result: the program stopped]", tool-call-id: call.id))
     messages
 
-word _load-meter(home: String) -> _Meter
+word _load-meter(home: String) -> Result<_Meter, Error>
     let path = file.join(home, "meter.json")
     if not file.exists(path)
-        return _Meter()
+        return ok(_Meter())
     let raw = file.read(path) catch ""
     if raw == ""
-        return _Meter()
-    json.decode(raw, _Meter()) catch _Meter()
+        return err(error.new("meter-invalid", path + " is empty or unreadable; it counts what this session used, so restore it, or delete it to count from 0 again"))
+    let meter = json.decode(raw, _Meter()) catch problem
+        return err(error.new("meter-invalid", path + " is damaged; it counts what this session used, so restore it, or delete it to count from 0 again: " + error.message(problem)))
+    if meter.turn < 0 or meter.tokens < 0 or meter.cost < 0 or meter.elapsed-ms < 0
+        return err(error.new("meter-invalid", path + " has invalid totals; it counts what this session used, so restore it, or delete it to count from 0 again"))
+    ok(meter)
 
 word _over-limit(settings: Settings, meter: _Meter) -> String
     if settings.turns > 0 and meter.turn >= settings.turns
@@ -310,7 +329,7 @@ word _say(kept: List<endpoint.Setup>, settings: Settings, home: String, work: St
     _save-transcript(home, messages) try
     _save-last-good(home, messages) try
     var state = _Edit(messages, file.read(transcript) catch "", false)
-    var meter = _load-meter(home)
+    var meter = _load-meter(home) try
     let started = instant.now()
     let base-ms = meter.elapsed-ms
     let tools = _tools(work)
@@ -412,7 +431,7 @@ word _run-tool(call: executor.ToolCall, setup: endpoint.Setup, settings: Setting
     let output-path = file.join(home, "outputs/t" + turn + "_c" + index + ".txt")
     let events = settings.events
     let argv = _argv(settings, home, work, command)
-    let environment = _environment(setup, settings)
+    let environment = _environment(setup, settings, home)
     let options = process.ProcessOptions(
         workdir: work,
         timeout-ms: timeout * 1000,
@@ -471,8 +490,12 @@ word _argv(settings: Settings, home: String, work: String, command: String) -> L
         hidden: settings.hidden)
     sandbox.argv(box, ["bash", "-c", command])
 
-word _environment(setup: endpoint.Setup, settings: Settings) -> Map<String, String>
-    sandbox.environment(setup.key-name, settings.keep-env, "")
+word _environment(setup: endpoint.Setup, settings: Settings, home: String) -> Map<String, String>
+    let cache = if settings.confine
+        ""
+    else
+        file.join(file.join(file.join(home, "tmp"), ".cache"), "go-build")
+    sandbox.environment(setup.key-name, settings.keep-env, cache)
 
 word _digits-only(shown: String) -> String
     var out = ""

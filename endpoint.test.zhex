@@ -301,6 +301,17 @@ word test-run-tokens-limit-all-conversations()
     executor.close(third)
     check.equal(request-count(srv) try, 2)
 
+word test-zero-run-tokens-has-no-limit()
+    let root = scratch() try
+    defer clean(root)
+    let srv = start(root, "ok", "zero") try
+    defer stop(srv.child)
+    let config = setup(srv.address, root, "test-model", "", 2000, 64, 0, 1, "test-endpoint", 0)
+    let talk = executor.open(endpoint.new(config), "", "") try
+    defer executor.close(talk)
+    check.equal((executor.say(talk, "first", no(_)) try).words, "Hello")
+    check.equal((executor.say(talk, "second", no(_)) try).words, "Hello")
+
 word test-max-tokens-zero-is-omitted()
     let root = scratch() try
     defer clean(root)

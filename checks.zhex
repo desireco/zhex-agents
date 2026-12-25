@@ -7,7 +7,7 @@ use std/process
 ## What running the conditions gave. `passed` is true when all of them passed.
 ## `fault` names a command that could not run at all. `failed` says what went
 ## wrong, and `output` is the end of what that command printed. `summary` has
-## one line for each condition that ran.
+## one line for each condition that ran, including its result.
 type Verdict = record
     passed: Bool
     fault: String

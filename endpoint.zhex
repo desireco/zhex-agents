@@ -13,7 +13,7 @@ use std/sse
 ## session. `timeout-ms` is the limit for one turn. `max-tokens` is the most
 ## tokens one reply may use, 0 to leave the field out. `run-tokens` is the most
 ## tokens all turns of one executor value may use together, over all its
-## conversations. `retries` and `retry-ms` bound how a busy service is tried
+## conversations; 0 is no limit. `retries` and `retry-ms` bound how a busy service is tried
 ## again. `thinking` is sent as the reasoning effort when it is not empty.
 ## `events` receives text as it arrives.
 type Setup = record
@@ -150,7 +150,7 @@ word _new-id() -> String
 
 word _say(kept: List<Setup>, used: List<Int>, path: String, messages: List<Message>, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
     let setup = kept[0]
-    if used[0] >= setup.run-tokens
+    if setup.run-tokens > 0 and used[0] >= setup.run-tokens
         return err(error.new("limit-reached", "the executor has used " + used[0] + " of its " + setup.run-tokens + " run tokens"))
     let next: List<Message> = [message for message in messages]
     list.append(next, Message(role: "user", content: words))
