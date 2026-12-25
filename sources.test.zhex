@@ -1,0 +1,221 @@
+use std/process
+use test-support
+use sources
+use usage
+
+word test-parse()
+    let source = sources.parse("luna", "---\nagent: codex\nmodel: gpt-6-luna\nthinking: medium\nlimit-5h: empty\nlimit-week: 80%\n---\nNeeds a detailed plan.") try
+    check.equal(source.name, "luna")
+    check.equal(source.agent, "codex")
+    check.equal(source.model, "gpt-6-luna")
+    check.equal(source.thinking, "medium")
+    check.equal(source.about, "Needs a detailed plan.")
+    check.equal(source.limits["week"], Option.Some(sources.Limit.Share(80)))
+
+word test-parse-refused()
+    for entry in ["limit-5h: 0", "limit-day: 101", "limit-week: 20 dollar", "mystery: yes"]
+        let bad = sources.parse("luna", "---\nagent: codex\n" + entry + "\n---\n") catch problem
+            check.true(text.contains(error.message(problem), text.slice(entry, 0, text.index-of(entry, ":"))))
+            continue
+        check.equal(bad.name, "")
+    let missing = sources.parse("luna", "---\nmodel: test\n---\n") catch problem
+        check.true(text.contains(error.message(problem), "agent"))
+        return
+    check.equal(missing.name, "")
+
+word test-empty-limit()
+    let source = sources.parse("local", "---\nagent: codex\nlimit-5h: empty\n---\n") try
+    check.equal(source.limits["5h"], Option.Some(sources.Limit.Empty))
+
+word test-all-empty-missing()
+    check.equal(list.length(sources.names("/source-folder-that-is-not-here") try), 0)
+
+word test-dollar-limit-counts-matching-source()
+    let source = sources.parse("nexus", "---\nagent: codex\nmodel: test-model\nlimit-day: 20 dollars\n---\n") try
+    let now = instant.parse("2026-12-25T12:00:00Z") try
+    let at = instant.parse("2026-12-25T11:00:00Z") try
+    let lines = [usage.Line(at, "codex", "test-model", Option.Some(5_500_000_000), "", "")]
+    let windows = sources.windows(source, lines, now)
+    check.equal(windows[1].used, "5.500000000")
+    check.equal(windows[1].percent, 27)
+
+word test-other-model-does-not-count()
+    let source = sources.parse("nexus", "---\nagent: codex\nmodel: test-model\nlimit-day: 20 dollars\n---\n") try
+    let now = instant.parse("2026-12-25T12:00:00Z") try
+    let at = instant.parse("2026-12-25T11:00:00Z") try
+    let lines = [usage.Line(at, "codex", "other-model", Option.Some(5_500_000_000), "", "")]
+    let windows = sources.windows(source, lines, now)
+    check.equal(windows[1].used, "0.000000000")
+    check.equal(sources.row(source, lines, now), "nexus  codex  day 0.00 of 20.00 dollars (0%)")
+
+word test-five-hour-window()
+    let source = sources.parse("nexus", "---\nagent: codex\nlimit-5h: 20 dollars\n---\n") try
+    let now = instant.parse("2026-12-25T12:00:00Z") try
+    let old = instant.parse("2026-12-25T06:59:59Z") try
+    let fresh = instant.parse("2026-12-25T07:00:00Z") try
+    let lines = [usage.Line(old, "codex", "", Option.Some(9_000_000_000), "", ""), usage.Line(fresh, "codex", "", Option.Some(1_000_000_000), "", "")]
+    let windows = sources.windows(source, lines, now)
+    check.equal(windows[0].used, "1.000000000")
+
+word test-turns-close()
+    let source = sources.parse("nexus", "---\nagent: codex\nlimit-turns-day: 2\n---\n") try
+    let now = instant.parse("2026-12-25T12:00:00Z") try
+    let at = instant.parse("2026-12-25T11:00:00Z") try
+    let lines = [usage.Line(at, "codex", "", Option.None, "", ""), usage.Line(at, "codex", "", Option.None, "", "")]
+    check.equal(sources.closed(source, lines, now), Option.Some("closed"))
+
+word test-share-limit-close()
+    let source = sources.parse("luna", "---\nagent: codex\nlimit-week: 80\n---\n") try
+    let now = instant.parse("2026-12-25T12:00:00Z") try
+    let at = instant.parse("2026-12-25T11:00:00Z") try
+    let lines = [usage.Line(at, "codex", "", Option.None, "7d 80%", "2026-12-30T16:55:00Z")]
+    check.equal(sources.closed(source, lines, now), Option.Some("closed until 2026-12-30 16:55 UTC"))
+
+word test-share-old-not-known()
+    let source = sources.parse("luna", "---\nagent: codex\nlimit-week: 80\n---\n") try
+    let now = instant.parse("2026-12-25T12:00:00Z") try
+    let at = instant.parse("2026-12-24T11:00:00Z") try
+    let lines = [usage.Line(at, "codex", "", Option.None, "7d 80%", "2026-12-24T10:00:00Z")]
+    let windows = sources.windows(source, lines, now)
+    check.equal(windows[2].known, false)
+
+word test-dollar-day-boundary()
+    let source = sources.parse("nexus", "---\nagent: codex\nlimit-day: 20 dollars\n---\n") try
+    let now = instant.parse("2026-12-25T12:00:00Z") try
+    let yesterday = instant.parse("2026-12-24T23:59:00Z") try
+    let today = instant.parse("2026-12-25T00:00:00Z") try
+    let lines = [usage.Line(yesterday, "codex", "", Option.Some(1_000_000_000), "", ""), usage.Line(today, "codex", "", Option.Some(2_500_000_000), "", "")]
+    let windows = sources.windows(source, lines, now)
+    check.equal(windows[1].used, "2.500000000")
+
+word test-empty-never-closes()
+    let source = sources.parse("luna", "---\nagent: codex\nlimit-5h: empty\n---\n") try
+    let now = instant.parse("2026-12-25T12:00:00Z") try
+    let at = instant.parse("2026-12-25T11:00:00Z") try
+    let lines = [usage.Line(at, "codex", "", Option.None, "5h 100%", "2026-12-25T14:00:00Z")]
+    let windows = sources.windows(source, lines, now)
+    check.equal(windows[0].known, true)
+    check.equal(sources.closed(source, lines, now), Option.None)
+
+word test-dollar-week-starts-monday()
+    let source = sources.parse("nexus", "---\nagent: codex\nlimit-week: 20 dollars\n---\n") try
+    let now = instant.parse("2026-12-28T00:00:00Z") try
+    let sunday = instant.parse("2026-12-27T23:59:00Z") try
+    let monday = instant.parse("2026-12-28T00:00:00Z") try
+    let lines = [usage.Line(sunday, "codex", "", Option.Some(1_000_000_000), "", ""), usage.Line(monday, "codex", "", Option.Some(2_000_000_000), "", "")]
+    let windows = sources.windows(source, lines, now)
+    check.equal(windows[2].used, "2.000000000")
+
+word test-dollar-month-starts-first()
+    let source = sources.parse("nexus", "---\nagent: codex\nlimit-month: 20 dollars\n---\n") try
+    let now = instant.parse("2027-01-01T00:00:00Z") try
+    let last = instant.parse("2026-12-31T23:59:00Z") try
+    let first = instant.parse("2027-01-01T00:00:00Z") try
+    let lines = [usage.Line(last, "codex", "", Option.Some(1_000_000_000), "", ""), usage.Line(first, "codex", "", Option.Some(2_000_000_000), "", "")]
+    let windows = sources.windows(source, lines, now)
+    check.equal(windows[3].used, "2.000000000")
+
+word test-share-windows()
+    let source = sources.parse("luna", "---\nagent: codex\nlimit-5h: empty\nlimit-week: 80\n---\n") try
+    let now = instant.parse("2026-12-28T12:00:00Z") try
+    let at = instant.parse("2026-12-28T11:00:00Z") try
+    let lines = [usage.Line(at, "codex", "", Option.None, "5h 4%, 7d 36%", "2026-12-30T16:55:00Z")]
+    let windows = sources.windows(source, lines, now)
+    check.equal(windows[0].used, "4%")
+    check.equal(windows[2].used, "36%")
+    check.equal(windows[2].known, true)
+
+word test-dollar-day-reset()
+    let source = sources.parse("nexus", "---\nagent: codex\nlimit-day: 20 dollars\n---\n") try
+    let now = instant.parse("2026-12-25T12:00:00Z") try
+    let at = instant.parse("2026-12-25T11:00:00Z") try
+    let lines = [usage.Line(at, "codex", "", Option.Some(2_500_000_000), "", "")]
+    let windows = sources.windows(source, lines, now)
+    check.equal(windows[1].resets, "2026-12-26T00:00:00Z")
+
+word test-dollar-week-reset()
+    let source = sources.parse("nexus", "---\nagent: codex\nlimit-week: 20 dollars\n---\n") try
+    let now = instant.parse("2026-12-25T12:00:00Z") try
+    let at = instant.parse("2026-12-25T11:00:00Z") try
+    let lines = [usage.Line(at, "codex", "", Option.Some(2_500_000_000), "", "")]
+    let windows = sources.windows(source, lines, now)
+    check.equal(windows[2].resets, "2026-12-28T00:00:00Z")
+
+word test-dollar-month-reset()
+    let source = sources.parse("nexus", "---\nagent: codex\nlimit-month: 200 dollars\n---\n") try
+    let now = instant.parse("2026-12-25T12:00:00Z") try
+    let at = instant.parse("2026-12-25T11:00:00Z") try
+    let lines = [usage.Line(at, "codex", "", Option.Some(2_500_000_000), "", "")]
+    let windows = sources.windows(source, lines, now)
+    check.equal(windows[3].resets, "2027-01-01T00:00:00Z")
+
+word test-share-closed-without-reset()
+    let source = sources.parse("luna", "---\nagent: codex\nlimit-week: 80\n---\n") try
+    let now = instant.parse("2026-12-25T12:00:00Z") try
+    let at = instant.parse("2026-12-25T11:00:00Z") try
+    let lines = [usage.Line(at, "codex", "", Option.None, "7d 80%", "")]
+    check.equal(sources.closed(source, lines, now), Option.Some("closed"))
+
+word _luna(limits: String) -> sources.Source
+    sources.parse("luna", "---\nagent: codex\n" + limits + "\n---\n") try
+
+word _at(when: String) -> Instant
+    instant.parse(when) try
+
+## What the service said on Sunday about the week still holds on Monday, when
+## the week of the plan ends later; what it said about five hours does not.
+word test-share-goes-by-its-own-window()
+    let source = _luna("limit-5h: 50\nlimit-week: 30") try
+    let lines = [usage.Line(_at("2026-12-27T20:00:00Z") try, "codex", "", Option.None, "5h 90%, 7d 36%", "2026-12-30T16:55:00Z")]
+    let now = _at("2026-12-28T08:00:00Z") try
+    check.equal(sources.row(source, lines, now), "luna  codex  closed until 2026-12-30 16:55 UTC  5h not known, of 50%  week 36% of 30%")
+
+## An agent that does not tell its cost cannot be held to dollars, and that is
+## said instead of a nought.
+word test-dollars-not-told()
+    let source = _luna("limit-day: 5.00 dollars") try
+    let lines = [usage.Line(_at("2026-12-25T11:00:00Z") try, "codex", "", Option.None, "", "")]
+    check.equal(sources.row(source, lines, _at("2026-12-25T12:00:00Z") try), "luna  codex  day not known, of 5.00 dollars")
+
+## The last day of a long month, and of a leap year.
+word test-spans()
+    let source = _luna("limit-month: 5.00 dollars") try
+    for pair in [["2026-01-31T23:59:00Z", "2026-02-01T00:00:00Z"], ["2028-02-29T12:00:00Z", "2028-03-01T00:00:00Z"], ["2026-12-31T12:00:00Z", "2027-01-01T00:00:00Z"]]
+        let lines: List<usage.Line> = []
+        check.equal(sources.windows(source, lines, _at(pair[0]) try)[3].resets, pair[1])
+
+## Our own agent and a whole command are agents too; usage knows a command by
+## its short name.
+word test-agents()
+    let lines = [usage.Line(_at("2026-12-25T11:00:00Z") try, "my-agent", "", Option.Some(1_000_000_000), "", "")]
+    let now = _at("2026-12-25T12:00:00Z") try
+    let own = sources.parse("local", "---\nagent: zhex\nmodel: m\n---\n") try
+    check.equal(sources.row(own, lines, now), "local  zhex  no limit")
+    let other = sources.parse("mine", "---\nagent: /opt/my-agent --acp\nlimit-day: 5.00 dollars\n---\n") try
+    check.true(text.contains(sources.row(other, lines, now), "day 1.00 of 5.00 dollars (20%)"), sources.row(other, lines, now))
+
+word test-no-limit()
+    let lines: List<usage.Line> = []
+    check.equal(sources.row(_luna("model: x") try, lines, _at("2026-12-25T12:00:00Z") try), "luna  codex  no limit")
+
+## A file that cannot be read has its own line, and the others are shown.
+word test-command()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let folder = root + "/.zhex-agents/sources"
+    let ask = [test-support.zhex(), "run", test-support.repo() try + "/ticket.zhex", "sources"]
+    let options = process.ProcessOptions(workdir: root, env: {"HOME": root}, timeout-ms: 30_000)
+    let none = process.run(ask, options) try
+    check.equal(none.exit-code, 0, none.stderr)
+    check.true(text.contains(none.stdout, "no sources yet"), none.stdout)
+    file.make-folder(folder, true) try
+    file.write("---\nagent: codex\n---\n", folder + "/a.md") try
+    file.write("---\nagent: codex\nlimit-day: lots\n---\n", folder + "/b.md") try
+    file.write("---\nagent: codex\nlimit-turns-day: 5\n---\n", folder + "/c.md") try
+    let ran = process.run(ask, options) try
+    check.equal(ran.exit-code, 1)
+    let rows = text.split(text.trim(ran.stdout), "\n")
+    check.equal(list.length(rows), 3)
+    check.equal(rows[0], "a  codex  no limit")
+    check.true(text.starts-with(rows[1], "b  limit-day must be"), rows[1])
+    check.equal(rows[2], "c  codex  at most 5 turns a day")

@@ -40,7 +40,7 @@ word main()
     agent.start(agent.Agent(name: "clerk", executor: who, guide: manual))
 ```
 
-`clerk --llm` prints one page in nine parts: what it is for, every way to talk to it, the commands with an example and what comes back, how to wait, exit statuses and what to do after each, what only the owner may decide, what it never does, how things stand now, and the names of the longer pages. `--llm config`, `--llm serve`, `--llm json` and `--llm files` print one longer page at a time. The first page is at most 5,000 characters, the config page at most 8,000, and each other page at most 6,000, checked by a test. The text of a ticket or a reply is never on a page, since it is not to be trusted as an instruction.
+`clerk --llm` prints one page in nine parts: what it is for, every way to talk to it, the commands with an example and what comes back, how to wait, exit statuses and what to do after each, what only the owner may decide, what it never does, how things stand now, and the names of the longer pages. `--llm config`, `--llm serve`, `--llm json` and `--llm files` print one longer page at a time. The first page is at most 5,000 characters, the config page at most 9,000, and each other page at most 6,000, checked by a test. The text of a ticket or a reply is never on a page, since it is not to be trusted as an instruction.
 
 `--llm` is looked at before any other word: no project, home folder, network or lock, and it changes nothing. Under `zhex run`, write `llm` instead of `--llm`, as in `zhex run example.zhex llm`. Every agent program also answers `status --json` with one version 1 document: `version`, `items` with `id`, `words`, `status`, `result`, and `notes` names.
 

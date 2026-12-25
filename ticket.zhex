@@ -15,6 +15,8 @@ use manual
 use project
 use saved
 use status
+use sources
+use usage
 
 type _Args = record
     home: String
@@ -191,7 +193,7 @@ word _command(args: _Args, one: Bool) -> Unit
         return err(error.new("usage", "set HOME or give --home <folder>"))
     var rest = args.rest
     var name = ""
-    if not one and list.length(rest) > 1 and choose.valid-name(rest[0]) and _known-action(rest[1]) and file.exists(choose.path-at(root, rest[0]))
+    if not one and list.length(rest) > 1 and basics.valid-name(rest[0]) and _known-action(rest[1]) and file.exists(choose.path-at(root, rest[0]))
         name = rest[0]
         rest = rest[1:]
     if list.length(rest) == 0
@@ -210,6 +212,8 @@ word _command(args: _Args, one: Bool) -> Unit
         print("added " + more[0])
     elif action == "status"
         _show-status(root, args.home, name, more) try
+    elif action == "sources"
+        _sources() try
     elif action == "tell"
         _tell-command(root, args.home, name, more) try
     elif action == "run"
@@ -220,10 +224,30 @@ word _command(args: _Args, one: Bool) -> Unit
         print(manual.help())
         console.exit(1)
 
+# How full the owner's subscriptions are. One file that cannot be read does
+# not hide the others.
+word _sources() -> Unit
+    # Beside the projects, wherever those are.
+    let folder = file.directory-of(choose.root() try) + "/sources"
+    let names = sources.names(folder) try
+    if list.length(names) == 0
+        print("no sources yet: put one file for each subscription into ~/.zhex-agents/sources")
+        return
+    let lines = usage.lines(31 * 86_400_000) try
+    var broken = false
+    for name in names
+        let source = sources.read(folder, name) catch problem
+            print(name + "  " + error.message(problem))
+            broken = true
+            continue
+        print(sources.row(source, lines, instant.now()))
+    if broken
+        console.exit(1)
+
 word _tell-command(root: String, home: String, name: String, args: List<String>) -> Unit
     var words = args
     var here = name
-    if root != "" and here == "" and list.length(words) > 1 and choose.valid-name(words[0]) and file.exists(choose.path-at(root, words[0]))
+    if root != "" and here == "" and list.length(words) > 1 and basics.valid-name(words[0]) and file.exists(choose.path-at(root, words[0]))
         here = words[0]
         words = words[1:]
     let said = text.trim(text.join(words, " "))
@@ -232,7 +256,7 @@ word _tell-command(root: String, home: String, name: String, args: List<String>)
     if root == ""
         _tell(home, said) try
         return
-    if here == "" and list.length(words) == 2 and choose.valid-name(words[0]) and not file.exists(said)
+    if here == "" and list.length(words) == 2 and basics.valid-name(words[0]) and not file.exists(said)
         return err(error.new("project", "no project named " + words[0] + "; projects: " + text.join(choose.names-at(root), ", ")))
     if here == ""
         here = choose.pick-ticket-at(root, "tell", words[0], basics.absolute(".") try) try

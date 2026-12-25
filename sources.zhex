@@ -1,0 +1,317 @@
+# The owner's subscriptions and providers: one file for each says who thinks
+# with it and how far it may be used, and the usage file says how far it was.
+# How a service counts is known here and nowhere else.
+
+use basics
+use frontmatter
+use guide
+use known
+use money
+use usage
+
+## How far a source may be used in one window: a share of the plan, dollars,
+## or until the service itself says no.
+type Limit = choice
+    Share(percent: Int)
+    Dollars(most: Int)
+    Empty
+
+## One subscription or provider, as its file describes it.
+type Source = record
+    name: String
+    agent: String
+    model: String = ""
+    thinking: String = ""
+    limits: Map<String, Limit> = {}
+    turns-day: Int = 0
+    about: String = ""
+
+## How full one window is. `used` is a share or dollars, `percent` how much of
+## the limit in dollars or of the plan, and `resets` when it begins anew. What
+## nobody told is not known.
+type Window = record
+    name: String
+    used: String
+    percent: Int
+    most: Int
+    known: Bool
+    resets: String
+
+word _windows() -> List<String>
+    ["5h", "day", "week", "month"]
+
+word _field(name: String, default: String, meaning: String, example: String) -> guide.Field
+    guide.Field(name: name, default: default, meaning: meaning, writer: "owner", example: example, where: "source file")
+
+## The fields a source file can have.
+word fields() -> List<guide.Field>
+    let most = "The most for this window: a share such as 80, an amount such as 20.00 dollars, or empty: until the service says no."
+    [
+        _field("agent", "required", "A known agent or a whole command.", "codex"),
+        _field("model", "the agent's own", "Its model.", "gpt-6-luna"),
+        _field("thinking", "the agent's own", "Its thinking level.", "medium"),
+        _field("limit-5h", "empty", most, "empty"),
+        _field("limit-day", "empty", "The same for a day.", "20.00 dollars"),
+        _field("limit-week", "empty", "The same for a week.", "80"),
+        _field("limit-month", "empty", "The same for a month.", "200.00 dollars"),
+        _field("limit-turns-day", "none", "The most turns in 24 hours.", "50")
+    ]
+
+word _bad(field: String, what: String) -> Error
+    error.new("source", field + " " + what)
+
+word _limit(field: String, raw: String) -> Limit
+    if raw == "empty"
+        return Limit.Empty
+    if text.ends-with(raw, " dollars")
+        let amount = text.slice(raw, 0, text.length(raw) - text.length(" dollars"))
+        let most = money.cost(amount)
+        if most <= 0 or text.contains(amount, " ")
+            return err(_bad(field, "must be an amount such as 20.00 dollars"))
+        return Limit.Dollars(most)
+    let share = if text.ends-with(raw, "%")
+        text.slice(raw, 0, text.length(raw) - 1)
+    else
+        raw
+    let percent = text.to-int(share) catch 0
+    if percent < 1 or percent > 100
+        return err(_bad(field, "must be a share from 1 to 100, an amount such as 20.00 dollars, or empty"))
+    Limit.Share(percent)
+
+## Read one source file.
+word parse(name: String, contents: String) -> Source
+    if not basics.valid-name(name)
+        return err(_bad(name, "is no name for a source: use letters, digits, - and _"))
+    let parts = frontmatter.split(contents) try
+    let allowed = [field.name for field in fields()]
+    for key in map.keys(parts.fields)
+        if not list.contains(allowed, key)
+            return err(_bad(key, "is not a field of a source"))
+    let get = _get(parts.fields, _, _)
+    let agent = get("agent", "")
+    if agent == ""
+        return err(_bad("agent", "is required"))
+    if agent != "zhex"
+        known.command(agent) catch problem
+            return err(_bad("agent", "cannot be used: " + error.message(problem)))
+    let limits: Map<String, Limit> = {}
+    for window in _windows()
+        limits[window] = _limit("limit-" + window, get("limit-" + window, "empty")) try
+    let turns = text.to-int(get("limit-turns-day", "0")) catch -1
+    if turns < 0 or (turns == 0 and map.contains(parts.fields, "limit-turns-day"))
+        return err(_bad("limit-turns-day", "must be a whole number above 0"))
+    Source(name, agent, get("model", ""), get("thinking", ""), limits, turns, text.trim(parts.body))
+
+word _get(fields: Map<String, String>, name: String, fallback: String) -> String
+    match fields[name]
+        case Option.Some(value)
+            value
+        case Option.None
+            fallback
+
+## The names of the sources in a folder. Without the folder there are none.
+word names(folder: String) -> List<String>
+    if not file.exists(folder)
+        return []
+    [text.slice(name, 0, text.length(name) - 3) for name in list.sort(file.list(folder) try) if text.ends-with(name, ".md")]
+
+## The source with this name.
+word read(folder: String, name: String) -> Source
+    parse(name, file.read(file.join(folder, name + ".md")) try) try
+
+# Days are texts such as 2026-12-25, in UTC, so that a later one is greater
+# when they are compared part by part.
+word _day(at: Instant) -> String
+    text.slice(instant.to-string(at), 0, 10)
+
+word _later(day: String, by: Int) -> String
+    let from = date.parse(day) catch
+        return day
+    date.to-string(date.add-days(from, by))
+
+# How many days a day is after Monday.
+word _after-monday(at: Instant) -> Int
+    let monday = instant.parse("1970-01-05T00:00:00Z") catch
+        return 0
+    int.mod-floor(duration.to-milliseconds(duration.between(monday, at)) / 86_400_000, 7)
+
+# The first day of the window that holds this day, and of the next one.
+word _span(window: String, now: Instant) -> (first: String, next: String)
+    let today = _day(now)
+    if window == "week"
+        let first = _later(today, 0 - _after-monday(now))
+        return (first: first, next: _later(first, 7))
+    if window == "month"
+        let first = text.slice(today, 0, 8) + "01"
+        return (first: first, next: text.slice(_later(first, 31), 0, 8) + "01")
+    (first: today, next: _later(today, 1))
+
+word _age(at: Instant, now: Instant) -> Int
+    duration.to-milliseconds(duration.between(at, now))
+
+word _hours(window: String) -> Int
+    if window == "5h"
+        5
+    elif window == "day"
+        24
+    elif window == "week"
+        7 * 24
+    else
+        31 * 24
+
+word _number(day: String) -> Int
+    text.to-int(text.replace(day, "-", "")) catch 0
+
+word _in(window: String, at: Instant, now: Instant) -> Bool
+    if _age(at, now) < 0
+        return false
+    if window == "5h"
+        return _age(at, now) <= 5 * 3_600_000
+    _number(_day(at)) >= _number(_span(window, now).first)
+
+# The share of a window in a plan such as `5h 4%, 7d 36%`, or -1.
+word _share(plan: String, window: String) -> Int
+    let name = if window == "week"
+        "7d"
+    elif window == "month"
+        "30d"
+    elif window == "day"
+        "1d"
+    else
+        window
+    for part in text.split(plan, ", ")
+        if text.starts-with(part, name + " ")
+            let share = text.to-int(text.replace(text.slice(part, text.length(name) + 1), "%", "")) catch -1
+            return share
+    -1
+
+word _of(source: Source, line: usage.Line) -> Bool
+    line.agent == usage.label(source.agent) and line.model == source.model
+
+# What the service said last about this window, while it still holds.
+word _told(window: String, lines: List<usage.Line>, now: Instant) -> Window
+    var out = Window(window, "", 0, 0, false, "")
+    for line in lines
+        let share = _share(line.plan, window)
+        if share >= 0
+            let over = if line.resets == ""
+                false
+            else
+                _age(instant.parse(line.resets) catch now, now) > 0
+            let fresh = _age(line.at, now) >= 0 and _age(line.at, now) <= _hours(window) * 3_600_000 and not over
+            out = Window(window, share + "%", share, 100, fresh, line.resets)
+    out
+
+# What was spent in this window. When nothing was done, that is nothing; when
+# the agent does not tell its cost, it is not known.
+word _spent(window: String, lines: List<usage.Line>, now: Instant, most: Int) -> Window
+    var sum = 0
+    var turns = 0
+    var told = 0
+    for line in lines
+        if _in(window, line.at, now)
+            turns = turns + 1
+            match line.cost
+                case Option.Some(cost)
+                    sum = sum + cost
+                    told = told + 1
+                case Option.None
+                    pass
+    let resets = if window == "5h"
+        ""
+    else
+        _span(window, now).next + "T00:00:00Z"
+    let percent = if most > 0
+        sum * 100 / most
+    else
+        0
+    Window(window, money.dollars(sum), percent, most, turns == 0 or told > 0, resets)
+
+## How full each window of a source is, from the lines of the usage file.
+word windows(source: Source, lines: List<usage.Line>, now: Instant) -> List<Window>
+    let own = [line for line in lines if _of(source, line)]
+    [_window(source, own, now, window) for window in _windows()]
+
+word _window(source: Source, own: List<usage.Line>, now: Instant, window: String) -> Window
+    match _set(source, window)
+        case Limit.Share(percent)
+            _told(window, own, now).with(most: percent)
+        case Limit.Dollars(most)
+            _spent(window, own, now, most)
+        case Limit.Empty
+            let told = _told(window, own, now)
+            if told.known
+                return told.with(most: 0)
+            let spent = _spent(window, own, now, 0)
+            spent.with(known: spent.known and spent.used != money.dollars(0))
+
+word _set(source: Source, window: String) -> Limit
+    match source.limits[window]
+        case Option.Some(limit)
+            limit
+        case Option.None
+            Limit.Empty
+
+word _full(source: Source, window: Window) -> Bool
+    match _set(source, window.name)
+        case Limit.Share(percent)
+            window.known and window.percent >= percent
+        case Limit.Dollars(_)
+            window.known and window.percent >= 100
+        case Limit.Empty
+            false
+
+# A time as a person reads it.
+## > _shown("2026-12-30T16:55:12Z")
+## 2026-12-30 16:55 UTC
+word _shown(at: String) -> String
+    text.slice(at, 0, 10) + " " + text.slice(at, 11, 16) + " UTC"
+
+## Why a source is closed, or nothing while there is room.
+word closed(source: Source, lines: List<usage.Line>, now: Instant) -> Option<String>
+    let turns = [line for line in lines if _of(source, line) and _age(line.at, now) >= 0 and _age(line.at, now) <= 86_400_000]
+    if source.turns-day > 0 and list.length(turns) >= source.turns-day
+        return Option.Some("closed")
+    for window in windows(source, lines, now)
+        if _full(source, window)
+            if window.resets == ""
+                return Option.Some("closed")
+            return Option.Some("closed until " + _shown(window.resets))
+    Option.None
+
+# Dollars with two places. What is left is cut off, never rounded up.
+word _two(dollars: String) -> String
+    text.slice(dollars, 0, text.index-of(dollars, ".") + 3)
+
+word _part(source: Source, window: Window) -> String
+    match _set(source, window.name)
+        case Limit.Share(percent)
+            if not window.known
+                return window.name + " not known, of " + percent + "%"
+            window.name + " " + window.used + " of " + percent + "%"
+        case Limit.Dollars(most)
+            if not window.known
+                return window.name + " not known, of " + _two(money.dollars(most)) + " dollars"
+            window.name + " " + _two(window.used) + " of " + _two(money.dollars(most)) + " dollars (" + window.percent + "%)"
+        case Limit.Empty
+            if not window.known
+                return ""
+            if text.ends-with(window.used, "%")
+                return window.name + " " + window.used
+            window.name + " " + _two(window.used) + " dollars"
+
+## One line for a person: the name, who thinks, and how full each window is.
+word row(source: Source, lines: List<usage.Line>, now: Instant) -> String
+    let parts = [_part(source, window) for window in windows(source, lines, now)]
+    let told = [part for part in parts if part != ""]
+    if source.turns-day > 0
+        list.append(told, "at most " + source.turns-day + " turns a day")
+    if list.length(told) == 0
+        list.append(told, "no limit")
+    let head = [source.name, source.agent]
+    match closed(source, lines, now)
+        case Option.Some(why)
+            list.append(head, why)
+        case Option.None
+            pass
+    text.join(list.append-all(head, told), "  ")

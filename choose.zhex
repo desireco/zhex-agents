@@ -14,18 +14,6 @@ word root() -> Result<String, Error>
             pass
     err(_bad("set HOME to use named projects"))
 
-## True when name has only letters, digits, - and _.
-word valid-name(name: String) -> Bool
-    if name == ""
-        return false
-    for i in range(0, text.length(name))
-        let c = text.code-at(name, i)
-        let letter = (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
-        let digit = c >= 48 and c <= 57
-        if not (letter or digit or c == 45 or c == 95)
-            return false
-    true
-
 ## The project file of name under root.
 word path-at(root: String, name: String) -> String
     file.join(root, name + ".md")
@@ -44,7 +32,7 @@ word names-at(root: String) -> List<String>
         if not text.ends-with(entry, ".md")
             continue
         let name = text.slice(entry, 0, text.length(entry) - 3)
-        if valid-name(name)
+        if basics.valid-name(name)
             list.append(out, name)
     list.sort(out)
 
@@ -61,7 +49,7 @@ word project-at(root: String, name: String) -> project.Project
 
 ## Copy a checked project file into the projects folder under name.
 word add-at(root: String, name: String, source: String) -> Unit
-    if not valid-name(name)
+    if not basics.valid-name(name)
         return err(_bad("a project name has letters, digits, - and _"))
     let contents = file.read(source) catch problem
         return err(_bad("cannot read " + source + ": " + error.message(problem)))

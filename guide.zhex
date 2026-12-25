@@ -273,14 +273,14 @@ word page(g: Guide, part: String = "") -> Result<String, Error>
         return err(error.new("usage", "expected --llm [config|serve|json|files]"))
     ok(text.replace(raw, "{name}", name))
 
-## The most characters a page may have: 5,000 for the first, 8,000 for config,
+## The most characters a page may have: 5,000 for the first, 9,000 for config,
 ## 6,000 for the rest. The first and config limits leave room for ticket's
 ## board command and fields.
 word limit(part: String) -> Int
     if part == ""
         5000
     elif part == "config"
-        8000
+        9000
     else
         6000
 

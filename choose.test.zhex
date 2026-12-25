@@ -1,4 +1,5 @@
 use agent
+use basics
 use choose
 use saved
 use std/process
@@ -23,9 +24,9 @@ word test-add-and-names()
     choose.add-at(projects, "alpha_1-2", root + "/project.md") try
     check.equal(choose.names-at(projects), ["alpha_1-2"])
     check.true(file.exists(projects + "/alpha_1-2.md"))
-    check.true(choose.valid-name("a-B_9"))
+    check.true(basics.valid-name("a-B_9"))
     for bad in ["", "has space", "a/b", "a.b"]
-        check.false(choose.valid-name(bad), bad)
+        check.false(basics.valid-name(bad), bad)
         choose.add-at(projects, bad, root + "/project.md") catch problem
             check.true(text.contains(error.message(problem), "name"), error.message(problem))
             continue

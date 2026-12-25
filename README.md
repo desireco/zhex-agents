@@ -121,6 +121,7 @@ It works in a copy of the worktree, is refused at every permission, and looks fo
 | `ticket show`, `ticket change`, `ticket approve` | Show a ticket, send it back (`--file`, `--findings` or `--new-instructions`), or finish it as done. |
 | `ticket try` | Give a built ticket to the trier named in the project file, before you look at it. |
 | `ticket land` | Take an approved ticket to the base branch; the owner only. |
+| `ticket sources` | Show subscription files and reported usage limits. |
 | `ticket board` | List, in board order, what would be taken from the board's `board-from` column, and why not for the rest; changes nothing. `ticket run` takes the same cards one at a time, up to `board-open`, puts fixed comments on their issues when they are ready, blocked or landed, and puts a landed ticket's card in `board-done` once its issue is closed. |
 | `ticket clean` | List finished work's caches, copies and merged worktrees; `--yes` removes them. |
 | `ticket --llm` | Tell another agent how to use it; `config`, `serve`, `json` and `files` give longer pages. |
@@ -187,6 +188,7 @@ A task can have a limit: `max-cost: 0.50` in dollars, or `max-plan: 80` for a sh
 
 | Page | What is in it |
 | --- | --- |
+| [docs/sources.md](docs/sources.md) | Subscription files, limits and usage. |
 | [docs/tickets.md](docs/tickets.md) | Tickets, project files, named projects, status and `--json`, review by yourself, cleaning up, where files are. |
 | [docs/tasks.md](docs/tasks.md) | The task file and its fields, limits, exit statuses, several tasks, `runner --llm`. |
 | [docs/agents.md](docs/agents.md) | Known agents, what each does without asking, models, limits, cost, keys. |

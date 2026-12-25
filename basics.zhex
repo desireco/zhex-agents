@@ -155,3 +155,15 @@ word plain(words: String) -> String
         else
             buffer.append(out, text.slice(words, i, i + 1))
     buffer.to-text-lossy(out)
+
+## True when name has only letters, digits, - and _.
+word valid-name(name: String) -> Bool
+    if name == ""
+        return false
+    for i in range(0, text.length(name))
+        let c = text.code-at(name, i)
+        let letter = (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+        let digit = c >= 48 and c <= 57
+        if not (letter or digit or c == 45 or c == 95)
+            return false
+    true

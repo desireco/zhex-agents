@@ -173,7 +173,9 @@ word changes(track: List<Track>) -> Map<String, String>
         out = map.put(out, "session-cost", money.dollars(t.session.last))
     out
 
-word _agent-label(agent: String) -> String
+## The short name the usage file has for an agent: a known one as it is, a
+## whole command by its program.
+word label(agent: String) -> String
     if agent == "zhex" or list.contains(known.names(), agent)
         return agent
     let words = basics.words(agent)
@@ -215,7 +217,7 @@ word _append(job: task.Task, track: List<Track>) -> Result<Unit, Error>
         "not reported"
     let doc = Json.Object({
         "time": Json.Text(instant.to-string(instant.now())),
-        "agent": Json.Text(_agent-label(job.agent)),
+        "agent": Json.Text(label(job.agent)),
         "model": Json.Text(job.model),
         "cost": Json.Text(cost),
         "plan": Json.Text(t.session.plan),
@@ -263,6 +265,15 @@ word watching(who: executor.Executor, job: task.Task, track: List<Track>) -> exe
     let open = _watched-open(who, job, track, _, _)
     who.with(open: open)
 
+## One recorded turn, with its time and reported usage.
+type Line = record
+    at: Instant
+    agent: String
+    model: String
+    cost: Option<Int>
+    plan: String
+    resets: String
+
 type _Line = record
     agent: String
     model: String
@@ -272,31 +283,28 @@ type _Line = record
     plan: String
     resets: String
 
-# One line of the usage file. `agent` is "" when the line cannot be read, and
-# `age` is how long ago the turn ended.
-word _read-line(line: String, now: Instant) -> _Line
-    let doc = json.parse(line) catch problem
-        return _Line(agent: "", model: "", age: 0, cost: 0, have-cost: false, plan: "", resets: "")
-    let when = instant.parse(json.text(doc, "time") catch "") catch problem
-        return _Line(agent: "", model: "", age: 0, cost: 0, have-cost: false, plan: "", resets: "")
-    let raw-cost = json.text(doc, "cost") catch ""
-    let have-cost = raw-cost != "" and raw-cost != "not reported"
+# One line of the usage file, or nothing when it cannot be read.
+word _read-line(raw: String) -> Option<Line>
+    let doc = json.parse(raw) catch
+        return Option.None
+    let at = instant.parse(json.text(doc, "time") catch "") catch
+        return Option.None
+    let told = json.text(doc, "cost") catch ""
+    let cost: Option<Int> = if told == "" or told == "not reported"
+        Option.None
+    else
+        Option.Some(_dollars(told))
     let plan = json.text(doc, "plan") catch ""
-    let shown-plan = if plan == "not reported"
+    let agent = json.text(doc, "agent") catch ""
+    let who = if agent == ""
+        "unknown"
+    else
+        agent
+    let shown = if plan == "not reported"
         ""
     else
         plan
-    let found = json.text(doc, "agent") catch ""
-    let model = json.text(doc, "model") catch ""
-    let agent = if found == ""
-        "unknown"
-    else
-        found
-    let cost = if have-cost
-        _dollars(raw-cost)
-    else
-        0
-    _Line(agent: agent, model: model, age: duration.to-milliseconds(duration.between(when, now)), cost: cost, have-cost: have-cost, plan: shown-plan, resets: json.text(doc, "resets") catch "")
+    Option.Some(Line(at, who, json.text(doc, "model") catch "", cost, shown, json.text(doc, "resets") catch ""))
 
 word _turns(count: Int) -> String
     if count == 1
@@ -341,25 +349,48 @@ word _print-agent(name: String, model: String, lines: List<_Line>) -> Unit
         name + " (" + model + ")"
     print(who + ": last 24 hours " + _turns(day-turns) + ", " + _money(day-cost, day-have) + ", last 5 hours " + _turns(five-turns) + ", " + _money(five-cost, five-have) + ", last plan " + _plan-shown(plan) + _resets-at(resets))
 
+## Usage lines in the last `within` milliseconds, oldest first.
+word lines(within: Int) -> List<Line>
+    let from = path() try
+    if not file.exists(from)
+        return []
+    let now = instant.now()
+    let found: List<Line> = []
+    # Each line begins with its time, so sorted lines are in order of time.
+    for raw in list.sort(text.split(file.read(from) try, "\n"))
+        match _read-line(raw)
+            case Option.Some(line)
+                let age = _age(line, now)
+                if age >= 0 and age <= within
+                    list.append(found, line)
+            case Option.None
+                pass
+    found
+
+word _aged(line: Line, now: Instant) -> _Line
+    let cost = match line.cost
+        case Option.Some(told)
+            told
+        case Option.None
+            -1
+    let shown = if cost < 0
+        0
+    else
+        cost
+    _Line(agent: line.agent, model: line.model, age: _age(line, now), cost: shown, have-cost: cost >= 0, plan: line.plan, resets: line.resets)
+
+word _age(line: Line, now: Instant) -> Int
+    duration.to-milliseconds(duration.between(line.at, now))
+
 ## Print what each agent used in the last 24 hours and the last 5 hours, from
 ## the usage file: the turns, the dollars or "cost not reported", and the last
 ## plan the agent gave.
 word report() -> Result<Unit, Error>
-    let file-path = path() try
-    if not file.exists(file-path)
-        print("no usage in the last 24 hours")
-        return ok()
-    let raw = file.read(file-path) try
     let now = instant.now()
     var names: List<String> = []
     var by-agent: Map<String, List<_Line>> = {}
-    for line in text.split(raw, "\n")
-        let trimmed = text.trim(line)
-        if trimmed == ""
-            continue
-        let read = _read-line(trimmed, now)
-        if read.agent == "" or read.age < 0 or read.age > 86_400_000
-            continue
+    for line in lines(86_400_000) try
+        let read = _aged(line, now)
         let key = read.agent + "\n" + read.model
         if not list.contains(names, key)
             list.append(names, key)
