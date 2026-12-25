@@ -2,6 +2,7 @@
 # would be taken from it. Tests reach no GitHub: ZHEX_GH names a fake gh.
 
 use agent
+use basics
 use project
 use saved
 use std/process
@@ -35,11 +36,7 @@ const _query = "query($owner: String!, $number: Int!, $cursor: String, $filter: 
 const _move-query = "mutation($project: ID!, $item: ID!, $field: ID!, $option: ID!) { updateProjectV2ItemFieldValue(input: {projectId: $project, itemId: $item, fieldId: $field, singleSelectOptionId: $option}) { projectV2Item { id } } }"
 
 word _gh() -> String
-    match env.get("ZHEX_GH")
-        case Option.Some(path)
-            path
-        case Option.None
-            "gh"
+    basics.setting("ZHEX_GH", "gh")
 
 # A token without the project scope is the usual reason for a refusal.
 const _token = "; run `gh auth refresh -s project`"
@@ -283,13 +280,6 @@ word start(p: project.Project, home: String, item: agent.Item) -> String
         return "the owner moved the card away from " + p.board-from + " or changed its ticket; nothing is built. Put it back, then use ticket change"
     ""
 
-## The gh arguments that name the repository a ticket's issue lives in, when
-## board and tickets are set.
-word repo-args(p: project.Project) -> List<String>
-    if p.board == "" or p.tickets == ""
-        return []
-    ["--repo", p.tickets]
-
 # A comment on an issue: its words, and the hidden mark it is known by.
 type _Comment = record
     mark: String = ""
@@ -321,10 +311,13 @@ word _due(home: String, item: agent.Item) -> _Comment
         return _Comment()
     due
 
-# Run gh for an issue in the tickets repository.
-word _on-issue(p: project.Project, action: String, number: String, args: List<String>) -> String
-    let argv = list.append-all(list.append-all([_gh(), "issue", action, number], repo-args(p)), args)
-    let ran = process.run(argv, process.ProcessOptions(workdir: p.repository, max-bytes: 64_000_000)) try
+## Run `gh issue <action> <number>` for a ticket, in the repository `tickets`
+## names when there is a board.
+word on-issue(p: project.Project, action: String, number: String, args: List<String>) -> String
+    let argv = [_gh(), "issue", action, number]
+    if p.board != ""
+        list.append-all(argv, ["--repo", p.tickets])
+    let ran = process.run(list.append-all(argv, args), process.ProcessOptions(workdir: p.repository, max-bytes: 64_000_000)) try
     if ran.exit-code != 0 or ran.truncated
         return err(error.new("board", text.trim(ran.stderr)))
     ran.stdout
@@ -336,10 +329,10 @@ word _say(p: project.Project, home: String, item: agent.Item) -> Unit
     if due.mark == ""
         return
     var there = false
-    for comment in json.list(json.parse(_on-issue(p, "view", item.words, ["--json", "comments"]) try) try, "comments") try
+    for comment in json.list(json.parse(on-issue(p, "view", item.words, ["--json", "comments"]) try) try, "comments") try
         there = there or text.contains(_text(comment, "body"), due.mark)
     if not there
-        _on-issue(p, "comment", item.words, ["--body", due.body]) try
+        on-issue(p, "comment", item.words, ["--body", due.body]) try
     let ticket = saved.folder(home, item.id)
     let card = saved.board(ticket) try
     saved.save-board(ticket, saved.Board(id: card.id, column: card.column, number: card.number, said: due.mark)) try
@@ -352,7 +345,7 @@ word _finish(p: project.Project, home: String, item: agent.Item) -> Unit
     let card = saved.board(ticket) try
     if card.number != item.words or card.column != p.board-working or saved.landed(ticket) try == ""
         return
-    let issue = json.parse(_on-issue(p, "view", item.words, ["--json", "state"]) try) try
+    let issue = json.parse(on-issue(p, "view", item.words, ["--json", "state"]) try) try
     if text.upper(_text(issue, "state")) != "CLOSED"
         return
     let read = _read(p, [p.board-working]) try

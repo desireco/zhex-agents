@@ -43,18 +43,9 @@ word _read(p: project.Project, item: agent.Item) -> saved.Issue
     let number = text.trim(item.words)
     if number == "" or saved.number(number) != number
         return _file(item.words, item.id) try
-    let gh = match env.get("ZHEX_GH")
-        case Option.Some(path)
-            path
-        case Option.None
-            "gh"
-    var argv = [gh, "issue", "view", number]
-    list.append-all(argv, board.repo-args(p))
-    list.append-all(argv, ["--json", "title,body"])
-    let ran = process.run(argv, process.ProcessOptions(workdir: p.repository)) try
-    if ran.exit-code != 0 or ran.truncated
-        return err(error.new("ticket", "cannot read #" + number + ": " + text.trim(ran.stderr)))
-    let issue = json.parse(ran.stdout) try
+    let said = board.on-issue(p, "view", number, ["--json", "title,body"]) catch problem
+        return err(error.new("ticket", "cannot read #" + number + ": " + error.message(problem)))
+    let issue = json.parse(said) try
     saved.Issue(number, json.text(issue, "title") try, json.text(issue, "body") try)
 
 ## The first line of the commit: the project's own style with the ticket in it.
@@ -92,11 +83,7 @@ word _trier(p: project.Project, track: List<usage.Track>) -> executor.Executor
             return err(error.new("project", "the project has no trier; set trier to the agent that tries a finished change"))
 
 word _builder-timeout-ms(p: project.Project) -> Int
-    let test-timeout = match env.get("ZHEX_TICKET_TEST_TIMEOUT_MS")
-        case Option.Some(raw)
-            text.to-int(raw) catch 0
-        case Option.None
-            0
+    let test-timeout = text.to-int(basics.setting("ZHEX_TICKET_TEST_TIMEOUT_MS")) catch 0
     if test-timeout > 0
         return test-timeout
     p.builder-timeout * 60_000
@@ -451,11 +438,7 @@ word _one(p: project.Project, context: agent.Context, state: agent.State, item: 
 ## One step of the ticket agent: a ticket as far as it goes. With TICKET_WORKER
 ## a second one is worked on meanwhile.
 word step(p: project.Project, context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
-    let worker: List<String> = match env.get("TICKET_WORKER")
-        case Option.Some(command)
-            [part for part in text.split(command, " ") if part != ""]
-        case Option.None
-            []
+    let worker = basics.words(basics.setting("TICKET_WORKER"))
     let pending = [other for other in state.items if other.status == "next"]
     if list.length(worker) == 0 or context.remaining < 2 or list.length(pending) < 2 or _over(context.home, item) try
         return ok(_one(p, context, state, item) try)

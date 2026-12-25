@@ -338,11 +338,7 @@ word load(path: String) -> Project
 
 ## Read PROJECT or project.md in the current directory.
 word read() -> Project
-    let path = match env.get("PROJECT")
-        case Option.Some(value)
-            value
-        case Option.None
-            "project.md"
+    let path = basics.setting("PROJECT", "project.md")
     let p = load(path) try
     if p.builder.name == p.reviewer.name and p.builder.model == p.reviewer.model
         console.err("note: builder and reviewer use the same agent and model")

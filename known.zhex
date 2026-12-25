@@ -107,24 +107,17 @@ word zhex-setup(model: String, timeout-ms: Int, thinking: String) -> endpoint.Se
 word _words(command: String) -> List<String>
     basics.words(command)
 
-word _setting(name: String, fallback: String) -> String
-    match env.get(name)
-        case Option.Some(value)
-            value
-        case Option.None
-            fallback
-
 ## The agent the owner chose for a program with variables that begin with
 ## `name`, such as LEAD and LEAD_MODEL. A test names a script with LEAD_SCRIPT.
 word chosen(name: String, fallback: String = "opencode") -> executor.Executor
-    let script = _setting(name + "_SCRIPT", "")
+    let script = basics.setting(name + "_SCRIPT", "")
     if script != ""
         return scripted.from-file(script)
-    agent(_setting(name, fallback), Choice(model: _setting(name + "_MODEL", ""), thinking: _setting(name + "_THINKING", ""))) try
+    agent(basics.setting(name, fallback), Choice(model: basics.setting(name + "_MODEL", ""), thinking: basics.setting(name + "_THINKING", ""))) try
 
 ## The most such a program may spend, from a variable such as LEAD_MAX_COST.
 word limits(name: String, fallback: String) -> budget.Limits
-    budget.Limits(max-cost: _setting(name + "_MAX_COST", fallback))
+    budget.Limits(max-cost: basics.setting(name + "_MAX_COST", fallback))
 
 ## What the guide says about these variables. `does` tells what the agent is
 ## chosen for.

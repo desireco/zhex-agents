@@ -59,14 +59,10 @@ word ssh-env() -> Map<String, String>
     out
 
 word _ssh-program() -> String
-    match env.get("ZHEX_SSH")
-        case Option.Some(value)
-            if text.trim(value) == ""
-                "ssh"
-            else
-                value
-        case Option.None
-            "ssh"
+    let named = text.trim(basics.setting("ZHEX_SSH"))
+    if named == ""
+        return "ssh"
+    named
 
 ## The ssh arguments for host and a fixed command.
 word ssh-argv(host: String, command: String) -> List<String>

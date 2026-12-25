@@ -68,12 +68,9 @@ word _scratch() -> String
     path
 
 word _temp-root() -> String
-    match env.get("TMPDIR")
-        case Option.Some(value)
-            if value != ""
-                return value
-        case Option.None
-            pass
+    let named = basics.setting("TMPDIR")
+    if named != ""
+        return named
     "/tmp"
 
 word _clean(root: String) -> Unit

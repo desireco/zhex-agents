@@ -51,7 +51,7 @@ The framework supplies the commands `init`, `tell`, `run`, `answer`, `status`, `
 Each event has a default. Give `agent.Agent` a word for any event you want to change.
 
 - `init` runs once, when the file is missing. It starts with empty state. Repeating the command keeps your work.
-- `receive` adds the words from `tell` as a new item marked `next`.
+- `receive` adds the words from `tell` as a new item marked `next`. One of your own looks at the words first, refuses with an error what is no use, and ends with `ok(agent.add(state, words))`.
 - `wake` leaves the state alone at the start of a run.
 - `step` opens the conversation, sends the item's words and closes it. It sends the instructions once, when the conversation starts. It refuses questions unless you use `serve`. The reply becomes the result. The next step uses the same session, even on a later run.
 - `failed` reports the error. The item stays `next` and the run exits 1.

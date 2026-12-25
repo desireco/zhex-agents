@@ -146,10 +146,20 @@ word _resets-at(resets: String) -> String
 word _stopped(t: Track, why: String) -> Track
     Track(t.limits, t.session, Turn(cost: t.turn.cost, saw-cost: t.turn.saw-cost, saw-plan: t.turn.saw-plan, over: why))
 
-## Take the cost a reply carried, for an agent that reports only at its end.
+## Take the cost a reply carried, for an agent that reports only at its end: the
+## total of its session, or what this turn alone cost.
 word after-reply(track: List<Track>, reply: executor.Reply) -> Unit
-    if not track[0].turn.saw-cost and reply.cost != ""
-        _on-cost(track, reply.cost)
+    let t = track[0]
+    if t.turn.saw-cost
+        return
+    if reply.session-cost != ""
+        _on-cost(track, reply.session-cost)
+    elif reply.cost != ""
+        let before = if t.session.last < 0
+            0
+        else
+            t.session.last
+        _on-cost(track, money.dollars(before + _dollars(reply.cost)))
 
 ## The task fields a finished turn changes.
 word changes(track: List<Track>) -> Map<String, String>

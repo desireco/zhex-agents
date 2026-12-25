@@ -182,11 +182,7 @@ word _save(folder: String, path: String, messages: List<Message>) -> Result<Unit
 word _key(setup: Setup) -> String
     if setup.key-name == ""
         return ""
-    let from-env = match env.get(setup.key-name)
-        case Option.Some(value)
-            text.trim(value)
-        case Option.None
-            ""
+    let from-env = text.trim(basics.setting(setup.key-name))
     if from-env != ""
         return from-env
     match _dotenv(setup.key-name)
@@ -581,18 +577,10 @@ word _read-event(body: http.Body, setup: Setup, key: String, started: Instant) -
                     return Option.Some(doc)
 
 word _event-choice(doc: Json) -> Option<Json>
-    match json.field(doc, "choices")
-        case Option.Some(value)
-            match value
-                case Json.List(choices)
-                    if list.length(choices) > 0
-                        Option.Some(choices[0])
-                    else
-                        Option.None
-                case _
-                    Option.None
-        case Option.None
-            Option.None
+    let choices = json.list(doc, "choices") catch []
+    if list.length(choices) == 0
+        return Option.None
+    Option.Some(choices[0])
 
 word _event-delta(doc: Json) -> Option<Json>
     match _event-choice(doc)
@@ -611,15 +599,7 @@ word _event-text(doc: Json) -> String
 word _event-tools(doc: Json, tools: List<_Tool>) -> Unit
     match _event-delta(doc)
         case Option.Some(delta)
-            match json.field(delta, "tool_calls")
-                case Option.Some(found)
-                    match found
-                        case Json.List(parts)
-                            _merge-tools(tools, parts)
-                        case _
-                            pass
-                case Option.None
-                    pass
+            _merge-tools(tools, json.list(delta, "tool_calls") catch [])
         case Option.None
             pass
 

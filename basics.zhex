@@ -17,6 +17,14 @@ word home() -> Option<String>
 word folder(owner: String) -> String
     file.join(owner, ".zhex-agents")
 
+## What the owner set in this variable, or the fallback when it is not there.
+word setting(name: String, fallback: String = "") -> String
+    match env.get(name)
+        case Option.Some(value)
+            value
+        case Option.None
+            fallback
+
 ## A named private folder below an owner home.
 word app(owner: String, name: String) -> String
     file.join(folder(owner), name)

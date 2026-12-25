@@ -31,15 +31,10 @@ word _default-runner() -> List<String>
 word runner(command: List<String>) -> List<String>
     if list.length(command) > 0
         return command
-    match env.get("RUNNER")
-        case Option.Some(value)
-            let parts = basics.words(value)
-            if list.length(parts) == 0
-                _default-runner()
-            else
-                parts
-        case Option.None
-            _default-runner()
+    let named = basics.words(basics.setting("RUNNER"))
+    if list.length(named) == 0
+        return _default-runner()
+    named
 
 word _before(a: Item, b: Item) -> Bool
     match a.priority

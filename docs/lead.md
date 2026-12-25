@@ -51,7 +51,7 @@ When you have landed it, the next step begins. After the last one it asks itself
 - **A question for you waits until nothing else can go on**, so other steps are not held up by it.
 - **A builder may be sent back three times.** After that the leader can only call it ready or ask you; when you ask for another round, there is one.
 - **What was learned, and what you answered,** goes into `goals/1/notes.md` and is told at every later question. You may correct it. `journal.md` beside `goals/` has one line for everything that happened, with the reason.
-- **The leader reads a copy of the project**, made anew for every decision in `goals/1/code`. It is given no permission, and nothing it does there reaches the project.
+- **The leader reads a copy of the project**, made for one decision and gone after it. It is given no permission, and nothing it does there reaches the project.
 - **It never approves, lands, pushes or writes to GitHub**, and nothing an agent writes can make it: the model picks one of a few decisions, and the program refuses the rest.
 - **At most two steps are open at once**, waiting for you included. `max-open: 1` in the goal's head changes that.
 

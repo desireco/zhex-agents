@@ -1,0 +1,25 @@
+use executor
+use task
+use usage
+
+const _task = "---\nstatus: next\nagent: codex\nmax-cost: 1.00\n---\n\nDo it.\n"
+
+word _cost(track: List<usage.Track>) -> String
+    match usage.changes(track)["cost"]
+        case Option.Some(value)
+            value
+        case Option.None
+            ""
+
+## An agent that says what a turn cost, and one that says what its session cost
+## so far, count the same, also when no report came during the turn.
+word test-after-reply()
+    for replies in [["0.10", "0.10", "0.25"], ["0.10", "0.20", "0.45"]]
+        let track: List<usage.Track> = [usage.start(task.parse(_task) try)]
+        for cost in replies
+            usage.begin(track)
+            if replies[1] == "0.10"
+                usage.after-reply(track, executor.Reply(words: "x", cost: cost))
+            else
+                usage.after-reply(track, executor.Reply(words: "x", session-cost: cost))
+        check.equal(_cost(track), "0.450000000")

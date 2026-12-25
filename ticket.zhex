@@ -163,17 +163,10 @@ word _show-status(root: String, home: String, name: String, args: List<String>) 
         list.append(places, status.Place(one, p.repository, p.base))
     print(status.json-document(sorted, places))
 
-word _one-project() -> Bool
-    match env.get("PROJECT")
-        case Option.Some(value)
-            value != ""
-        case Option.None
-            false
-
 # The worker beside a run is given only a home; its project is the one that
 # has this home.
 word _project-for-home(home: String) -> project.Project
-    if _one-project()
+    if basics.setting("PROJECT") != ""
         return project.read() try
     let root = choose.root() catch
         return project.read() try
@@ -307,7 +300,7 @@ word _main() -> Unit
         _work() try
         return
     let args = _parse-args() try
-    let one = args.given or _one-project()
+    let one = args.given or basics.setting("PROJECT") != ""
     if guide.answer(manual.whole(one, args.home), args.rest) try
         return
     if list.length(args.rest) > 0 and list.contains(["help", "-h", "--help"], args.rest[0])

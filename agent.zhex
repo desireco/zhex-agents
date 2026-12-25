@@ -273,13 +273,17 @@ word _effective-guide(definition: Agent, home: String) -> guide.Guide
 word _keep(state: State) -> Result<State, Error>
     ok(state)
 
-word _receive(state: State, words: String) -> Result<State, Error>
+## Add a next item with these words, for a `receive` that has looked at them.
+word add(state: State, words: String) -> State
     var id = 1
     for item in state.items
         if item.id >= id
             id = item.id + 1
     list.append(state.items, Item(id, words))
-    ok(state)
+    state
+
+word _receive(state: State, words: String) -> Result<State, Error>
+    ok(add(state, words))
 
 word _failed(state: State, item: Item, problem: Error) -> Unit
     console.err("item " + item.id + " failed: " + error.message(problem))
@@ -927,12 +931,10 @@ word command(definition: Agent, home: String, args: List<String>) -> Result<Unit
     ok()
 
 word _default-home(name: String) -> String
-    match basics.home()
-        case Option.Some(folder)
-            return basics.app(folder, name)
-        case Option.None
-            pass
-    console.fail("set HOME or give --home <folder>")
+    let home = _guide-home(name)
+    if home == ""
+        console.fail("set HOME or give --home <folder>")
+    home
 
 ## The entry point for an agent program.
 word start(definition: Agent) -> Unit

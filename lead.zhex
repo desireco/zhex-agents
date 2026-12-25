@@ -42,11 +42,7 @@ const _rounds = 4
 
 # The ticket program, as words of a command.
 word _program() -> List<String>
-    match env.get("LEAD_TICKET")
-        case Option.Some(value)
-            basics.words(value)
-        case Option.None
-            ["ticket"]
+    basics.words(basics.setting("LEAD_TICKET", "ticket"))
 
 word _goal(path: String) -> Goal
     let parts = frontmatter.split(file.read(path) try) catch
@@ -99,15 +95,18 @@ word _ticket(args: List<String>) -> String
 word _status() -> List<String>
     ["status", "--all", "--json"]
 
-# A copy of the project as it is now, for the leader to read. It is made anew
-# for every decision, so nothing the leader does in it matters.
-word _code(folder: String, goal: Goal) -> String
+# One decision, by a leader that can read the project as it is now: in a copy
+# made for this decision alone, so nothing it does there matters.
+word _decide(context: agent.Context, folder: String, goal: Goal, question: String, ways: List<decide.Way>, check: (decide.Decision) -> String) -> decide.Decision
+    let code = folder + "/code"
     for one in json.list(json.parse(_ticket(_status()) try) try, "projects") try
         if json.text(one, "name") try == goal.project
             let repository = json.text(one, "repository") try
             git.command(repository, ["fetch", "-q", "--all"]) try
-            git.copy(repository, json.text(one, "base") try, folder + "/code") try
-            return folder + "/code"
+            git.copy(repository, json.text(one, "base") try, code) try
+            let found = decide.one(context, question, ways, check, code) try
+            file.delete-tree(code) try
+            return found
     return err(error.new("goal", "ticket has no project named " + goal.project + "; add it with ticket add"))
 
 # The steps of a goal, in order, each with what `ticket` says about its file.
@@ -118,7 +117,7 @@ word _steps(folder: String) -> List<Step>
         let number = list.length(out) + 1
         let path = _path(folder, number)
         let words = file.read(path) try
-        var step = Step(number: number, title: text.trim(text.slice(text.split(words, "\n")[0], 2)), needs: _needs(words), path: path, print: _print(words))
+        var step = Step(number: number, title: decide.title(words), needs: _needs(words), path: path, print: _print(words))
         for row in rows
             if json.text(row, "words") try == path
                 step = Step(number: number, title: step.title, needs: step.needs, path: path, print: step.print, state: json.text(row, "state") try, reason: json.text(row, "reason") try, round: json.int(row, "round") try)
@@ -176,7 +175,7 @@ word _propose(state: agent.State, folder: String, count: Int, words: String, min
 
 word _plan(context: agent.Context, state: agent.State, folder: String, goal: Goal, mind: Mind) -> agent.Step
     let question = _known(context, folder, goal, [], mind) try + "\n\nMake the plan."
-    let found = decide.one(context, question, [decide.Way("plan", "the steps to the goal", {"steps": _form})], _good-plan(0, _), _code(folder, goal) try) try
+    let found = _decide(context, folder, goal, question, [decide.Way("plan", "the steps to the goal", {"steps": _form})], _good-plan(0, _)) try
     _propose(state, folder, 0, decide.field(found, "steps"), Mind()) try
 
 word _any(found: decide.Decision) -> String
@@ -196,7 +195,7 @@ word _answered(context: agent.Context, state: agent.State, folder: String, goal:
         return agent.next(state, "work", _save(Mind(approved: [step.print for step in steps], judged: mind.judged, asks: mind.asks)) try)
     let kept = [step for step in steps if _begun(step) or list.contains(mind.approved, step.print)]
     let question = _known(context, folder, goal, steps, mind) try + "\n\nThe owner was asked about the steps after " + list.length(kept) + " and said: " + context.answer + "\n\nWrite those steps anew."
-    let found = decide.one(context, question, [decide.Way("plan", "the steps after " + list.length(kept), {"steps": _form})], _good-plan(list.length(kept), _), _code(folder, goal) try) try
+    let found = _decide(context, folder, goal, question, [decide.Way("plan", "the steps after " + list.length(kept), {"steps": _form})], _good-plan(list.length(kept), _)) try
     for step in steps[list.length(kept):]
         file.delete(step.path) try
     _propose(state, folder, list.length(kept), decide.field(found, "steps"), mind) try
@@ -219,7 +218,7 @@ word _judge(context: agent.Context, state: agent.State, folder: String, goal: Go
         list.append(ways, decide.Way("ready", "it does what its ticket says and you found nothing wrong", {"checked": "what you looked at, for the owner", "learned": "what later steps need to know, or none"}))
     let change = text.slice(_ticket(["show", step.path, "--diff"]) try, 0, 100_000)
     let question = _known(context, folder, goal, steps, mind) try + "\n\nStep " + step.number + " is " + step.state + ", round " + step.round + ". " + step.reason + "\nIts checks passed if it waits for you; that is not enough. Look for what they do not show: what is deleted and where, what can reach a shell or a path, whether something can stop for good, tests that are missing or made weaker, more code than the ticket needs.\n\nThe ticket:\n" + file.read(step.path) try + "\n\nThe change:\n" + change + mind.news
-    let found = decide.one(context, question, ways, _any(_), _code(folder, goal) try) try
+    let found = _decide(context, folder, goal, question, ways, _any(_)) try
     _learn(folder, step, found) try
     if found.name == "ask"
         # Other steps go on first; the owner is asked when nothing else can be.
@@ -236,10 +235,10 @@ word _judge(context: agent.Context, state: agent.State, folder: String, goal: Go
 # Every step has landed: is that the goal?
 word _end(context: agent.Context, state: agent.State, folder: String, goal: Goal, steps: List<Step>, mind: Mind) -> agent.Step
     let count = list.length(steps)
-    let found = decide.one(context, _known(context, folder, goal, steps, mind) try + "\n\nEvery step has landed. Is the goal reached?", [
+    let found = _decide(context, folder, goal, _known(context, folder, goal, steps, mind) try + "\n\nEvery step has landed. Is the goal reached?", [
         decide.Way("reached", "nothing of the goal is left"),
         decide.Way("add", "something is left", {"steps": _form})
-    ], _good-plan(count, _), _code(folder, goal) try) try
+    ], _good-plan(count, _)) try
     if found.name == "reached"
         return agent.Step(state, "reached: " + found.why)
     _propose(state, folder, count, decide.field(found, "steps"), mind) try
@@ -319,11 +318,7 @@ word _receive(state: agent.State, words: String) -> Result<agent.State, Error>
     if ran.exit-code != 0
         return err(error.new("goal", "there is no file " + words))
     _goal(path) try
-    var id = 1
-    for item in state.items
-        id = item.id + 1
-    list.append(state.items, agent.Item(id, path))
-    ok(state)
+    ok(agent.add(state, path))
 
 ## Lead other agents to a goal: lead tell goal.md, then lead run.
 word main()

@@ -108,77 +108,41 @@ word _describe(home: String, item: agent.Item, at-opt: Option<saved.Progress>, j
         case Option.Some(value)
             if not held and value.reason != "" and value.phase != "blocked"
                 return _Desc("stopped at a limit", value.reason, at.round)
-            let phase = value.phase
-            if phase == "create" or phase == "prepare"
-                let state = if held
-                    "preparing"
-                else
-                    "stopped"
-                return _Desc(state, "", at.round)
-            if phase == "build"
-                let job = match job-opt
-                    case Option.Some(found)
-                        found
-                    case Option.None
-                        _Job()
-                if job.checks == "running"
-                    let state = if held
-                        "checking"
-                    else
-                        "stopped"
-                    return _Desc(state, "", at.round)
-                if job.status == "building"
-                    let state = if held
-                        "building"
-                    else
-                        "stopped"
-                    return _Desc(state, "", at.round)
-                if job.status == "review"
-                    if not held and at.round > 1
-                        return _Desc("waiting to start", "", at.round)
-                    let state = if held
-                        "checking"
-                    else
-                        "stopped"
-                    return _Desc(state, "", at.round)
-                if job.status == "blocked"
-                    if not held and at.round > 1
-                        return _Desc("waiting to start", "", at.round)
-                    return _Desc("blocked", at.reason, at.round)
-                let state = if held
-                    "building"
-                else
-                    "stopped"
-                return _Desc(state, "", at.round)
-            if phase == "commit"
-                let state = if held
-                    "checking"
-                else
-                    "stopped"
-                return _Desc(state, "", at.round)
-            if phase == "review"
-                let state = if held
-                    "in review"
-                else
-                    "stopped"
-                return _Desc(state, "", at.round)
-            if phase == "try"
-                let state = if held
-                    "trying"
-                else
-                    "stopped"
-                return _Desc(state, "", at.round)
-            if phase == "waiting"
+            let job = match job-opt
+                case Option.Some(found)
+                    found
+                case Option.None
+                    _Job()
+            if value.phase == "waiting"
                 return _Desc("waiting for you", "", at.round)
-            if phase == "done"
+            if value.phase == "done"
                 return _Desc("done", "", at.round)
-            if phase == "blocked"
+            if value.phase == "blocked"
                 return _Desc("blocked", at.reason, at.round)
-            let state = if held
-                phase
-            else
-                "stopped"
-            return _Desc(state, "", at.round)
+            if value.phase == "build" and job.checks != "running" and (job.status == "review" or job.status == "blocked")
+                # The last round is over, and this one has not begun.
+                if not held and at.round > 1
+                    return _Desc("waiting to start", "", at.round)
+                if job.status == "blocked"
+                    return _Desc("blocked", at.reason, at.round)
+            if not held
+                return _Desc("stopped", "", at.round)
+            _Desc(_doing(value.phase, job), "", at.round)
+
+# What a run is doing in this phase, in words.
+word _doing(phase: String, job: _Job) -> String
+    if phase == "create" or phase == "prepare"
+        "preparing"
+    elif phase == "commit" or (phase == "build" and (job.checks == "running" or job.status == "review"))
+        "checking"
+    elif phase == "build"
+        "building"
+    elif phase == "review"
+        "in review"
+    elif phase == "try"
+        "trying"
+    else
+        phase
 
 word _stat(path: String) -> (secs: Int, order: Int)
     if not file.exists(path)

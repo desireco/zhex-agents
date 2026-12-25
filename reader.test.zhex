@@ -2,8 +2,9 @@ use std/process
 use test-support
 
 word _run(root: String, script: String, args: List<String>) -> String
+    file.write(text.replace(script, "\n", "\n===\n"), root + "/script") try
     let argv = list.append-all([test-support.zhex(), "run", "reader.zhex", "-home", root + "/home"], args)
-    let ran = process.run(argv, process.ProcessOptions(env: {"READER_SCRIPT": script}, timeout-ms: 20_000)) try
+    let ran = process.run(argv, process.ProcessOptions(env: {"READER_SCRIPT": root + "/script", "READER_MAX_COST": ""}, timeout-ms: 20_000)) try
     check.equal(ran.exit-code, 0, ran.stderr)
     ran.stdout
 
@@ -36,7 +37,7 @@ word test-a-folder()
     _run(root, _garden, ["run"]) try
     check.equal(_run(root, "", ["topics", "garden"]) try, "garden\n- a.txt: Water the tomatoes.\n- d.txt: Water the tomatoes.\n")
     check.equal(file.list(folder) try, ["a.txt", "b.md", "c.txt", "d.txt", "picture.png", "z.txt"])
-    check.equal(file.list(root) try, ["home", "in", "key"])
+    check.equal(file.list(root) try, ["home", "in", "key", "script", "script.heard"])
     let journal = file.read(root + "/home/journal.md") try
     for part in ["decided file: plants", "asks: b.md: Work or home?", "answered: Office work", "decided leave: empty", "z.txt is a link"]
         check.true(text.contains(journal, part), part)
@@ -61,7 +62,8 @@ word test-stays()
     file.make-folder(root + "/in") try
     _run(root, "", ["tell", root + "/in"]) try
     # Stopped as with Ctrl-C, long after the text has come.
-    let child = proc.spawn(["timeout", "--preserve-status", "-s", "INT", "8", test-support.zhex(), "run", "reader.zhex", "-home", root + "/home", "run", "-stay"], ".", true, {"READER_SCRIPT": _garden}, "inherit") try
+    file.write(_garden, root + "/script") try
+    let child = proc.spawn(["timeout", "--preserve-status", "-s", "INT", "8", test-support.zhex(), "run", "reader.zhex", "-home", root + "/home", "run", "-stay"], ".", true, {"READER_SCRIPT": root + "/script", "READER_MAX_COST": ""}, "inherit") try
     defer proc.kill(child)
     var waited = 0
     while waited < 100 and not text.contains(file.read(root + "/home/journal.md") catch "", "waits for a change")

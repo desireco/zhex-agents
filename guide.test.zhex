@@ -208,10 +208,12 @@ word test-damaged-state()
     check.equal(broken.exit-code, 0, broken.stderr)
     check.true(text.contains(broken.stdout, "damaged or unreadable"), broken.stdout)
     file.make-folder(home + "/.zhex-agents/chat", true) try
+    # Without its list the conversations are still there.
     file.write("{bad", home + "/.zhex-agents/chat/index.json") try
+    file.write("{}", home + "/.zhex-agents/chat/one.json") try
     let chat = _cli("chat.zhex", ["llm"], vars) try
     check.equal(chat.exit-code, 0, chat.stderr)
-    check.true(text.contains(chat.stdout, "damaged or unreadable"), chat.stdout)
+    check.true(text.contains(chat.stdout, "Conversations: 1 in"), chat.stdout)
 
 ## status --json has a version, one ticket's fields, instant times and decimal dollars.
 word test-status-json()

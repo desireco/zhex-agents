@@ -4,12 +4,9 @@
 
 use agent
 use basics
-use budget
 use decide
-use executor
 use guide
 use known
-use scripted
 use watch
 
 ## What it keeps between its steps: the texts it has dealt with, and the one
@@ -99,37 +96,20 @@ word _show-topics(context: agent.Context, state: agent.State, args: List<String>
             print(text.trim(file.read(context.home + "/topics/" + topic + ".md") try))
     ok(state)
 
-word _who() -> executor.Executor
-    match env.get("READER_SCRIPT")
-        case Option.Some(replies)
-            scripted.new(text.split(replies, "\n"), [])
-        case Option.None
-            known.agent(env.get("READER") |> _or("opencode"), known.Choice(model: env.get("READER_MODEL") |> _or(""))) try
-
-word _or(found: Option<String>, fallback: String) -> String
-    match found
-        case Option.Some(value)
-            value
-        case Option.None
-            fallback
-
 ## Sort the texts of a folder: reader tell <folder>, then reader run --stay.
 word main()
-    let who = _who() catch problem
+    let who = known.chosen("READER") catch problem
         console.fail(error.message(problem))
     let manual = guide.Guide(
         purpose: "Waits for texts in a folder and keeps a list of them for each topic; asks the owner when it is not sure.",
         owner: "The owner names the folder, answers its questions, and may change the lists.",
         never: "It never moves, changes or deletes a text.",
         files: [guide.Place("~/.zhex-agents/reader/topics/<topic>.md", "one line for each text of the topic", "program adds; the owner may change them")],
-        settings: [
-            guide.Field(name: "READER", default: "opencode", meaning: "The agent that decides.", writer: "owner", example: "codex", where: "environment"),
-            guide.Field(name: "READER_MODEL", default: "the agent's own", meaning: "Its model.", writer: "owner", example: "some/model", where: "environment")
-        ])
+        settings: known.settings("READER", "decides", "5.00"))
     agent.start(agent.Agent(
         name: "reader",
         executor: who,
         step: _step(_, _, _),
         guide: manual,
-        limits: budget.Limits(max-turns: 500),
+        limits: known.limits("READER", "5.00"),
         commands: [agent.Action("topics", "topics [<topic>]", "Prints the lists, or one of them.", _show-topics(_, _, _))]))

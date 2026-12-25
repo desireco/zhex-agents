@@ -131,3 +131,7 @@ word parts(words: String) -> List<String>
         elif list.length(out) > 0
             out[-1] = out[-1] + "\n" + line
     out
+
+## The first line of such a part, without the "# ".
+word title(part: String) -> String
+    text.trim(text.slice(text.split(part, "\n")[0], 2))

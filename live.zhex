@@ -164,21 +164,13 @@ word _by-category(options: List<acp.ConfigOption>, category: String) -> Option<a
     Option.None
 
 word _resolve(option: acp.ConfigOption, wanted: String, code: String, label: String) -> Result<String, Error>
-    let exact = _matching(option.values, wanted, 0)
-    if list.length(exact) == 1
-        return ok(exact[0])
-    if list.length(exact) > 1
-        return err(_several(code, label, wanted, exact))
-    let folded = _matching(option.values, wanted, 1)
-    if list.length(folded) == 1
-        return ok(folded[0])
-    if list.length(folded) > 1
-        return err(_several(code, label, wanted, folded))
-    let suffix = _matching(option.values, wanted, 2)
-    if list.length(suffix) == 1
-        return ok(suffix[0])
-    if list.length(suffix) > 1
-        return err(_several(code, label, wanted, suffix))
+    # As it is written, then in any case, then by its last part.
+    for mode in [0, 1, 2]
+        let found = _matching(option.values, wanted, mode)
+        if list.length(found) == 1
+            return ok(found[0])
+        if list.length(found) > 1
+            return err(_several(code, label, wanted, found))
     err(_unknown(code, label, wanted, option))
 
 word _matching(values: List<acp.ConfigValue>, wanted: String, mode: Int) -> List<String>
@@ -197,7 +189,7 @@ word _matching(values: List<acp.ConfigValue>, wanted: String, mode: Int) -> List
     found
 
 word _several(code: String, label: String, wanted: String, matches: List<String>) -> Error
-    error.new(code, label + " \"" + wanted + "\" matches several offered values: " + text.join(_first-five(matches), ", "))
+    error.new(code, label + " \"" + wanted + "\" matches several offered values: " + text.join(matches[:5], ", "))
 
 word _unknown(code: String, label: String, wanted: String, option: acp.ConfigOption) -> Error
     let names = _closest(option.values, wanted)
@@ -210,29 +202,11 @@ type _Rank = record
     score: Int
 
 word _closest(values: List<acp.ConfigValue>, wanted: String) -> List<String>
-    let ranked: List<_Rank> = []
-    for allowed in values
-        let item = _Rank(allowed.value, _score(allowed.value, wanted))
-        var at = list.length(ranked)
-        for i in range(0, list.length(ranked))
-            if item.score < ranked[i].score
-                at = i
-                break
-        list.insert(ranked, at, item)
-    let out: List<String> = []
-    for i in range(0, list.length(ranked))
-        if i >= 5
-            break
-        list.append(out, ranked[i].value)
-    out
+    let ranked = list.sort-by([_Rank(one.value, _score(one.value, wanted)) for one in values], _by-score(_))
+    [one.value for one in ranked[:5]]
 
-word _first-five(values: List<String>) -> List<String>
-    let out: List<String> = []
-    for i in range(0, list.length(values))
-        if i >= 5
-            break
-        list.append(out, values[i])
-    out
+word _by-score(one: _Rank) -> Int
+    one.score
 
 word _score(allowed: String, wanted: String) -> Int
     let a = text.lower(allowed)

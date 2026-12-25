@@ -39,7 +39,7 @@ word test-look()
     let folder = root + "/home/.zhex-agents/look/looks/1"
     let page = file.read(folder + "/findings.md") try
     check.true(text.contains(page, "## 1. It is lost") and text.contains(page, "## 2. It is blue"), page)
-    check.true(text.contains(page, "- It is small (false: it is big)"), page)
+    check.true(text.contains(page, "- It is small (it is big)"), page)
     check.false(file.exists(folder + "/code"))
     check.equal(test-support.sh(["git", "status", "--porcelain"], root + "/repo") try, "")
     # The second question knows what was found, the second reader only the claim.
