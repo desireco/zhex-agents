@@ -1,0 +1,157 @@
+# Tickets
+
+`ticket.zhex` takes a ticket, has one agent build it and another agent, or you, review it. It sends the findings back to the builder and leaves you a branch.
+
+Build the one program with `./install.sh`. It compiles `ticket.zhex` to `ticket` in `~/.local/bin`, or in the folder you name:
+
+```bash
+./install.sh
+```
+
+`zhex run ticket.zhex …` also works. Under `zhex run`, put an option that starts with `--` after `--`:
+
+```bash
+zhex run ticket.zhex change 12 -- --file findings.md
+```
+
+The ticket agent needs `gh` signed in, `rsync`, `flock` and `realpath`.
+
+## Project file
+
+Write a project file once for each repository:
+
+```markdown
+---
+repository: /work/app
+base: main
+worktrees: /work/app-tickets
+prepare: npm ci
+builder: zhex
+builder-model: some/model
+reviewer: codex
+rounds: 3
+---
+
+Read AGENTS.md first. Write the tests before the change.
+
+## Done when
+
+- just check
+- just test
+```
+
+Give the project a short name and its own home folder:
+
+```bash
+ticket add zhex project.md
+ticket projects
+```
+
+`ticket add <name> <file>` checks the file and copies it to `~/.zhex-agents/projects/<name>.md`. Its home is `~/.zhex-agents/projects/<name>/`. A name is letters, digits, `-` and `_`. Then hand it tickets, by number or as a Markdown file:
+
+```bash
+ticket tell zhex 12
+ticket tell notes/idea.md
+ticket run
+```
+
+The text is given to the builder for every ticket. The checks come only from `## Done when` in the project file. A list like that in a ticket is part of its text and runs nothing.
+
+| Field | Default | Meaning |
+| --- | --- | --- |
+| `repository`, `base`, `worktrees` | required | The repository, where branches start, and the folder for worktrees. |
+| `prepare` | none | One command, run once in each new worktree. |
+| `builder`, `reviewer` | required | A known agent, `zhex`, or a whole command. `reviewer` may also be `me`. |
+| `builder-model`, `builder-thinking`, and the same for `reviewer` | the agent's own | As in a task file. `zhex` needs a model. Not with `reviewer: me`. |
+| `builder-permissions` | `refuse` | `refuse` or `allow-once`. A reviewer is always refused. |
+| `rounds` | 3 | How often a change may be built and reviewed. |
+| `commit-subject` | `{title} (#{number})` | The first line of the commit. `{number}` and `{title}` stand for the ticket. |
+
+## Named projects
+
+A command may name its project as its first word: `ticket zhex show 12`. `tell` takes it as its first word too: `ticket tell zhex 12`.
+
+Without a name, a command takes the only project with that ticket. Else it takes the project whose repository or worktrees hold the present folder. Else it takes the only project there is. When it is still open, it refuses and lists the choices with the command to type.
+
+`PROJECT` and `--home` name one project file and home folder and turn named projects off. An existing home such as `~/.zhex-agents/ticket` is not moved. To make it a named project, copy its project file to `~/.zhex-agents/projects/<name>.md` and move `~/.zhex-agents/ticket` to `~/.zhex-agents/projects/<name>`.
+
+## Status and runs
+
+`ticket` alone and `ticket status` show every project's tickets, newest first, one line each: the project, the number, what happens now, the round when it is past the first, how long, the dollars when the agent reports them, and the title.
+
+What happens now is `waiting to start`, `preparing`, `building`, `checking`, `in review`, `waiting for you`, `blocked`, `done`, or `stopped` when the ticket is in the middle of its work and no run holds the folder. Finished tickets show for two days; `ticket status --all` shows the rest. A blocked ticket has its reason on a second line, cut to the width of the screen. `status` reads the files that are there, without a lock, so it answers while a run is going.
+
+`ticket run` runs every project that has work, one after the other; `ticket run zhex` runs just that project. A ticket told while a run is going goes to `inbox/<id>.json` in the project's home, written whole and moved into place. The run takes the inbox up before it looks for its next ticket, and every later run does too. `status` shows such a ticket as `waiting to start`. Nothing is lost or taken twice when a run is stopped in between.
+
+`TICKET_WORKER` set to `zhex run ticket.zhex` works on two tickets at once. `ticket help` or `ticket -h` lists the commands. An unknown command prints the same list and exits 1.
+
+A ticket keeps the instructions and checks it began with, saved with it at its first step. When the project file has other ones now, `run` and `show` say so in one line. `ticket change <number> --new-instructions "words"` takes the project's new instructions and checks into the same conversation; the words are sent as feedback. Settings such as the model, limits, rounds and permissions are read from the project file each time.
+
+## What a ticket run does
+
+The builder is told the runner's rules before your own: it may read and write only in its worktree, a shell command that goes elsewhere is refused, a refusal is not to be tried by another route, and how to report `blocked:`. A refusal the builder can work around goes back to it by itself, twice, before the owner is asked.
+
+For each ticket it reads the text with `gh`, makes the branch `ticket-<number>` and a worktree from `base`, runs `prepare` there, and gives the builder the ticket with your instructions and checks. It commits what the builder left, and shows the whole change to the reviewer. Findings go back to the builder in the same conversation. When the reviewer agrees, the item is `done`; after `rounds` rounds without agreement it is `blocked` with the last findings. `show` shows the result: the branch, the last review, the files the commit adds, and the commands to look at the change.
+
+The commit holds what the builder left and nothing else. Before the checks run, the runner notes what the worktree holds and keeps that with the job. A file that appears later, or a tracked file the builder had not changed, is left out of the commit and named in the report. A file the builder left that a check changed afterwards is committed as it is then. An untracked file a check makes is remembered with its contents for as long as the ticket is open, so every later round and every turn after a failed check leaves it out and names it in the report too. When the builder changes that file afterwards, it is the builder's and is committed. The report and `status` list the files the commit adds, so a stray file the builder itself added is seen.
+
+- **It never merges, pushes, or writes to a ticket.** That is yours.
+- **Stopped at any point, the next run goes on** and does not repeat a build, a review or a branch that was finished.
+- **A branch or worktree of that name that it did not make is left alone**, and the item is `blocked`.
+- **Each round costs a turn or more of the builder and, unless the reviewer is you, the reviewer.** Builder and reviewer have to be named, so that no account is used by default.
+- Before a review the worktree is copied into the ticket's folder, large ignored folders included, and deleted after it. An owner review does not copy the worktree. A review stopped in the middle keeps its copy until the review is taken up again or answered, and then removes it.
+
+## Review it yourself
+
+Set `reviewer: me` to review each change yourself. No reviewer agent is started and no account is used. `reviewer: me` takes no `reviewer-model`, `reviewer-thinking` or `reviewer-permissions`; any of them is an error.
+
+After the build is committed and its checks pass, the item is `waiting` and the run goes on with the next ticket. A run with only waiting items prints each with its `show` command and exits 0. `status` says which items wait and since when.
+
+```bash
+ticket show 12
+ticket approve 12
+ticket change 12 "missing case"
+ticket change 12 --file findings.md
+ticket run
+```
+
+The commands take the number or the Markdown file name you gave `tell`, and the number in a file's name as well: `show 12` finds a ticket told as `notes/12.md`. When two tickets share a name or a number, the command is refused and lists them with their full words. An unknown one is refused and lists the tickets that wait.
+
+`show` prints the branch, the worktree, the checks, the files the commit adds, the round, the findings of the round before, and `git diff <base>..<branch>` for the whole change. From the second round on it also prints the command for what changed since the last review.
+
+`show` and `status` answer at once while a run is going: they only read files that are replaced whole. `approve` and `change` write the answer to the round's `result.json` first, which works during a run too. When no run holds the folder, they take the answer in at once. When one does, they say the answer is saved and that the next `run` takes it up. Only `change` for a `blocked` ticket has to wait for the run: it says so and changes nothing.
+
+`approve` finishes the item as `done`. `change` sends the words, or the text of `--file <path>`, to the builder in its own session, and the next `run` builds the next round. At the last round, `change` blocks the item with those findings. `change` also takes a `blocked` item up again as the next round, including one blocked by a refused permission or the last round, and one blocked before its first build, which goes on at the step that failed. An answer for a ticket that is not waiting, or for a round that was already answered, is refused and changes nothing. If the branch changed after the build, `approve` and `change` refuse it and change nothing. The owner's answer is kept in the review folder's `result.json`, as an agent's is.
+
+## Where files are
+
+| Path | What it holds |
+| --- | --- |
+| `~/.zhex-agents/ticket/` | Home of the ticket agent when no named project is used: `state.json`, `state.lock`, `jobs/`, `tickets/`, `inbox/`, `sessions/`. |
+| `~/.zhex-agents/projects/<name>.md` | Copy of a named project file. |
+| `~/.zhex-agents/projects/<name>/` | Home of a named project, with the same layout as `~/.zhex-agents/ticket/`. |
+| `~/.zhex-agents/<agent>/` | Home of an agent program, such as `~/.zhex-agents/clerk/state.json`; served sessions are under `sessions/<id>/`. |
+| `~/.zhex-agents/zhex-sessions/<id>/` | One `zhex` agent session: `context/transcript.json`, `outputs/`, `tmp/`, `last-good.json` and `meter.json`. |
+| `~/.zhex-agents/chat/` | Chat conversations and their index. |
+| `~/.zhex-agents/usage.jsonl` | One line per turn the runner ran, unless `ZHEX_USAGE_DIR` names another folder. |
+| `~/.zhex-agents/remote/<id>.md` | Copy of a task on the machine it runs on. |
+| `~/.zhex-agents/bin/runner` | The compiled runner on another machine. |
+
+Inside a ticket home, `jobs/<item id>-<name>.md` holds each job, `tickets/<id>/` holds `issue.json`, `tree.json`, `progress.json` and `review-<round>/`, and `inbox/<id>.json` holds a ticket told during a run.
+
+Each `zhex` session keeps its own build cache under its `tmp/` folder, in `~/.zhex-agents/zhex-sessions/<id>/tmp`; the conversation, the notes and the meter stay beside it. The cache is not shared: one session could then change what another one builds from. When a ticket is `done`, approved, the runner empties its sessions' `tmp/` folders; the conversation, the notes and the meter stay, so the session can still be continued. A ticket that waits or is blocked keeps everything, because it can still be continued.
+
+## Cleaning up
+
+`clean` lists what finished work still holds, with sizes, and removes it only with `--yes`:
+
+```bash
+ticket clean
+ticket clean --yes
+```
+
+It looks at the ticket agent's own home folder and at the `zhex` sessions its jobs name. It removes the caches of done tickets, their review copies, and their worktrees whose branch is merged into `base` and holds no change of its own. A worktree is removed with `git worktree remove`, so a change saved after the list was made is not lost, and when git refuses, `clean` says why and goes on with the others.
+
+A branch is merged when its commit is in `base`, or when its whole change is already there as after a squash; when in doubt it is not merged. It never touches work that is waiting or running, a branch that is not merged, or a folder it did not make. A folder that looks like one of its sessions but is not is listed as not its own and left alone; another agent's session id is left alone without a word.
+
+Sizes come from `du`, which does not follow links, so a link that leads out is not counted and a link that goes round is safe. It takes `state.lock` without waiting and says so when a run is going. Only paths this program made, resolved with `realpath` and inside the folders it expects, are removed, and a symbolic link is removed itself, never followed.
