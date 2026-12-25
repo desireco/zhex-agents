@@ -14,7 +14,15 @@ word _exec(path: String, body: String) -> Unit
 word _sample(extra: String = "") -> String
     "---\nrepository: /repo\nbase: main\nworktrees: /trees\nbuilder: codex\nreviewer: me\n" + extra + "---\nKeep this.\n## Done when\n- true"
 
-word _node(number: String, column: String = "Ready", creator: String = "owner", state: String = "OPEN", labels: List<String> = ["ready"], assoc: String = "OWNER", title: String = "", repo: String = "owner/repo", archived: Bool = false, author: String = "owner", id: String = "") -> Json
+# A move of a card as GitHub tells it on the issue.
+word _moved(who: String, column: String, board: String = "project-1") -> Json
+    Json.Object({
+        "status": Json.Text(column),
+        "project": Json.Object({"id": Json.Text(board)}),
+        "actor": Json.Object({"login": Json.Text(who)})
+    })
+
+word _node(number: String, column: String = "Ready", mover: String = "owner", state: String = "OPEN", labels: List<String> = ["ready"], assoc: String = "OWNER", title: String = "", repo: String = "owner/repo", archived: Bool = false, author: String = "owner", id: String = "", moves: List<Json> = []) -> Json
     let names = [Json.Object({"name": Json.Text(one)}) for one in labels]
     var content: Map<String, Json> = {}
     if number == ""
@@ -38,6 +46,11 @@ word _node(number: String, column: String = "Ready", creator: String = "owner", 
         map.put(content, "author", Json.Object({"login": Json.Text(author)}))
         map.put(content, "repository", Json.Object({"nameWithOwner": Json.Text(repo)}))
         map.put(content, "labels", Json.Object({"nodes": Json.List(names)}))
+        let told = if list.length(moves) == 0
+            [_moved("robot", "Inbox"), _moved(mover, column)]
+        else
+            moves
+        map.put(content, "timelineItems", Json.Object({"nodes": Json.List(told)}))
     let card-id = if id != ""
         id
     elif number != ""
@@ -48,11 +61,14 @@ word _node(number: String, column: String = "Ready", creator: String = "owner", 
         "id": Json.Text(card-id),
         "isArchived": Json.Bool(archived),
         "fieldValueByName": Json.Object({
-            "name": Json.Text(column),
-            "creator": Json.Object({"login": Json.Text(creator)})
+            "name": Json.Text(column)
         }),
         "content": Json.Object(content)
     })
+
+# A card in Ready with these moves behind it.
+word _history(number: String, moves: List<Json>) -> Json
+    _node(number, "Ready", "owner", "OPEN", ["ready"], "OWNER", "", "owner/repo", false, "owner", "", moves)
 
 word _page-json(nodes: List<Json>, more: Bool, cursor: String) -> String
     let end: Json = if cursor == ""
@@ -278,7 +294,7 @@ word test-board-rules()
     let lines = _lines(out)
     check.equal(lines, [
         "take #11 Fix 11",
-        "skip #12 Fix 12: creator other is not the board owner owner; only the board owner moves cards to Ready",
+        "skip #12 Fix 12: moved by other, not by the board owner owner; only the board owner moves cards to Ready",
         "skip #13 Fix 13: issue #13 is CLOSED, not open",
         "skip #14 Fix 14: author owner is CONTRIBUTOR; their text is left alone for the owner to rewrite",
         "skip #15 Fix 15: it does not have the label ready",
@@ -410,6 +426,28 @@ word test-gh-failures()
     let broken-said = broken.stdout + broken.stderr
     check.true(text.contains(broken-said, "cannot read the project board"), broken-said)
 
+## The last move on this board decides, not who gave the card its first column.
+word test-last-move()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let nodes = [
+        _history("11", [_moved("robot", "Inbox"), _moved("owner", "Ready")]),
+        _history("12", [_moved("owner", "Ready"), _moved("owner", "Todo"), _moved("other", "Ready")]),
+        _history("13", [_moved("other", "Ready"), _moved("owner", "Ready", "project-2")]),
+        _history("14", [_moved("owner", "Ready"), _moved("other", "Todo")]),
+        _history("15", [_moved("owner", "Ready", "project-2")])
+    ]
+    _setup(root, nodes) try
+    let unknown = "GitHub does not say who moved it to Ready; look again in a moment, or move it out and back"
+    let other = "moved by other, not by the board owner owner; only the board owner moves cards to Ready"
+    check.equal(_lines(_call(root, ["board"]) try), [
+        "take #11 Fix 11",
+        "skip #12 Fix 12: " + other,
+        "skip #13 Fix 13: " + other,
+        "skip #14 Fix 14: " + unknown,
+        "skip #15 Fix 15: " + unknown
+    ])
+
 ## Untrusted text stays on one line: one card produces one line.
 word test-flat-title()
     let root = test-support.scratch() try
@@ -419,7 +457,7 @@ word test-flat-title()
     let lines = _lines(out)
     check.equal(list.length(lines), 2)
     check.equal(lines[0], "take #11 Fix 11 skip #12 Fake: harmless")
-    check.equal(lines[1], "skip #12 Fix 12: creator other login is not the board owner owner; only the board owner moves cards to Ready")
+    check.equal(lines[1], "skip #12 Fix 12: moved by other login, not by the board owner owner; only the board owner moves cards to Ready")
 
 ## Owner logins and labels match without case, as GitHub matches them.
 word test-case-insensitive()

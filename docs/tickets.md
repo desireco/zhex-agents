@@ -120,7 +120,7 @@ board-from: Ready
 
 `ticket board` changes nothing. It lists, in board order, the cards of `board-from` that would be taken, and for every other card in `board-from` why not. Archived cards are skipped. A card would be taken when
 
-- only the board owner moved it to `board-from` — the owner part of `board`, matched without case. Only the owner moves cards to `board-from`, and no agent may move a card there;
+- only the board owner moved it to `board-from` — the owner part of `board`, matched without case. The last move of the card on this board counts, as the issue's own history tells it. Only the owner moves cards to `board-from`, and no agent may move a card there;
 - its issue is open in `tickets`, and is from that repository, matched without case; a card from another repository is skipped and its number is never read as an issue here;
 - its text was written by the owner, a member or a collaborator; another's text is named and left alone for the owner to rewrite;
 - it has `board-label`, matched without case, and not `epic`;

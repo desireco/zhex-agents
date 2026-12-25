@@ -11,7 +11,7 @@ use std/process
 ## it is linked to.
 type Card = record
     column: String
-    creator: String
+    mover: String
     number: String
     title: String
     body: String
@@ -30,8 +30,9 @@ type _Read = record
     cards: List<Card> = []
 
 ## The GraphQL query that reads a page of cards with their status column, the
-## login that moved each card where it is, and the linked issue in one read.
-const _query = "query($owner: String!, $number: Int!, $cursor: String, $filter: String) { repositoryOwner(login: $owner) { ... on ProjectV2Owner { projectV2(number: $number) { id field(name: \"Status\") { ... on ProjectV2SingleSelectField { id options { id name } } } items(first: 100, after: $cursor, query: $filter) { pageInfo { hasNextPage endCursor } nodes { id isArchived fieldValueByName(name: \"Status\") { ... on ProjectV2ItemFieldSingleSelectValue { name creator { login } } } content { __typename ... on DraftIssue { title } ... on PullRequest { title } ... on Issue { number title body state authorAssociation author { login } repository { nameWithOwner } labels(first: 100) { nodes { name } } } } } } } } } }"
+## linked issue, and the last moves of its card in one read. The creator of the
+## status value is no use here: it stays who gave the card its first column.
+const _query = "query($owner: String!, $number: Int!, $cursor: String, $filter: String) { repositoryOwner(login: $owner) { ... on ProjectV2Owner { projectV2(number: $number) { id field(name: \"Status\") { ... on ProjectV2SingleSelectField { id options { id name } } } items(first: 100, after: $cursor, query: $filter) { pageInfo { hasNextPage endCursor } nodes { id isArchived fieldValueByName(name: \"Status\") { ... on ProjectV2ItemFieldSingleSelectValue { name } } content { __typename ... on DraftIssue { title } ... on PullRequest { title } ... on Issue { number title body state authorAssociation author { login } repository { nameWithOwner } labels(first: 100) { nodes { name } } timelineItems(last: 20, itemTypes: [PROJECT_V2_ITEM_STATUS_CHANGED_EVENT]) { nodes { ... on ProjectV2ItemStatusChangedEvent { status project { id } actor { login } } } } } } } } } } } }"
 
 const _move-query = "mutation($project: ID!, $item: ID!, $field: ID!, $option: ID!) { updateProjectV2ItemFieldValue(input: {projectId: $project, itemId: $item, fieldId: $field, singleSelectOptionId: $option}) { projectV2Item { id } } }"
 
@@ -104,8 +105,24 @@ word _text(node: Json, path: String) -> String
         case _
             ""
 
+# Who moved the card of this board to the column it is in, or "" when the last
+# move GitHub tells of is another one. An issue may be on other boards too.
+word _mover(node: Json, board: String, column: String) -> String
+    var who = ""
+    match _under(node, "content timelineItems nodes")
+        case Json.List(moves)
+            for move in moves
+                if board != "" and _text(move, "project id") == board
+                    who = if _text(move, "status") == column
+                        _text(move, "actor login")
+                    else
+                        ""
+        case _
+            pass
+    who
+
 # One card, with the issue it links. What is not there stays "".
-word _card(node: Json) -> Card
+word _card(node: Json, board: String) -> Card
     let labels: List<String> = []
     match _under(node, "content labels nodes")
         case Json.List(found)
@@ -113,9 +130,10 @@ word _card(node: Json) -> Card
                 list.append(labels, _text(label, "name"))
         case _
             pass
+    let column = _text(node, "fieldValueByName name")
     Card(
-        column: _text(node, "fieldValueByName name"),
-        creator: _text(node, "fieldValueByName creator login"),
+        column: column,
+        mover: _mover(node, board, column),
         number: _text(node, "content number"),
         title: _text(node, "content title"),
         body: _text(node, "content body"),
@@ -148,7 +166,7 @@ word _pages(p: project.Project, columns: List<String>, found: List<Card>, cursor
     for node in json.list(items, "nodes") try
         let archived = json.bool(node, "isArchived") catch false
         if not archived
-            list.append(found, _card(node))
+            list.append(found, _card(node, _text(board, "id")))
     if not json.bool(json.object(items, "pageInfo") try, "hasNextPage") try
         return board
     let next = _text(items, "pageInfo endCursor")
@@ -198,8 +216,10 @@ word _card-problem(p: project.Project, card: Card) -> String
     let who = owner(p.board)
     if card.number == ""
         return "it has no linked issue"
-    if text.lower(card.creator) != text.lower(who)
-        return "creator " + _flat(card.creator) + " is not the board owner " + who + "; only the board owner moves cards to " + p.board-from
+    if card.mover == ""
+        return "GitHub does not say who moved it to " + _flat(card.column) + "; look again in a moment, or move it out and back"
+    if text.lower(card.mover) != text.lower(who)
+        return "moved by " + _flat(card.mover) + ", not by the board owner " + who + "; only the board owner moves cards to " + p.board-from
     if text.lower(card.repository) != text.lower(p.tickets)
         return "issue #" + card.number + " is from " + _flat(card.repository) + ", not " + p.tickets
     if text.upper(card.state) != "OPEN"

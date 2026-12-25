@@ -54,6 +54,11 @@ word _read(state: String, args: List<String>) -> Unit
         let title = text.trim(file.read(folder + "/title") try)
         let option = text.trim(file.read(folder + "/column") try)
         let repo = text.trim(file.read(folder + "/repo") catch "owner/repo")
+        let moved = Json.Object({
+            "status": Json.Text(_column(option)),
+            "project": Json.Object({"id": Json.Text("project-1")}),
+            "actor": Json.Object({"login": Json.Text("owner")})
+        })
         let content = Json.Object({
             "__typename": Json.Text("Issue"),
             "number": Json.Number(number),
@@ -63,14 +68,14 @@ word _read(state: String, args: List<String>) -> Unit
             "authorAssociation": Json.Text("OWNER"),
             "author": Json.Object({"login": Json.Text("owner")}),
             "repository": Json.Object({"nameWithOwner": Json.Text(repo)}),
-            "labels": Json.Object({"nodes": Json.List([Json.Object({"name": Json.Text("ready")})])})
+            "labels": Json.Object({"nodes": Json.List([Json.Object({"name": Json.Text("ready")})])}),
+            "timelineItems": Json.Object({"nodes": Json.List([moved])})
         })
         list.append(nodes, Json.Object({
             "id": Json.Text(id),
             "isArchived": Json.Bool(false),
             "fieldValueByName": Json.Object({
-                "name": Json.Text(_column(option)),
-                "creator": Json.Object({"login": Json.Text("owner")})
+                "name": Json.Text(_column(option))
             }),
             "content": content
         }))
