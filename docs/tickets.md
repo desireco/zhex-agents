@@ -75,6 +75,12 @@ The text is given to the builder for every ticket. The checks come only from `##
 | reviewer-permissions | owner | refuse | Must be refuse; the reviewer is always refused. | refuse |
 | reviewer-max-cost | owner | none | Most dollars for the reviews of a ticket; not with reviewer: me. | 0.50 |
 | reviewer-max-plan | owner | none | Share of the plan at which the reviewer stops; not with reviewer: me. | 80 |
+| trier | owner | none | A known agent, zhex, or a whole command that tries a finished change as its user would; no default. | codex |
+| trier-model | owner | the agent's own | Model for the trier; zhex needs one. | gpt-6.2-astra |
+| trier-thinking | owner | the agent's own | Thinking level for the trier. | medium |
+| trier-max-cost | owner | none | Most dollars for the tries of a ticket. | 0.50 |
+| trier-max-plan | owner | none | Share of the plan at which the trier stops. | 80 |
+| trier-auto | owner | no | yes tries every built ticket at the end of its build, before it waits for you; needs reviewer: me. | yes |
 | rounds | owner | 3 | How often a change may be built and reviewed. | 3 |
 | commit-subject | owner | {title} (#{number}) | First line of the commit; needs {number} and {title}. | {title} (#{number}) |
 | land | owner | off | off refuses ticket land; push allows it. | push |
@@ -94,7 +100,7 @@ Without a name, a command takes the only project with that ticket. Else it takes
 
 `ticket` alone and `ticket status` show every project's tickets, newest first, one line each: the project, the number, what happens now, the round when it is past the first, how long, the dollars when the agent reports them, and the title.
 
-What happens now is `waiting to start`, `preparing`, `building`, `checking`, `in review`, `waiting for you`, `blocked`, `done`, or `stopped` when the ticket is in the middle of its work and no run holds the folder. Finished tickets show for two days; `ticket status --all` shows the rest. A blocked ticket has its reason on a second line, cut to the width of the screen. `status` reads the files that are there, without a lock, so it answers while a run is going.
+What happens now is `waiting to start`, `preparing`, `building`, `checking`, `in review`, `trying`, `waiting for you`, `blocked`, `done`, or `stopped` when the ticket is in the middle of its work and no run holds the folder. Finished tickets show for two days; `ticket status --all` shows the rest. A blocked ticket has its reason on a second line, cut to the width of the screen. `status` reads the files that are there, without a lock, so it answers while a run is going.
 
 `ticket status --json` prints one JSON document for a caller that wants data: `version` is 1, and `tickets` has one entry per row with `project`, `id`, `number`, `state`, `round`, `elapsed`, `cost`, `title`, `reason` and `since`. `cost` is decimal text or null and `since` is an instant or null; `--all` adds finished tickets.
 
@@ -142,6 +148,26 @@ The commands take the number or the Markdown file name you gave `tell`, and the 
 
 `approve` finishes the item as `done`. `change` sends the words, or the text of `--file <path>`, to the builder in its own session, and the next `run` builds the next round. At the last round, `change` blocks the item with those findings. `change` also takes a `blocked` item up again as the next round, including one blocked by a refused permission or the last round, and one blocked before its first build, which goes on at the step that failed. An answer for a ticket that is not waiting, or for a round that was already answered, is refused and changes nothing. If the branch changed after the build, `approve` and `change` refuse it and change nothing. The owner's answer is kept in the review folder's `result.json`, as an agent's is.
 
+## Try it before you look
+
+A finished change can be given to an agent that did not build it before you look at it. Name the trier in the project file; there is no default, so nothing runs unless you do:
+
+```markdown
+trier: codex
+trier-model: some/model
+```
+
+`ticket try 12` hands a ticket that waits for you to that agent. It works in a copy of the worktree inside the ticket's own folder, with a home folder and a temporary folder of its own there, and its permission requests are refused, as a reviewer's are. It is told the ticket, the change, and a list of what to look for:
+
+- What comes with the program: what it deletes or writes, and where, in the tests too; paths that lead out of the copy, through `..` and links; a stop at every step, and whether the next run goes on; limits that do not hold; what is said when something fails; and whether the guide (`--llm`) says what the program does.
+- The list under `## Try` in the project file, for what this project had before.
+
+It is told never to run anything that deletes or writes outside its folder, even where it expects a refusal; it reads the code for that instead. It is told to begin every command it runs with `env HOME=<home> TMPDIR=<tmp>`, never to start a real agent and never to use the network or an account, and that its copy has no `.git`, so it makes a repository of its own where it needs one.
+
+Its findings are kept with the ticket, and each names what was expected, what happened, the commands that show it, and how sure it is: `seen`, or only `read` in the code. A reply that found nothing says `nothing found` and lists what was tried. Every command under a finding marked `seen` is run once more by the program, each finding in a fresh copy of the worktree of its own, so one finding's commands cannot change what the next one sees. They run confined under `bwrap`, as checks can: no network; only the fresh copy, the try's `home` and its `tmp` can be written; the owner's hidden files and secret-named variables are out of reach; and `HOME` and `TMPDIR` are the try's. A command gets two minutes. When it does not end the same way, the finding is marked `not repeated`; without `bwrap` nothing runs and it is marked `not repeated: bwrap is not installed`.
+
+`ticket show` lists the findings below the checks. `ticket change 12 --findings` sends them to the builder as the next round, and `ticket change 12 --findings 1,3` sends only those; the owner may ignore them. With `trier-auto: yes` the try happens by itself at the end of every build, before the ticket is shown as waiting — that needs `reviewer: me`, because only a ticket that waits for you is tried. When the trier cannot start, stops at a limit or fails, the ticket still goes on to wait for you, with one line that says the try failed and why, in `show` and `status`; only a stopped run stays at `trying` and goes on at the next run. A second `ticket try` in the same round gives the saved findings at once; after an answer that could not be read or a try that failed, it asks again, with the old answer put aside. The trier's turns go into the usage file and its dollars count in what `ticket` shows. It changes nothing in the branch and decides nothing.
+
 ## Landing a ticket
 
 `ticket land <ticket>` takes an approved ticket to the base branch. It uses no model and runs fixed steps, saving `tickets/<id>/land.json` whole after each one. A run stopped at any point goes on at the next run and repeats nothing that finished. A damaged `land.json` is refused with its path and left as it was.
@@ -181,7 +207,7 @@ When landing stops, at a conflict, a red check or a file a check changed, you ca
 | `~/.zhex-agents/remote/<id>.md` | Copy of a task on the machine it runs on. |
 | `~/.zhex-agents/bin/runner` | The compiled runner on another machine. |
 
-Inside a ticket home, `jobs/<item id>-<name>.md` holds each job, `tickets/<id>/` holds `issue.json`, `tree.json`, `progress.json`, `land.json` and `review-<round>/`, and `inbox/<id>.json` holds a ticket told during a run.
+Inside a ticket home, `jobs/<item id>-<name>.md` holds each job, `tickets/<id>/` holds `issue.json`, `tree.json`, `progress.json`, `land.json`, `review-<round>/` and `try-<round>/`, and `inbox/<id>.json` holds a ticket told during a run. A `try-<round>/` folder holds `place/`, where the trier works, with its copy of the worktree (`files/`), its `home/` and its `tmp/`; `again/`, the fresh copies its commands ran in once more; and its `answer` and `findings.json`.
 
 Each `zhex` session keeps its own build cache under its `tmp/` folder, in `~/.zhex-agents/zhex-sessions/<id>/tmp`; the conversation, the notes and the meter stay beside it. The cache is not shared: one session could then change what another one builds from. When a ticket is `done`, approved, the runner empties its sessions' `tmp/` folders; the conversation, the notes and the meter stay, so the session can still be continued. A ticket that waits or is blocked keeps everything, because it can still be continued.
 
@@ -194,7 +220,7 @@ ticket clean
 ticket clean --yes
 ```
 
-It looks at the ticket agent's own home folder and at the `zhex` sessions its jobs name. It removes the caches of done tickets, their review copies, and their worktrees whose branch is merged into `base` and holds no change of its own. A worktree is removed with `git worktree remove`, so a change saved after the list was made is not lost, and when git refuses, `clean` says why and goes on with the others.
+It looks at the ticket agent's own home folder and at the `zhex` sessions its jobs name. It removes the caches of done tickets, their review and try copies, and their worktrees whose branch is merged into `base` and holds no change of its own. A worktree is removed with `git worktree remove`, so a change saved after the list was made is not lost, and when git refuses, `clean` says why and goes on with the others.
 
 A branch is merged when its commit is in `base`, or when its whole change is already there as after a squash; when in doubt it is not merged. It never touches work that is waiting or running, a branch that is not merged, or a folder it did not make. A folder that looks like one of its sessions but is not is listed as not its own and left alone; another agent's session id is left alone without a word.
 

@@ -19,7 +19,7 @@ That puts the program `ticket` into `~/.local/bin`. Some things need more:
 | Codex, Claude Code or Pi | Node. `npx` fetches what connects them, the first time. |
 | Our own agent, `zhex` | `bwrap`, and `OPENROUTER_API_KEY` in `.env`; start from `.env.example`. |
 | Tickets by their GitHub number | `gh`, signed in. |
-| A reviewer that is an agent | `rsync`. |
+| A reviewer or trier that is an agent | `rsync`; `bwrap` too for `ticket try`. |
 
 ## Your first ticket
 
@@ -89,12 +89,35 @@ ticket approve 12
 
 The work is on the branch `ticket-12`. Merging is yours, or set `land: push` in the project file and run `ticket land 12` to take an approved ticket to the base branch. The program never merges.
 
+## Before you look
+
+A trier can use the finished change as you would, and write down what it saw. Name it in the project file — there is no default:
+
+```markdown
+trier: opencode
+trier-max-cost: 0.50
+
+## Try
+
+- The cache survives a second build.
+```
+
+Then, for a ticket that waits for you:
+
+```bash
+ticket try 12
+ticket show 12
+```
+
+It works in a copy of the worktree, is refused at every permission, and looks for what the program deletes or writes and where, paths that lead out through `..` and links, a stop that the next run cannot go on from, limits that do not hold, and a guide that says something else. It is told to run every command with its own `HOME` and `TMPDIR`, never to start an agent or use the network, and that its copy has no `.git`. Its findings are kept with the ticket and `show` lists them; the commands it marks as seen are run once more, each in a fresh copy and confined under `bwrap`. `ticket change 12 --findings` sends them to the builder, and `--findings 1,3` sends only those; you may ignore them. With `trier-auto: yes` this happens at the end of every build, before the ticket waits for you; a try that fails still lets the ticket wait, with a line that says why. See [docs/tickets.md](docs/tickets.md).
+
 | Commands | What they do |
 | --- | --- |
 | `ticket`, `ticket status`, `ticket help` | Show tickets (`--all` includes finished ones), or list the commands. |
 | `ticket add`, `ticket projects` | Copy a checked project file to `~/.zhex-agents/projects/<name>.md`, or list projects. |
 | `ticket tell`, `ticket run` | Hand a ticket number or Markdown file to a project, and work the projects that have work. |
-| `ticket show`, `ticket change`, `ticket approve` | Show a ticket, send it back (`--file` or `--new-instructions`), or finish it as done. |
+| `ticket show`, `ticket change`, `ticket approve` | Show a ticket, send it back (`--file`, `--findings` or `--new-instructions`), or finish it as done. |
+| `ticket try` | Give a built ticket to the trier named in the project file, before you look at it. |
 | `ticket land` | Take an approved ticket to the base branch; the owner only. |
 | `ticket clean` | List finished work's caches, copies and merged worktrees; `--yes` removes them. |
 | `ticket --llm` | Tell another agent how to use it; `config`, `serve`, `json` and `files` give longer pages. |

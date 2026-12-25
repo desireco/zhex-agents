@@ -98,7 +98,7 @@ word _describe(home: String, item: agent.Item, at-opt: Option<_At>, job-opt: Opt
         case Option.None
             pass
     if item.status == "waiting"
-        return _Desc("waiting for you", "", at.round)
+        return _Desc("waiting for you", at.reason, at.round)
     if item.status == "blocked"
         let reason = if at.reason == ""
             item.result
@@ -164,6 +164,12 @@ word _describe(home: String, item: agent.Item, at-opt: Option<_At>, job-opt: Opt
             if phase == "review"
                 let state = if held
                     "in review"
+                else
+                    "stopped"
+                return _Desc(state, "", at.round)
+            if phase == "try"
+                let state = if held
+                    "trying"
                 else
                     "stopped"
                 return _Desc(state, "", at.round)
@@ -425,7 +431,7 @@ word _cut(raw: String, width: Int) -> String
         return flat
     text.trim(text.slice(flat, 0, math.max(width - 1, 0))) + "…"
 
-## Print rows, one line each, with a blocked ticket's reason below it.
+## Print rows, one line each, with a reason below it when there is one.
 word show-rows(rows: List<Row>) -> Unit
     let width = _width()
     let projects = _widest([row.project for row in rows])
@@ -435,7 +441,8 @@ word show-rows(rows: List<Row>) -> Unit
         let left = text.pad-right(row.project, projects) + "  " + text.pad-left(row.number, numbers) + "  "
         let line = left + text.pad-right(_details(row), details) + "  " + row.title
         print(_cut-end(line, width))
-        if (row.state == "blocked" or row.state == "stopped at a limit" or (text.starts-with(row.state, "land") and text.trim(row.reason) != "")) and text.trim(row.reason) != ""
+        let named = row.state == "blocked" or row.state == "stopped at a limit" or row.state == "waiting for you" or text.starts-with(row.state, "land")
+        if named and text.trim(row.reason) != ""
             print(text.repeat(" ", text.length(left)) + _cut(row.reason, width - text.length(left)))
 
 ## Print one project's tickets.

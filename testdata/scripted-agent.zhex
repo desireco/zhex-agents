@@ -345,6 +345,25 @@ word _ticket(turn: acp.Turn, path: String, words: String) -> String
         return "blocked: which key?"
     if order == "changes"
         return "missing case " + (n + 1) + "\nverdict: changes needed"
+    if order == "try"
+        file.write("dirt\n", "dirt") try
+        return "finding\nexpected: the guide opens\nhappened: it does not\nsure: seen\ncommands:\n- exit 0: test -f cache\n\nfinding\nexpected: the tests keep the cache\nhappened: they delete it\nsure: read"
+    if order == "try-none"
+        return "nothing found\n\nI tried the program twice and read the diff."
+    if order == "try-not-repeated"
+        return "finding\nexpected: the copy holds the cache\nhappened: it does not\nsure: seen\ncommands:\n- exit 0: test -f missing-thing\n\nfinding\nexpected: the code reads the path\nhappened: it does not\nsure: read"
+    if order == "try-bad"
+        return "I looked. All is well."
+    if order == "try-file"
+        return file.read(path + ".reply") try
+    if order == "try-fail"
+        return err(error.new("script", "the trier broke"))
+    if order == "try-slow"
+        file.write("x", path + ".slow", true) try
+        while not file.exists(path + ".go")
+            duration.sleep(duration.from-milliseconds(20)) catch problem
+                return err(problem)
+        return "finding\nexpected: the guide opens\nhappened: it does not\nsure: seen\ncommands:\n- exit 0: test -f cache"
     if order == "invalid"
         return "verdict: approve\nActually, wait."
     if order == "ask-review"

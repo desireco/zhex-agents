@@ -120,6 +120,52 @@ word test-fields-match-docs()
     for f in fields
         check.true(list.contains(rows, _doc-row(f)), f.name)
 
+## The trier is set like the builder, has no default, and reads ## Try.
+word test-trier-settings()
+    let plain = project.parse(_sample) try
+    match plain.trier
+        case Option.None
+            pass
+        case Option.Some(_)
+            check.fail("a trier without trier")
+    check.equal(plain.trier-auto, "no")
+    check.equal(plain.try-list, [])
+    let raw = text.replace(text.replace(_sample, "reviewer: opencode", "reviewer: me"), "base: main", "base: main\ntrier: codex\ntrier-model: a/b\ntrier-thinking: high\ntrier-max-cost: 0.50\ntrier-max-plan: 80\ntrier-auto: yes")
+    let with-try = text.replace(raw, "## Notes", "## Try\n- `ticket show` lists the cache\n- the guide opens\n## Notes")
+    let p = project.parse(with-try) try
+    match p.trier
+        case Option.Some(role)
+            check.equal(role.name, "codex")
+            check.equal(role.model, "a/b")
+            check.equal(role.thinking, "high")
+            check.equal(role.max-cost, "0.50")
+            check.equal(role.max-plan, "80")
+        case Option.None
+            check.fail("no trier was read")
+    check.equal(p.trier-auto, "yes")
+    check.equal(p.try-list, ["ticket show lists the cache", "the guide opens"])
+    check.true(text.contains(p.instructions, "Keep this too."))
+    check.false(text.contains(p.instructions, "the guide opens"))
+    for field in ["trier: codxe", "trier-model: a/b", "trier-max-cost: 0", "trier-max-plan: 101", "trier-auto: maybe"]
+        let bad = text.replace(_sample, "base: main", "base: main\n" + field)
+        project.parse(bad) catch problem
+            check.true(text.contains(error.message(problem), text.split(field, ":")[0]), error.message(problem))
+            continue
+        check.fail(field)
+    let no-trier = text.replace(_sample, "base: main", "base: main\ntrier-auto: yes")
+    project.parse(no-trier) catch problem
+        check.true(text.contains(error.message(problem), "trier"), error.message(problem))
+        project.parse(_sample) try
+        return
+    check.fail("trier-auto without trier was accepted")
+    # An agent reviewer never waits for the owner, so trier-auto needs reviewer: me.
+    let agent-reviewer = text.replace(with-try, "reviewer: me", "reviewer: opencode")
+    project.parse(agent-reviewer) catch problem
+        check.true(text.contains(error.message(problem), "trier-auto"), error.message(problem))
+        project.parse(_sample) try
+        return
+    check.fail("trier-auto with an agent reviewer was accepted")
+
 ## The harness of this repository can build and review, and needs a model.
 word test-zhex-needs-a-model()
     let raw = text.replace(text.replace(_sample, "builder: codex", "builder: zhex"), "reviewer: opencode", "reviewer: zhex")

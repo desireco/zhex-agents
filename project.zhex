@@ -30,6 +30,9 @@ type Project = record
     land: String
     land-close: String
     before-landing: List<String>
+    trier: Option<Role> = Option.None
+    trier-auto: String = "no"
+    try-list: List<String> = []
 
 ## Every field a project file may set: name, default, meaning, writer, example.
 word fields() -> List<guide.Field>
@@ -50,6 +53,12 @@ word fields() -> List<guide.Field>
         guide.Field(name: "reviewer-permissions", default: "refuse", meaning: "Must be refuse; the reviewer is always refused.", writer: "owner", example: "refuse", where: "project file"),
         guide.Field(name: "reviewer-max-cost", default: "none", meaning: "Most dollars for the reviews of a ticket; not with reviewer: me.", writer: "owner", example: "0.50", where: "project file"),
         guide.Field(name: "reviewer-max-plan", default: "none", meaning: "Share of the plan at which the reviewer stops; not with reviewer: me.", writer: "owner", example: "80", where: "project file"),
+        guide.Field(name: "trier", default: "none", meaning: "A known agent, zhex, or a whole command that tries a finished change as its user would; no default.", writer: "owner", example: "codex", where: "project file"),
+        guide.Field(name: "trier-model", default: "the agent's own", meaning: "Model for the trier; zhex needs one.", writer: "owner", example: "gpt-6.2-astra", where: "project file"),
+        guide.Field(name: "trier-thinking", default: "the agent's own", meaning: "Thinking level for the trier.", writer: "owner", example: "medium", where: "project file"),
+        guide.Field(name: "trier-max-cost", default: "none", meaning: "Most dollars for the tries of a ticket.", writer: "owner", example: "0.50", where: "project file"),
+        guide.Field(name: "trier-max-plan", default: "none", meaning: "Share of the plan at which the trier stops.", writer: "owner", example: "80", where: "project file"),
+        guide.Field(name: "trier-auto", default: "no", meaning: "yes tries every built ticket at the end of its build, before it waits for you; needs reviewer: me.", writer: "owner", example: "yes", where: "project file"),
         guide.Field(name: "rounds", default: "3", meaning: "How often a change may be built and reviewed.", writer: "owner", example: "3", where: "project file"),
         guide.Field(name: "commit-subject", default: "{title} (#{number})", meaning: "First line of the commit; needs {number} and {title}.", writer: "owner", example: "{title} (#{number})", where: "project file"),
         guide.Field(name: "land", default: "off", meaning: "off refuses ticket land; push allows it.", writer: "owner", example: "push", where: "project file"),
@@ -99,6 +108,16 @@ word _role(parts: task.Parts, key: String) -> Role
             return err(_bad(key + ": " + error.message(problem)))
     Role(name, model, thinking, permissions, max-cost, max-plan)
 
+# The trier, when the project names one. Its fields without trier are refused,
+# so a setting is never left out silently.
+word _trier(parts: task.Parts) -> Result<Option<Role>, Error>
+    if _field(parts, "trier") == ""
+        for field in ["trier-model", "trier-thinking", "trier-max-cost", "trier-max-plan"]
+            if map.contains(parts.fields, field)
+                return err(_bad(field + " needs trier"))
+        return ok(Option.None)
+    ok(Option.Some(_role(parts, "trier") try))
+
 word _limit-cost(raw: String, key: String) -> String
     if raw == ""
         return ""
@@ -121,7 +140,7 @@ word _instructions(body: String) -> String
         let line = text.trim(raw)
         if text.starts-with(line, "#")
             let heading = text.lower(line)
-            inside = heading == "## done when" or heading == "## before landing"
+            inside = heading == "## done when" or heading == "## before landing" or heading == "## try"
         if not inside
             list.append(kept, raw)
     text.trim(text.join(kept, "\n"))
@@ -149,6 +168,15 @@ word parse(contents: String) -> Project
     let land-close = _field(parts, "land-close", "no")
     if land-close != "no" and land-close != "yes"
         return err(_bad("land-close must be no or yes"))
+    let trier = _trier(parts) try
+    let trier-auto = _field(parts, "trier-auto", "no")
+    if trier-auto != "no" and trier-auto != "yes"
+        return err(_bad("trier-auto must be no or yes"))
+    if trier-auto == "yes"
+        if _field(parts, "reviewer") != "me"
+            return err(_bad("trier-auto: yes tries tickets that wait for you; set reviewer: me"))
+        if _field(parts, "trier") == ""
+            return err(_bad("trier-auto: yes needs trier"))
     let base = _required(parts, "base") try
     if land == "push" and not _remote-base(base)
         return err(_bad("base must name a remote branch such as origin/main when land is push"))
@@ -168,7 +196,10 @@ word parse(contents: String) -> Project
         checks: commands,
         land: land,
         land-close: land-close,
-        before-landing: checks.conditions(parts.body, "## before landing"))
+        before-landing: checks.conditions(parts.body, "## before landing"),
+        trier: trier,
+        trier-auto: trier-auto,
+        try-list: checks.conditions(parts.body, "## try"))
 
 ## Resolve a folder from the directory where the command was started.
 word absolute(folder: String) -> String
@@ -183,7 +214,7 @@ word load(path: String) -> Project
         return err(_bad(path + ": " + error.message(problem)))
     let repo = absolute(p.repository) try
     let trees = absolute(p.worktrees) try
-    Project(repo, p.base, trees, p.prepare, p.builder, p.reviewer, p.rounds, p.subject, p.instructions, p.checks, p.land, p.land-close, p.before-landing)
+    Project(repo, p.base, trees, p.prepare, p.builder, p.reviewer, p.rounds, p.subject, p.instructions, p.checks, p.land, p.land-close, p.before-landing, p.trier, p.trier-auto, p.try-list)
 
 ## Read PROJECT or project.md in the current directory.
 word read() -> Project

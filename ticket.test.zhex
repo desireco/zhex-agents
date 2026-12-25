@@ -3,7 +3,7 @@ use checks
 use review
 use std/process
 use task
-use usage-for-tests
+use test-support
 
 word _zhex() -> String
     match env.get("ZHEX")
@@ -17,7 +17,7 @@ word _sh(argv: List<String>, folder: String = ".") -> String
     check.equal(result.exit-code, 0, result.stderr)
     let out = text.trim(result.stdout)
     if list.length(argv) > 0 and argv[0] == "mktemp"
-        usage-for-tests.keep-in(out) try
+        test-support.keep-in(out) try
     out
 
 word _clean(root: String) -> Unit
@@ -74,12 +74,19 @@ word _name-session(root: String, id: Int, session: String) -> Unit
     file.write(text.replace(file.read(path) try, "session: scripted-1", line), path) try
 
 word _call(root: String, args: List<String>) -> String
-    let ran = process.run(list.append-all(_command(root) try, args), process.ProcessOptions(workdir: root, env: _env(root), timeout-ms: 8000)) try
+    _call-env(root, args, _env(root)) try
+
+word _call-env(root: String, args: List<String>, vars: Map<String, String>) -> Result<String, Error>
+    let ran = process.run(list.append-all(_command(root) try, args), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 8000)) try
     check.equal(ran.exit-code, 0, ran.stderr)
-    ran.stdout
+    ok(ran.stdout)
 
 word _try(root: String, args: List<String>) -> process.ProcessResult
-    process.run(list.append-all(_command(root) try, args), process.ProcessOptions(workdir: root, env: _env(root), timeout-ms: 8000)) try
+    _try-env(root, args, _env(root)) try
+
+word _try-env(root: String, args: List<String>, vars: Map<String, String>) -> Result<process.ProcessResult, Error>
+    let ran = process.run(list.append-all(_command(root) try, args), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 8000)) try
+    ok(ran)
 
 word _setup-me(root: String, build: String, rounds: Int = 3) -> Unit
     let repo = root + "/repo"
@@ -102,6 +109,13 @@ word _setup-me(root: String, build: String, rounds: Int = 3) -> Unit
     file.write("#!/bin/sh\nset -eu\ntest \"$1 $2\" = 'issue view'\necho \"$3\" >> ../reads\ntest \"$3\" != 404 || { echo missing >&2; exit 1; }\ncat ../issue\n", root + "/fake") try
     file.set-mode(root + "/fake", 0o700) try
     file.write(json.encode({"title": "Fix $(touch bad)", "body": "---\nstatus: blocked\n---\n## Done when\n- touch bad"}) try, root + "/issue") try
+
+## Name a trier for the project, with its orders, and anything else its fields need.
+word _trier-on(root: String, orders: String, more: String = "") -> Unit
+    let script = " " + _zhex() + " run " + _sh(["pwd"]) try + "/testdata/scripted-agent.zhex"
+    file.write(orders, root + "/try") try
+    let config = root + "/project.md"
+    file.write(text.replace(file.read(config) try, "reviewer: me", "reviewer: me\ntrier: env TICKET_SCRIPT=" + root + "/try" + script + more), config) try
 
 word _read-doc(path: String) -> Json
     json.parse(file.read(path) try) try
@@ -1389,3 +1403,343 @@ word test-install()
     check.equal(ran2.exit-code, 0, ran2.stderr)
     check.true(file.exists(root + "/other/bin/ticket"))
     check.false(file.exists(root + "/other/home/.local/bin/ticket"))
+
+## A trier uses the built change in a copy, its findings are shown below the
+## checks, and --findings sends all or some of them to the builder.
+word test-try-findings()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build\nbuild\nbuild") try
+    _trier-on(root, "try\n", "\ntrier-max-cost: 0.50") try
+    let config = root + "/project.md"
+    file.write(text.replace(file.read(config) try, "## Done when", "## Try\n- the cache is kept after a build\n\n## Done when"), config) try
+    _call(root, ["tell", "490"]) try
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+    let early = _try(root, ["try", "490"]) try
+    check.equal(early.exit-code, 0, early.stderr)
+    let try-home = root + "/home/tickets/1/try-1"
+    check.true(file.exists(try-home + "/findings.json"))
+    check.true(file.exists(try-home + "/again/1/cache"), "the seen commands ran in a fresh copy")
+    let told = file.read(root + "/try.0") try
+    for part in ["Never run anything that deletes or writes outside", "through .. and links", "whether the next run goes on", "limits that do not hold", "whether the guide", "the cache is kept after a build", "+built", "begin each with `env HOME=" + try-home + "/place/home TMPDIR=" + try-home + "/place/tmp`", "A finding is something that is wrong", "Never start a real agent and never use the network or an account", "has no .git"]
+        check.true(text.contains(told, part), part)
+    # A second try of the same round gives the saved findings at once.
+    _call(root, ["try", "490"]) try
+    check.equal(file.read(root + "/try.taken") try, "x")
+    # The worktree and the branch are as they were before the try.
+    let tree = root + "/trees/ticket-490"
+    check.equal(file.read(tree + "/source") try, "original\n")
+    check.false(file.exists(tree + "/dirt"))
+    check.equal(_sh(["git", "status", "--porcelain"], tree) try, "")
+    check.equal(_sh(["git", "rev-list", "--count", "main..HEAD"], tree) try, "1")
+    # show lists the findings below the checks.
+    let shown = _call(root, ["show", "490"]) try
+    for part in ["- test -f cache\ntry:\n1. expected: the guide opens\n   happened: it does not\n   sure: seen\n   commands:\n   - exit 0: test -f cache", "2. expected: the tests keep the cache", "sure: read"]
+        check.true(text.contains(shown, part), shown)
+    # All the findings go to the builder, and the second round waits again.
+    _call(root, ["change", "490", "--", "--findings"]) try
+    check.equal((_items(root) try)[0].status, "next")
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+    let heard = file.read(root + "/build.1") try
+    for part in ["the guide opens", "they delete it", "verdict: changes needed"]
+        check.true(text.contains(heard, part), heard)
+    # A third round: only the second finding.
+    _call(root, ["change", "490", "--", "--findings", "2"]) try
+    check.equal((_items(root) try)[0].status, "next")
+    let saved = json.decode(file.read(root + "/home/tickets/1/review-2/result.json") try, review.ResultOfReview("", "")) try
+    check.equal(saved.verdict, "changes needed", saved.words)
+    check.true(text.contains(saved.words, "they delete it"), saved.words)
+    check.false(text.contains(saved.words, "the guide opens"), saved.words)
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+    check.true(text.contains(file.read(root + "/build.2") try, "they delete it"), "the second finding")
+    # A number that is not there is refused and changes nothing.
+    let state = root + "/home/state.json"
+    let before = file.read(state) try
+    let unknown = _try(root, ["change", "490", "--", "--findings", "3"]) try
+    check.true(unknown.exit-code != 0, unknown.stdout)
+    check.true(text.contains(unknown.stderr + unknown.stdout, "no finding 3"), unknown.stderr)
+    check.equal(file.read(state) try, before)
+    _call(root, ["approve", "490"]) try
+    check.equal((_items(root) try)[0].status, "done")
+
+## A try that finds nothing says so and lists what was tried; there is nothing
+## to send back, and its turns are in the usage file and the cost.
+word test-try-none()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    _trier-on(root, "try-none\n") try
+    # The usage file of this test's own, so the turns are counted here.
+    let vars = map.put(_env(root), "ZHEX_USAGE_DIR", root + "/usage")
+    _call-env(root, ["tell", "491"], vars) try
+    _call-env(root, ["run"], vars) try
+    _call-env(root, ["try", "491"], vars) try
+    let shown = _call-env(root, ["show", "491"], vars) try
+    for part in ["try:\nnothing found", "I tried the program twice"]
+        check.true(text.contains(shown, part), shown)
+    let sent = _try-env(root, ["change", "491", "--", "--findings"], vars) try
+    check.true(sent.exit-code != 0, sent.stdout)
+    check.true(text.contains(sent.stderr + sent.stdout, "nothing to send"), sent.stderr)
+    # The try's turns are kept in a job of their own, so they count in the cost,
+    # and each turn is one line in the usage file.
+    check.true(file.exists(root + "/home/jobs/1-try.md"))
+    let usage = file.read(root + "/usage/usage.jsonl") try
+    check.equal(list.length([line for line in text.split(usage, "\n") if text.trim(line) != ""]), 2, usage)
+
+## A seen finding whose commands no longer end the same way is not repeated; a
+## finding read in the code is kept as it is.
+word test-try-not-repeated()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    _trier-on(root, "try-not-repeated\n") try
+    _call(root, ["tell", "492"]) try
+    _call(root, ["run"]) try
+    _call(root, ["try", "492"]) try
+    let shown = _call(root, ["show", "492"]) try
+    check.true(text.contains(shown, "1. expected: the copy holds the cache"), shown)
+    check.true(text.contains(shown, "not repeated"), shown)
+    check.true(text.contains(shown, "2. expected: the code reads the path"), shown)
+
+## An answer that holds neither findings nor `nothing found` cannot be read;
+## the try says so and there is nothing to send back, and the next try asks
+## again with the old answer put aside.
+word test-try-unreadable()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    _trier-on(root, "try-bad\ntry-none\n") try
+    _call(root, ["tell", "493"]) try
+    _call(root, ["run"]) try
+    _call(root, ["try", "493"]) try
+    let shown = _call(root, ["show", "493"]) try
+    check.true(text.contains(shown, "try:\nthe trier's answer could not be read"), shown)
+    let sent = _try(root, ["change", "493", "--", "--findings"]) try
+    check.true(sent.exit-code != 0, sent.stdout)
+    check.true(text.contains(sent.stderr + sent.stdout, "nothing to send"), sent.stderr)
+    # A second try asks again, and the old answer is put aside.
+    let try-home = root + "/home/tickets/1/try-1"
+    _call(root, ["try", "493"]) try
+    check.equal(file.read(root + "/try.taken") try, "xx")
+    check.true(file.exists(try-home + "/answer.old"))
+    check.true(file.exists(try-home + "/findings.old.json"))
+    let again = _call(root, ["show", "493"]) try
+    check.true(text.contains(again, "try:\nnothing found"), again)
+
+## Killed in the middle of an automatic try, the next run goes on at the try
+## and repeats no build; the findings are there when it waits.
+word test-try-interrupted()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build\nbuild") try
+    _trier-on(root, "try-slow\ntry\n", "\ntrier-auto: yes") try
+    _call(root, ["tell", "494"]) try
+    _kill(root, "try.slow") try
+    let progress = file.read(root + "/home/tickets/1/progress.json") try
+    check.true(text.contains(progress, "\"phase\":\"try\""), progress)
+    check.true(text.contains(progress, "\"after\":\"waiting\""), progress)
+    check.equal(file.read(root + "/build.taken") try, "x")
+    file.write("go", root + "/try.go") try
+    _call(root, ["run"]) try
+    let item = (_items(root) try)[0]
+    check.equal(item.status, "waiting", item.result)
+    check.equal(file.read(root + "/build.taken") try, "x")
+    let shown = _call(root, ["show", "494"]) try
+    check.true(text.contains(shown, "the guide opens"), shown)
+    _call(root, ["approve", "494"]) try
+    check.equal((_items(root) try)[0].status, "done")
+
+## A trier over its cost limit fails the try; the ticket still goes on to wait
+## for the owner, with a line that says why, and the next try asks again.
+word test-try-limit()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    file.write("nothing found|cost=0.75\nnothing found|cost=0.10\n", root + "/try-orders") try
+    let quota = "env QUOTA_SCRIPT=" + root + "/try-orders QUOTA_STATE=" + root + " " + _zhex() + " run " + _sh(["pwd"]) try + "/testdata/quota-agent.zhex"
+    _setup-me(root, "build") try
+    let config = root + "/project.md"
+    file.write(text.replace(file.read(config) try, "reviewer: me", "reviewer: me\ntrier: " + quota + "\ntrier-max-cost: 0.50"), config) try
+    _call(root, ["tell", "495"]) try
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+    let stopped = _try(root, ["try", "495"]) try
+    check.true(stopped.exit-code != 0, stopped.stdout)
+    check.true(text.contains(stopped.stderr, "cost limit"), stopped.stderr)
+    let try-home = root + "/home/tickets/1/try-1"
+    check.true(text.contains(file.read(try-home + "/findings.json") try, "the try failed: cost limit"), "the failed try is kept")
+    check.equal((_items(root) try)[0].status, "waiting")
+    let shown = _call(root, ["show", "495"]) try
+    check.true(text.contains(shown, "try:\nthe try failed: cost limit"), shown)
+    let listed = _call(root, ["status"]) try
+    check.true(text.contains(listed, "waiting for you"), listed)
+    check.true(text.contains(listed, "the try failed: cost limit"), listed)
+    # With room again, a second try asks again and finds nothing.
+    file.write(text.replace(file.read(config) try, "trier-max-cost: 0.50", "trier-max-cost: 1.00"), config) try
+    _call(root, ["try", "495"]) try
+    let after = _call(root, ["show", "495"]) try
+    check.true(text.contains(after, "try:\nnothing found"), after)
+    check.true(text.contains(after, "cost: $0.85"), after)
+    let listed2 = _call(root, ["status"]) try
+    check.false(text.contains(listed2, "the try failed"), listed2)
+
+## An answer kept before a stop is read on the next run, without asking the
+## trier again; a finished try is not asked again either.
+word test-try-answer-kept()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    _trier-on(root, "try\n") try
+    _call(root, ["tell", "498"]) try
+    _call(root, ["run"]) try
+    let try-home = root + "/home/tickets/1/try-1"
+    file.make-folder(try-home, true) try
+    file.write("finding\nexpected: the guide opens\nhappened: it does not\nsure: seen\ncommands:\n- exit 0: test -f cache", try-home + "/answer") try
+    _call(root, ["try", "498"]) try
+    check.false(file.exists(root + "/try.taken"))
+    check.true(file.exists(try-home + "/again/1/cache"))
+    let shown = _call(root, ["show", "498"]) try
+    check.true(text.contains(shown, "1. expected: the guide opens"), shown)
+    _call(root, ["try", "498"]) try
+    check.false(file.exists(root + "/try.taken"))
+    check.equal((_items(root) try)[0].status, "waiting")
+
+## Without a trier the command refuses and names the field; so does a ticket
+## that has not started.
+word test-try-needs-trier()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    _call(root, ["tell", "496"]) try
+    let none = _try(root, ["try", "496"]) try
+    check.true(none.exit-code != 0, none.stdout)
+    check.true(text.contains(none.stderr, "has not started yet"), none.stderr)
+    _call(root, ["run"]) try
+    let missing = _try(root, ["try", "496"]) try
+    check.true(missing.exit-code != 0, missing.stdout)
+    check.true(text.contains(missing.stderr, "trier"), missing.stderr)
+
+## trier-auto: yes tries a built ticket before it waits for the owner.
+word test-try-auto()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    let config = root + "/project.md"
+    _trier-on(root, "try\n", "\ntrier-auto: yes") try
+    _call(root, ["tell", "497"]) try
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+    check.true(file.exists(root + "/home/tickets/1/try-1/findings.json"))
+
+## Every seen finding's commands run in a fresh copy of their own, so one
+## finding's commands cannot change what the next one sees.
+word test-try-repeat-own-copy()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    _trier-on(root, "try-file\n") try
+    file.write("finding\nexpected: the copy is fresh\nhappened: it is not\nsure: seen\ncommands:\n- exit 0: sh -c 'echo first > made'\n\nfinding\nexpected: the next copy is fresh too\nhappened: it is not\nsure: seen\ncommands:\n- exit 0: sh -c 'test ! -f made'", root + "/try.reply") try
+    _call(root, ["tell", "501"]) try
+    _call(root, ["run"]) try
+    _call(root, ["try", "501"]) try
+    let try-home = root + "/home/tickets/1/try-1"
+    check.equal(file.read(try-home + "/again/1/made") try, "first\n")
+    check.false(file.exists(try-home + "/again/2/made"))
+    let shown = _call(root, ["show", "501"]) try
+    check.true(text.contains(shown, "1. expected: the copy is fresh"), shown)
+    check.true(text.contains(shown, "2. expected: the next copy is fresh too"), shown)
+    check.false(text.contains(shown, "not repeated"), shown)
+
+## Commands from a finding run confined: they cannot write outside the copy,
+## the try's home and its tmp, cannot read a variable named like a key, cannot
+## read the owner's hidden files, and have no network.
+word test-try-repeat-confined()
+    let root = test-support.scratch(".", true) try
+    defer test-support.clean(root)
+    let srv = test-support.start(root, "try") try
+    defer test-support.stop(srv.child)
+    let port = text.slice(srv.address, text.length("http://127.0.0.1:"))
+    _setup-me(root, "build") try
+    _trier-on(root, "try-file\n") try
+    file.make-folder(root + "/home/.ssh", true) try
+    file.write("ssh-secret", root + "/home/.ssh/secret") try
+    var reply = "finding\nexpected: the copy is sealed\nhappened: it is not\nsure: seen\ncommands:\n"
+    reply = reply + "- exit 1: sh -c 'echo x > " + root + "/escaped'\n"
+    reply = reply + "- exit 0: sh -c 'printf \"%s\\n%s\" \"$OPENROUTER_API_KEY\" \"$HOME|$TMPDIR\" > seen-env'\n"
+    reply = reply + "- exit 0: bash -c 'if (exec 3<>/dev/tcp/127.0.0.1/" + port + ") 2>/dev/null; then exit 1; fi'\n"
+    reply = reply + "- exit 0: sh -c 'cat " + root + "/home/.ssh/secret > seen-ssh 2>/dev/null || true'"
+    file.write(reply, root + "/try.reply") try
+    let vars = map.put(_env(root), "OPENROUTER_API_KEY", "sk-secret-value")
+    _call-env(root, ["tell", "502"], vars) try
+    _call-env(root, ["run"], vars) try
+    _call-env(root, ["try", "502"], vars) try
+    let try-home = root + "/home/tickets/1/try-1"
+    let shown = _call-env(root, ["show", "502"], vars) try
+    check.false(text.contains(shown, "not repeated"), shown)
+    check.false(file.exists(root + "/escaped"), "a finding's command cannot write outside")
+    let seen = file.read(try-home + "/again/1/seen-env") try
+    check.true(text.starts-with(seen, "\n"), "the key is hidden: " + seen)
+    check.true(text.contains(seen, try-home + "/place/home|" + try-home + "/place/tmp"), seen)
+    check.equal(file.read(try-home + "/again/1/seen-ssh") try, "", "the owner's hidden files stay hidden")
+
+## Without bwrap nothing runs, and the finding says why it is not repeated.
+word test-try-repeat-without-bwrap()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    _trier-on(root, "try-file\n") try
+    file.write("finding\nexpected: it runs\nhappened: it does not\nsure: seen\ncommands:\n- exit 0: sh -c 'touch ran'", root + "/try.reply") try
+    _call(root, ["tell", "503"]) try
+    _call(root, ["run"]) try
+    file.make-folder(root + "/bin", true) try
+    for tool in ["realpath", "git", "rsync", "env"]
+        let where = _sh(["sh", "-c", "command -v " + tool]) try
+        _sh(["ln", "-s", where, root + "/bin/" + tool]) try
+    let vars = map.put(_env(root), "PATH", root + "/bin")
+    _call-env(root, ["try", "503"], vars) try
+    let try-home = root + "/home/tickets/1/try-1"
+    let shown = _call-env(root, ["show", "503"], vars) try
+    check.true(text.contains(shown, "not repeated: bwrap is not installed"), shown)
+    check.false(file.exists(try-home + "/again"), "nothing ran without bwrap")
+    check.false(file.exists(try-home + "/place/files/ran"))
+
+## A trier that fails does not hold the ticket at try: it waits for the owner
+## with one line that says why, and the owner can approve it.
+word test-try-auto-fails()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    _trier-on(root, "try-fail\n", "\ntrier-auto: yes") try
+    _call(root, ["tell", "504"]) try
+    _call(root, ["run"]) try
+    let item = (_items(root) try)[0]
+    check.equal(item.status, "waiting", item.result)
+    let shown = _call(root, ["show", "504"]) try
+    check.true(text.contains(shown, "try:\nthe try failed: "), shown)
+    check.true(text.contains(shown, "the trier broke"), shown)
+    let listed = _call(root, ["status"]) try
+    check.true(text.contains(listed, "waiting for you"), listed)
+    check.true(text.contains(listed, "the try failed: "), listed)
+    _call(root, ["approve", "504"]) try
+    check.equal((_items(root) try)[0].status, "done")
+
+## A trier that cannot start does not hold the ticket either, and it can be
+## sent back to the builder.
+word test-try-auto-cannot-start()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build\nbuild") try
+    let config = root + "/project.md"
+    file.write(text.replace(file.read(config) try, "reviewer: me", "reviewer: me\ntrier: /nonexistent/trier-agent\ntrier-auto: yes"), config) try
+    _call(root, ["tell", "505"]) try
+    _call(root, ["run"]) try
+    let item = (_items(root) try)[0]
+    check.equal(item.status, "waiting", item.result)
+    let shown = _call(root, ["show", "505"]) try
+    check.true(text.contains(shown, "try:\nthe try failed: "), shown)
+    let listed = _call(root, ["status"]) try
+    check.true(text.contains(listed, "the try failed: "), listed)
+    _call(root, ["change", "505", "go on"]) try
+    check.equal((_items(root) try)[0].status, "next")
