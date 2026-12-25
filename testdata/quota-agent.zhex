@@ -146,7 +146,20 @@ word _turn(id: Json) -> Unit
     let spec = _part(line, 1)
     _emit-cost(spec)
     let reply = _part(line, 0)
-    if reply != ""
+    if text.starts-with(reply, "rpc:")
+        let rest = text.slice(reply, 4)
+        let split-at = text.index-of(rest, ":")
+        let code = text.to-int(text.slice(rest, 0, split-at)) catch -32000
+        let message = text.slice(rest, split-at + 1)
+        file.write(int.to-string(taken + 1) + "\n", _state()) catch problem
+            console.err(error.message(problem))
+        _send-error(id, code, message)
+        return
+    if text.starts-with(reply, "write:")
+        file.write("first source\n", text.slice(reply, 6)) catch problem
+            console.err(error.message(problem))
+        _say("continue")
+    elif reply != ""
         _say(reply)
     file.write(int.to-string(taken + 1) + "\n", _state()) catch problem
         console.err(error.message(problem))

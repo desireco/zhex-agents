@@ -222,7 +222,7 @@ word _spent(window: String, lines: List<usage.Line>, now: Instant, most: Int) ->
     var turns = 0
     var told = 0
     for line in lines
-        if _in(window, line.at, now)
+        if line.turn and _in(window, line.at, now)
             turns = turns + 1
             match line.cost
                 case Option.Some(cost)
@@ -282,7 +282,7 @@ word _shown(at: String) -> String
 
 ## Why a source is closed, or nothing while there is room.
 word closed(source: Source, lines: List<usage.Line>, now: Instant) -> Option<String>
-    let turns = [line for line in lines if _of(source, line) and _age(line.at, now) >= 0 and _age(line.at, now) <= 86_400_000]
+    let turns = [line for line in lines if line.turn and _of(source, line) and _age(line.at, now) >= 0 and _age(line.at, now) <= 86_400_000]
     if source.turns-day > 0 and list.length(turns) >= source.turns-day
         return Option.Some("closed")
     for window in windows(source, lines, now)

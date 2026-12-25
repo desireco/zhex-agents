@@ -4,6 +4,7 @@ use frontmatter
 use checks
 use guide
 use known
+use picking
 use std/process
 
 ## One side of a ticket. An empty model or thinking level uses the agent's
@@ -15,6 +16,7 @@ type Role = record
     permissions: String
     max-cost: String = ""
     max-plan: String = ""
+    sources: String = ""
 
 ## Settings shared by all tickets in a project.
 type Project = record
@@ -54,7 +56,7 @@ word fields() -> List<guide.Field>
         guide.Field(name: "base", default: "required", meaning: "Where branches start.", writer: "owner", example: "main", where: "project file"),
         guide.Field(name: "worktrees", default: "required", meaning: "Folder for worktrees.", writer: "owner", example: "/work/app-tickets", where: "project file"),
         guide.Field(name: "prepare", default: "none", meaning: "One command, run once in each new worktree.", writer: "owner", example: "npm ci", where: "project file"),
-        guide.Field(name: "builder", default: "required", meaning: "A known agent, zhex, or a whole command.", writer: "owner", example: "codex", where: "project file"),
+        guide.Field(name: "builder", default: "required", meaning: "An agent, a whole command, or an order of sources.", writer: "owner", example: "codex", where: "project file"),
         guide.Field(name: "builder-model", default: "the agent's own", meaning: "Model for the builder; zhex needs one.", writer: "owner", example: "gpt-6.2-astra", where: "project file"),
         guide.Field(name: "builder-thinking", default: "the agent's own", meaning: "Thinking level for the builder.", writer: "owner", example: "high", where: "project file"),
         guide.Field(name: "builder-permissions", default: "refuse", meaning: "refuse or allow-once.", writer: "owner", example: "allow-once", where: "project file"),
@@ -116,6 +118,14 @@ word _role(parts: frontmatter.Parts, key: String) -> Role
                 return err(_bad("reviewer: me takes no " + field))
         return Role(name, "", "", "")
     let permissions = _field(parts, key + "-permissions", "refuse")
+    let sources = if name != "zhex" and picking.named(picking.folder(), name)
+        name
+    else
+        ""
+    if sources != ""
+        for field in [key + "-model", key + "-thinking", key + "-max-plan"]
+            if map.contains(parts.fields, field)
+                return err(_bad(field + " stands in the file of the source, as " + key + " names sources"))
     let model = _field(parts, key + "-model")
     let thinking = _field(parts, key + "-thinking")
     let max-cost = _limit-cost(_field(parts, key + "-max-cost"), key + "-max-cost") try
@@ -125,10 +135,14 @@ word _role(parts: frontmatter.Parts, key: String) -> Role
     if name == "zhex"
         if model == "" or not list.contains(["", "low", "medium", "high"], thinking)
             return err(_bad(key + " zhex needs " + key + "-model and accepts low, medium or high for " + key + "-thinking"))
+    elif sources != ""
+        for one in picking.names(sources)
+            picking.source(picking.folder(), one) catch problem
+                return err(_bad(key + ": " + error.message(problem)))
     else
         known.command(name) catch problem
             return err(_bad(key + ": " + error.message(problem)))
-    Role(name, model, thinking, permissions, max-cost, max-plan)
+    Role(name, model, thinking, permissions, max-cost, max-plan, sources)
 
 # The trier, when the project names one. Its fields without trier are refused,
 # so a setting is never left out silently.

@@ -224,3 +224,20 @@ word test-max-plan-is-checked()
     task.check-ready(task.parse(text.replace(good, "agent: claude", "agent: codex")) try) try
     let zhex-plan = text.replace(_zhex, "confine: off\n", "confine: off\nmax-plan: 80\n")
     check-fails(zhex-plan, "max-plan is not available for agent zhex")
+
+word test-source-fields-default-empty-and-read()
+    let plain = task.parse("---\nstatus: next\n---\nDo it.") try
+    check.equal(plain.sources, "")
+    check.equal(plain.source, "")
+    check.equal(plain.worked, "")
+    let ordered = task.parse("---\nstatus: next\nsources: luna, nexus\nsource: luna\nworked: luna\n---\nDo it.") try
+    check.equal(ordered.sources, "luna, nexus")
+    check.equal(ordered.source, "luna")
+    check.equal(ordered.worked, "luna")
+
+word test-sources-refuse-another-machine()
+    let task = task.parse("---\nstatus: next\nmachine: remote\nsources: luna, nexus\n---\nDo it.") try
+    task.check-ready(task) catch problem
+        check.true(text.contains(error.message(problem), "sources are of this machine"), error.message(problem))
+        return
+    check.fail("sources were accepted for another machine")

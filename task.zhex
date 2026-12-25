@@ -50,6 +50,9 @@ type Task = record
     reply: String = ""
     dirty: String = ""
     check-files: String = ""
+    sources: String = ""
+    source: String = ""
+    worked: String = ""
 
 ## Every field a task file may set: name, default, meaning, writer, example.
 word fields() -> List<guide.Field>
@@ -59,6 +62,9 @@ word fields() -> List<guide.Field>
         guide.Field(name: "status", default: "required", meaning: "next, building, review or blocked.", writer: "both", example: "next", where: "task file"),
         guide.Field(name: "priority", default: "none", meaning: "Lower numbers start first in many.zhex; tasks without one last.", writer: "you", example: "1", where: "task file"),
         guide.Field(name: "agent", default: "opencode", meaning: "A known agent, or the whole command that starts one.", writer: "you", example: "codex", where: "task file"),
+        guide.Field(name: "sources", default: "empty", meaning: "Order of sources for this task.", writer: "runner", example: "luna, nexus", where: "task file"),
+        guide.Field(name: "source", default: "empty", meaning: "Source in use.", writer: "runner", example: "luna", where: "task file"),
+        guide.Field(name: "worked", default: "empty", meaning: "Sources that have worked on this task.", writer: "runner", example: "luna, nexus", where: "task file"),
         guide.Field(name: "model", default: "empty", meaning: "The model to use; empty lets the harness decide; zhex needs one.", writer: "you", example: "openai/test-model", where: "task file"),
         guide.Field(name: "thinking", default: "empty", meaning: "Thinking level; empty lets the harness decide; zhex takes low, medium or high.", writer: "you", example: "high", where: "task file"),
         guide.Field(name: "workdir", default: "required", meaning: "A folder in a linked git worktree; the agent works from its top folder.", writer: "you", example: "/work/app-trees/ticket-1", where: "task file"),
@@ -105,6 +111,9 @@ word parse(contents: String) -> Task
         status: _get(fields, "status", ""),
         priority: _priority(fields) try,
         agent: agent,
+        sources: _get(fields, "sources", ""),
+        source: _get(fields, "source", ""),
+        worked: _get(fields, "worked", ""),
         model: _get(fields, "model", ""),
         thinking: _get(fields, "thinking", ""),
         workdir: _get(fields, "workdir", ""),
@@ -146,18 +155,20 @@ word check-ready(task: Task) -> Result<Unit, Error>
     let _folders = check-writable-folders(task.check-writable) try
     if task.machine == "" and task.check-confine == "on" and not sandbox.available()
         return err(error.new("not-confined", "bwrap is needed to confine checks; install bubblewrap or set check-confine to off"))
-    if task.agent == "zhex"
+    if task.sources != "" and task.machine != ""
+        return err(_invalid("sources are of this machine; name one agent for a task on another"))
+    if task.agent == "zhex" and task.sources == ""
         if task.model == ""
             return err(_invalid("agent zhex needs a model"))
         if task.thinking != "" and not list.contains(["low", "medium", "high"], task.thinking)
             return err(_invalid("thinking for agent zhex must be low, medium or high, found \"" + task.thinking + "\""))
-    else
+    elif task.sources == ""
         known.command(task.agent) try
         if task.confine != "on"
             return err(_invalid("confine is only for agent zhex"))
     if task.max-cost != "" and money.cost(task.max-cost) <= 0
         return err(_invalid("max-cost must be dollars above 0, such as 0.50, found \"" + task.max-cost + "\""))
-    if task.max-plan != ""
+    if task.max-plan != "" and task.sources == ""
         let percent = text.to-int(task.max-plan) catch 0
         if percent < 1 or percent > 100
             return err(_invalid("max-plan must be a whole percentage from 1 to 100, found \"" + task.max-plan + "\""))

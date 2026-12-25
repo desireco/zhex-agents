@@ -23,6 +23,7 @@ type Job = record
     max-cost: String = ""
     max-plan: String = ""
     timeout-ms: Int = 1_800_000
+    sources: String = ""
 
 ## The status, reason and last 2,000 characters of the reply.
 type End = record
@@ -49,15 +50,17 @@ word _body(work: Job) -> String
 
 word _settings(work: Job) -> Map<String, String>
     let fields: Map<String, String> = {
-        "agent": frontmatter.quoted(work.agent) try,
-        "model": frontmatter.quoted(work.model) try,
-        "thinking": frontmatter.quoted(work.thinking) try,
+        "sources": frontmatter.quoted(work.sources) try,
         "permissions": frontmatter.quoted(work.permissions) try,
         "max-cost": frontmatter.quoted(work.max-cost) try,
-        "max-plan": frontmatter.quoted(work.max-plan) try,
         "timeout-ms": int.to-string(work.timeout-ms),
         "step-limit": int.to-string(work.step-limit)
     }
+    if work.sources == ""
+        map.put(fields, "agent", frontmatter.quoted(work.agent) try)
+        map.put(fields, "model", frontmatter.quoted(work.model) try)
+        map.put(fields, "thinking", frontmatter.quoted(work.thinking) try)
+        map.put(fields, "max-plan", frontmatter.quoted(work.max-plan) try)
     if work.machine != ""
         map.put(fields, "machine", frontmatter.quoted(work.machine) try)
     fields
@@ -79,7 +82,7 @@ word _check(path: String, contents: String, workdir: String, body: String, who: 
     let saved = task.parse(contents) try
     if saved.workdir != workdir or saved.machine != machine or not _matches(saved.body, body)
         return err(error.new("job-mismatch", path + " has a different instruction, checks, workdir or machine; a job keeps what it began with, so use a new job name or the ticket's change --new-instructions"))
-    if saved.session != "" and saved.agent != who
+    if saved.session != "" and saved.agent != who and saved.sources == ""
         return err(error.new("job-mismatch", path + " has a session with a different agent"))
     if not list.contains(["next", "building", "review", "blocked"], saved.status)
         return err(error.new("job-status", path + " has status " + saved.status))
@@ -136,6 +139,11 @@ word _prepare(context: agent.Context, item: agent.Item, work: Job, feedback: Str
     if feedback == "" and _finished(saved) and not more
         return _File(path: path, body: body, saved: saved)
     let fields = _settings(work) try
+    if work.sources == "" and saved.source != ""
+        # The project names one agent now, and the conversation is another's.
+        map.put(fields, "session", "")
+        map.put(fields, "session-cost", "")
+        map.put(fields, "source", "")
     if more
         map.put(fields, "status", "building")
         map.put(fields, "reason", "\"\"")

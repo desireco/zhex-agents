@@ -611,6 +611,110 @@ word test-codex-quota-says-nothing()
         check.equal(test-support.field(path, "attempts") try, "1")
         check.equal(test-support.field(path, "plan") try, "not reported")
 
+## A source that reaches its plan limit hands the same task to the next source.
+word test-goes-on-with-the-next()
+    let root = scratch-loop() try
+    defer test-support.clean(root)
+    let home = root + "/home"
+    file.make-folder(home) try
+    file.make-folder(home + "/.zhex-agents") try
+    let sources = home + "/.zhex-agents/sources"
+    file.make-folder(sources) try
+    let repo = test-support.sh(["pwd"], ".") try
+    let zhex = test-support.zhex()
+    file.write("write:early|5h=0;7d=0;cost=0.10\nunused|5h=0;7d=95;cost=0.10", root + "/orders") try
+    file.write("cost 0.05\ndone", root + "/nexus") try
+    file.write("---\nagent: env QUOTA_SCRIPT=" + root + "/orders " + zhex + " run " + repo + "/testdata/quota-agent.zhex\nlimit-week: 80\n---\n", sources + "/luna.md") try
+    file.write("---\nagent: env TICKET_SCRIPT=" + root + "/nexus " + zhex + " run " + repo + "/testdata/scripted-agent.zhex\n---\n", sources + "/nexus.md") try
+    let path = given(root, "done", "sources: luna, nexus\n") try
+    let ran = process.run([zhex, "run", "runner.zhex", path], process.ProcessOptions(env: {"HOME": home, "ZHEX_USAGE_DIR": root + "/usage", "TICKET_CHECKS_LOCK": root + "/checks.lock"}, timeout-ms: 30_000)) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    check.equal(test-support.field(path, "source") try, "nexus")
+    check.equal(test-support.field(path, "worked") try, "luna, nexus")
+    check.equal(test-support.field(path, "session") try, "scripted-1")
+    check.equal(test-support.field(path, "cost") try, "0.150000000")
+    check.equal(file.read(root + "/work/early") try, "first source\n")
+    check.true(text.contains(ran.stderr, "note: goes on with nexus; luna is closed"), ran.stderr)
+    check.true(text.contains(file.read(root + "/nexus.0") try, "Another agent began this."), "the next agent is told")
+
+## A limit in dollars is looked at between turns too, by what the turns cost.
+word test-dollars-close-a-source()
+    let root = scratch-loop() try
+    defer test-support.clean(root)
+    let folder = root + "/home/.zhex-agents/sources"
+    file.make-folder(folder, true) try
+    let program = " " + test-support.zhex() + " run " + test-support.repo() try + "/testdata/scripted-agent.zhex\n"
+    file.write("---\nagent:" + program + "limit-day: 1.00 dollars\n---\n", folder + "/nexus.md") try
+    let path = given(root, "cost 0.60;say=continue, cost 1.20;say=continue, cost 1.80;say=continue", "sources: nexus\nstep-limit: 5\n") try
+    let ran = process.run([test-support.zhex(), "run", "runner.zhex", path], process.ProcessOptions(env: {"HOME": root + "/home", "ZHEX_USAGE_DIR": root + "/usage"}, timeout-ms: 30_000)) try
+    check.true(text.contains(ran.stderr, "no source has room: nexus is closed until"), ran.stderr)
+    check.equal(test-support.field(path, "attempts") try, "2")
+    check.equal(test-support.field(path, "status") try, "building")
+
+## An ACP empty-plan error marks that source empty and tries the next one.
+word test-empty-in-the-middle()
+    let root = scratch-loop() try
+    defer test-support.clean(root)
+    let home = root + "/home"
+    file.make-folder(home) try
+    file.make-folder(home + "/.zhex-agents") try
+    let sources = home + "/.zhex-agents/sources"
+    file.make-folder(sources) try
+    let repo = test-support.sh(["pwd"], ".") try
+    let zhex = test-support.zhex()
+    file.write("rpc:-32003:plan empty|5h=0;7d=0", root + "/orders") try
+    file.write("done", root + "/nexus") try
+    file.write("---\nagent: env QUOTA_SCRIPT=" + root + "/orders " + zhex + " run " + repo + "/testdata/quota-agent.zhex\n---\n", sources + "/luna.md") try
+    file.write("---\nagent: env TICKET_SCRIPT=" + root + "/nexus " + zhex + " run " + repo + "/testdata/scripted-agent.zhex\n---\n", sources + "/nexus.md") try
+    let path = given(root, "done", "sources: luna, nexus\n") try
+    let ran = process.run([zhex, "run", "runner.zhex", path], process.ProcessOptions(env: {"HOME": home, "ZHEX_USAGE_DIR": root + "/usage", "TICKET_CHECKS_LOCK": root + "/checks.lock"}, timeout-ms: 30_000)) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    check.equal(test-support.field(path, "source") try, "nexus")
+    check.equal(test-support.field(path, "worked") try, "luna, nexus")
+
+## A network error stops the task without sending it to the next source.
+word test-other-errors-stop()
+    let root = scratch-loop() try
+    defer test-support.clean(root)
+    let home = root + "/home"
+    file.make-folder(home) try
+    file.make-folder(home + "/.zhex-agents") try
+    let sources = home + "/.zhex-agents/sources"
+    file.make-folder(sources) try
+    let repo = test-support.sh(["pwd"], ".") try
+    let zhex = test-support.zhex()
+    file.write("rpc:-32603:network is unreachable|5h=0;7d=0", root + "/orders") try
+    file.write("done", root + "/nexus") try
+    file.write("---\nagent: env QUOTA_SCRIPT=" + root + "/orders " + zhex + " run " + repo + "/testdata/quota-agent.zhex\n---\n", sources + "/luna.md") try
+    file.write("---\nagent: env TICKET_SCRIPT=" + root + "/nexus " + zhex + " run " + repo + "/testdata/scripted-agent.zhex\n---\n", sources + "/nexus.md") try
+    let path = given(root, "done", "sources: luna, nexus\n") try
+    let ran = process.run([zhex, "run", "runner.zhex", path], process.ProcessOptions(env: {"HOME": home, "ZHEX_USAGE_DIR": root + "/usage", "TICKET_CHECKS_LOCK": root + "/checks.lock"}, timeout-ms: 30_000)) try
+    check.not-equal(ran.exit-code, 0)
+    check.equal(test-support.field(path, "source") try, "luna")
+    check.equal(test-support.field(path, "worked") try, "luna")
+
+## With both sources marked empty, a run leaves the task file untouched.
+word test-no-room-keeps-the-task()
+    let root = scratch-loop() try
+    defer test-support.clean(root)
+    let home = root + "/home"
+    file.make-folder(home) try
+    file.make-folder(home + "/.zhex-agents") try
+    let sources = home + "/.zhex-agents/sources"
+    file.make-folder(sources) try
+    file.make-folder(sources + "/.empty") try
+    let now = instant.to-string(instant.now())
+    file.write(now, sources + "/.empty/luna") try
+    file.write(now, sources + "/.empty/nexus") try
+    let repo = test-support.sh(["pwd"], ".") try
+    let zhex = test-support.zhex()
+    file.write("---\nagent: env " + zhex + " run " + repo + "/testdata/scripted-agent.zhex\n---\n", sources + "/luna.md") try
+    file.write("---\nagent: env " + zhex + " run " + repo + "/testdata/scripted-agent.zhex\n---\n", sources + "/nexus.md") try
+    let path = given(root, "done", "sources: luna, nexus\n") try
+    let before = file.read(path) try
+    let ran = process.run([zhex, "run", "runner.zhex", path], process.ProcessOptions(env: {"HOME": home, "ZHEX_USAGE_DIR": root + "/usage", "TICKET_CHECKS_LOCK": root + "/checks.lock"}, timeout-ms: 30_000)) try
+    check.not-equal(ran.exit-code, 0)
+    check.equal(file.read(path) try, before)
 word test-codex-quota-never-answers()
     let root = scratch-loop() try
     defer test-support.clean(root)

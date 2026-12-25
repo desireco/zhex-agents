@@ -265,7 +265,8 @@ word watching(who: executor.Executor, job: task.Task, track: List<Track>) -> exe
     let open = _watched-open(who, job, track, _, _)
     who.with(open: open)
 
-## One recorded turn, with its time and reported usage.
+## One recorded turn, with its time and reported usage. Without `turn` it is
+## only what an agent or a service told about the plan, between turns.
 type Line = record
     at: Instant
     agent: String
@@ -273,6 +274,7 @@ type Line = record
     cost: Option<Int>
     plan: String
     resets: String
+    turn: Bool = true
 
 type _Line = record
     agent: String

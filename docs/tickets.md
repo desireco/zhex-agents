@@ -40,6 +40,19 @@ Read AGENTS.md first. Write the tests before the change.
 - just test
 ```
 
+With several subscriptions, `builder` names them in order, and the work goes on with the next one when the first is used up ([sources](sources.md#use-them-in-turn)):
+
+```markdown
+---
+repository: /work/app
+base: main
+worktrees: /work/app-tickets
+builder: luna, nexus
+trier: nexus, luna
+reviewer: me
+---
+```
+
 Give the project a short name and its own home folder:
 
 ```bash
@@ -74,7 +87,7 @@ The text of the project file is given to the builder for every ticket. The check
 | base | owner | required | Where branches start. | main |
 | worktrees | owner | required | Folder for worktrees. | /work/app-tickets |
 | prepare | owner | none | One command, run once in each new worktree. | npm ci |
-| builder | owner | required | A known agent, zhex, or a whole command. | codex |
+| builder | owner | required | An agent, a whole command, or an order of sources. | codex |
 | builder-model | owner | the agent's own | Model for the builder; zhex needs one. | gpt-6.2-astra |
 | builder-thinking | owner | the agent's own | Thinking level for the builder. | high |
 | builder-permissions | owner | refuse | refuse or allow-once. | allow-once |

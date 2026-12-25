@@ -12,6 +12,7 @@ use frontmatter
 use job
 use known
 use old-tests
+use picking
 use project
 use review
 use saved
@@ -70,18 +71,27 @@ word nobody() -> executor.Executor
 
 ## The reviewer the project names.
 word reviewer(p: project.Project, events: (executor.Event) -> Unit) -> executor.Executor
-    if p.reviewer.name == "me"
+    if p.reviewer.name == "me" or p.reviewer.sources != ""
+        # An order is looked at when a review begins, not before.
         return nobody()
     known.agent(p.reviewer.name, known.Choice(model: p.reviewer.model, thinking: p.reviewer.thinking, events: events)) try
 
+# The one that takes this review or try: for an order of sources, the first
+# that has room now.
+word _taken(role: project.Role) -> project.Role
+    if role.sources == ""
+        return role
+    let lines = usage.lines(31 * 86_400_000) try
+    match picking.next(picking.folder(), picking.names(role.sources), "", lines, instant.now()) try
+        case picking.Pick.Take(source)
+            role.with(name: source.agent, model: source.model, thinking: source.thinking, sources: "")
+        case picking.Pick.Wait(reason)
+            return err(error.new("limit-reached", reason))
+
 # The trier the project names, watched by the same counter as a reviewer. It is
 # refused at every permission, as a reviewer is.
-word _trier(p: project.Project, track: List<usage.Track>) -> executor.Executor
-    match p.trier
-        case Option.Some(role)
-            known.agent(role.name, known.Choice(model: role.model, thinking: role.thinking, events: usage.on-event(track, _), stop: usage.stop-reason(track, _))) try
-        case Option.None
-            return err(error.new("project", "the project has no trier; set trier to the agent that tries a finished change"))
+word _trier(role: project.Role, track: List<usage.Track>) -> executor.Executor
+    known.agent(role.name, known.Choice(model: role.model, thinking: role.thinking, events: usage.on-event(track, _), stop: usage.stop-reason(track, _))) try
 
 word _builder-timeout-ms(p: project.Project) -> Int
     let test-timeout = text.to-int(basics.setting("ZHEX_TICKET_TEST_TIMEOUT_MS")) catch 0
@@ -143,6 +153,7 @@ word work(p: project.Project, home: String, item: agent.Item, at: saved.Progress
         checks: at.checks,
         workdir: tree.folder,
         agent: b.name,
+        sources: b.sources,
         model: b.model,
         thinking: b.thinking,
         permissions: b.permissions,
@@ -213,9 +224,10 @@ word _keep-side-usage(context: agent.Context, item: agent.Item, name: String, tr
 word _review(context: agent.Context, p: project.Project, item: agent.Item, work: Work, at: saved.Progress) -> saved.Progress
     let home = work.home + "/review-" + at.round
     let built = job.run(context, item, work.build) try
-    let review-job = _side-job(context, p, item, "review", p.reviewer) try
+    let taken = p.with(reviewer: _taken(p.reviewer) try)
+    let review-job = _side-job(context, p, item, "review", taken.reviewer) try
     let track: List<usage.Track> = [usage.start(review-job)]
-    let who = reviewer(p, usage.on-event(track, _)) try
+    let who = reviewer(taken, usage.on-event(track, _)) try
     let details = _asked(at.instructions, work.issue) + "\n\nBuilder's reply:\n" + built.reply + "\n" + at.notes + with-remark("", at)
     let reply = review.run(usage.watching(who, review-job, track), home, work.tree.folder, work.tree.base, details) catch problem
         _keep-side-usage(context, item, "review", track) catch keep-problem
@@ -241,8 +253,8 @@ word _after(context: agent.Context, item: agent.Item, work: Work, at: saved.Prog
     _to(at, "blocked", reply.words, reply.words)
 
 # One attempt of the try: the trier the project names, watched like a reviewer.
-word _try-attempt(p: project.Project, track: List<usage.Track>, try-job: task.Task, home: String, work: Work, at: saved.Progress) -> trying.Report
-    let who = _trier(p, track) try
+word _try-attempt(p: project.Project, role: project.Role, track: List<usage.Track>, try-job: task.Task, home: String, work: Work, at: saved.Progress) -> trying.Report
+    let who = _trier(role, track) try
     trying.run(usage.watching(who, try-job, track), try-job, track, home, work.tree.folder, work.tree.base + ".." + work.tree.branch, p.try-list, work.issue.title + "\n" + work.issue.body) try
 
 # A try of the built change: the trier uses it in a copy of the worktree, and
@@ -257,9 +269,11 @@ word try-it(context: agent.Context, p: project.Project, item: agent.Item, work: 
         case Option.None
             return err(error.new("project", "the project has no trier; set trier to the agent that tries a finished change"))
     let home = work.home + "/try-" + int.to-string(at.round)
-    let try-job = _side-job(context, p, item, "try", role) try
+    let taken = _taken(role) catch problem
+        return _to(at, "waiting", at.findings, trying.failed(home, error.message(problem)) try)
+    let try-job = _side-job(context, p, item, "try", taken) try
     let track: List<usage.Track> = [usage.start(try-job)]
-    let report = _try-attempt(p, track, try-job, home, work, at) catch problem
+    let report = _try-attempt(p, taken, track, try-job, home, work, at) catch problem
         if error.code(problem) == "cancelled"
             return err(problem)
         _keep-side-usage(context, item, "try", track) catch keep-problem

@@ -1,0 +1,93 @@
+# Which source takes the next turn: the owner's order of subscriptions, and
+# which of them have room.
+
+use asking
+use basics
+use known
+use sources
+use usage
+
+## The source for the next turn, or why none has room.
+type Pick = choice
+    Take(source: sources.Source)
+    Wait(reason: String)
+
+const _hour-ms = 3_600_000
+
+## The folder of the owner's sources.
+word folder() -> String
+    basics.app(basics.setting("HOME", ""), "sources")
+
+## The names in an order.
+## > text.join(names("luna, nexus"), "+")
+## luna+nexus
+word names(order: String) -> List<String>
+    [text.trim(name) for name in text.split(order, ",")]
+
+## Whether this text is an order of sources: names with commas between, or the
+## name of one source file. A whole command is none, whatever is in it.
+word named(folder: String, order: String) -> Bool
+    let all = names(order)
+    for name in all
+        if not basics.valid-name(name)
+            return false
+    list.length(all) > 1 or file.exists(file.join(folder, all[0] + ".md"))
+
+## The source with this name. A known agent without a file has no limits.
+word source(folder: String, name: String) -> sources.Source
+    if file.exists(file.join(folder, name + ".md"))
+        return sources.read(folder, name) try
+    known.command(name) try
+    sources.Source(name, name)
+
+word _marker(folder: String, name: String) -> String
+    file.join(folder, ".empty/" + name)
+
+## Remember that a service said it is empty. That holds for an hour, as most
+## of them do not say when there is room again.
+word mark-empty(folder: String, name: String, now: Instant) -> Unit
+    let path = _marker(folder, name)
+    file.make-folder-private(file.directory-of(path), true) try
+    basics.replace(path, instant.to-string(now)) try
+
+# "is empty" and when to try again, or "". A marker that cannot be read counts
+# for nothing.
+word _empty(folder: String, name: String, now: Instant) -> String
+    let at = instant.parse(file.read(_marker(folder, name)) catch "") catch
+        return ""
+    let age = duration.to-milliseconds(duration.between(at, now))
+    if age < 0 or age >= _hour-ms
+        return ""
+    let again = instant.add-duration(at, duration.from-milliseconds(_hour-ms))
+    "is empty, next try " + text.slice(instant.to-string(again), 11, 16) + " UTC"
+
+## Why a source takes no turn now, or "" when it has room. `lines` is the usage
+## so far, with what the agent has told in this conversation.
+word why-closed(folder: String, source: sources.Source, lines: List<usage.Line>, now: Instant) -> String
+    let empty = _empty(folder, source.name, now)
+    if empty != ""
+        return empty
+    let asked = asking.ask(source, now, folder)
+    let all = [line for line in lines]
+    match sources.closed(source, list.append-all(all, asked.lines), now)
+        case Option.Some(why)
+            "is " + why
+        case Option.None
+            ""
+
+## The source for the next turn: the one that is in use while it has room,
+## otherwise the first of the order that has. `shut` holds the ones that closed
+## during this run, with why.
+word next(folder: String, order: List<String>, current: String, lines: List<usage.Line>, now: Instant, shut: Map<String, String> = {}) -> Pick
+    let first = [name for name in order if name == current]
+    let rest = [name for name in order if name != current]
+    let whys: Map<String, String> = {}
+    for name in list.append-all(first, rest)
+        let found = source(folder, name) try
+        var why = map.get(shut, name, "")
+        if why == ""
+            why = why-closed(folder, found, lines, now)
+        if why == ""
+            return Pick.Take(found)
+        map.put(whys, name, why)
+    Pick.Wait("no source has room: " + text.join([name + " " + map.get(whys, name, "") for name in order], "; "))

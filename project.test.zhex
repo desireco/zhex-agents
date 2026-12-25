@@ -16,6 +16,17 @@ word test-defaults()
     check.true(text.contains(p.instructions, "Keep this too."))
     check.false(text.contains(p.instructions, "- true"))
 
+word test-order-of-sources()
+    let p = project.parse(text.replace(_sample, "builder: codex", "builder: codex, opencode")) try
+    check.equal(p.builder.name, "codex, opencode")
+    check.equal(p.builder.sources, "codex, opencode")
+
+word test-order-refuses-role-settings()
+    for field in ["builder-model", "builder-thinking", "builder-max-plan"]
+        project.parse(text.replace(_sample, "builder: codex", "builder: codex, opencode\n" + field + ": value")) catch problem
+            check.true(text.contains(error.message(problem), field), error.message(problem))
+            continue
+        check.fail(field + " was accepted with source order")
 ## Bad project settings name the field before a ticket starts.
 word test-invalid()
     for field in ["rounds: 0", "rounds: 1.5", "builder-permissions: yes", "base: other", "round: 1"]

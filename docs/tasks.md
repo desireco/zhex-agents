@@ -45,6 +45,9 @@ Fields come first, one `key: value` on each line between two `---` lines. Everyt
 | id | you | none | For you; the runner does not use it. | empty-case |
 | title | you | none | For you; the runner does not use it. | Test the empty case |
 | status | both | required | next, building, review or blocked. | next |
+| sources | runner | empty | Order of sources for this task. | luna, nexus |
+| source | runner | empty | Source in use. | luna |
+| worked | runner | empty | Sources that have worked on this task. | luna, nexus |
 | priority | you | none | Lower numbers start first in many.zhex; tasks without one last. | 1 |
 | agent | you | opencode | A known agent, or the whole command that starts one. | codex |
 | model | you | empty | The model to use; empty lets the harness decide; zhex needs one. | openai/test-model |

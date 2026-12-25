@@ -64,3 +64,27 @@ Running agents needs no key, and we do not ask for one to look at a plan. For a 
 This is off unless you switch it on. Add `ask: opencode-go` and `ask-key: OPENCODE_GO_KEY` (or `z-ai`) to a source file. `ask-key` is the name of a variable, never the key, read from the environment or the `.env` file that git ignores. Both fields must be there together; without `ask`, nothing is asked and no key is looked for.
 
 OpenCode Go is asked at `https://opencode.ai/inference/go/v1/usage` and Z.AI at `https://api.z.ai/api/monitor/usage/quota/limit`, over https, with no redirects. The key is never printed, logged, kept with a ticket, or put on a command line, and an agent that is started does not get the variables named by `ask-key`, except the agent of a source that needs its own key. When the variable is missing, the row names it and the source tells nothing. When the service does not answer, the last answer is used for at most an hour, then the source tells nothing.
+
+## Use them in turn
+
+Give an order of sources in the project file of `ticket`:
+
+```markdown
+builder: luna, nexus
+```
+
+The first that has room builds. When it has reached a limit of its file, or its service says that nothing is left, the work goes on with the next one, and nobody has to be there:
+
+```text
+note: goes on with nexus; luna is closed until 2026-12-30 16:55 UTC
+```
+
+- **A ticket stays with its source** while that has room, so that a conversation is not left without need. The next ticket begins with the first of the order again.
+- **It is looked at before each turn.** A turn that has begun is finished, so a source can go a little past its limit.
+- **The next one begins a new conversation** in the same folder. It gets the whole ticket with the findings so far, and is told to look at the work that is there. `builder-max-cost` holds over all of them together.
+- **Empty** is what Codex and Claude Code say with a code of their own, and what others say with words such as `usage limit reached`. Such a source is left alone for an hour. Any other error stops the ticket as before: a wrong key or a missing network does not send work to another source.
+- **When none has room**, the ticket stays where it is and `ticket` says for each one why, and when there is room again. The next `ticket run` looks again.
+
+A name can also be a known agent such as `opencode`, which has no limits then. The name of one source alone works too. `builder-model`, `builder-thinking` and `builder-max-plan` are refused beside sources, as they stand in their files. `trier` and `reviewer` take an order in the same way; for them it is looked at once, before they begin.
+
+`ticket show` says `worked on by: luna, nexus` when more than one took part, and `ticket status --json` has the `source` in use.

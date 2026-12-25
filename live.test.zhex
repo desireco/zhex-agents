@@ -447,6 +447,45 @@ word test-quota-ask-reports-pools()
     executor.ask-plan(plain)
     check.equal(list.length(seen), before)
 
+word test-plan-empty-is-named()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    file.write("rpc:-32003:plan used up|never", root + "/orders") try
+    let repo = test-support.sh(["pwd"], ".") try
+    let argv = ["env", "QUOTA_SCRIPT=" + root + "/orders", test-support.zhex(), "run", repo + "/testdata/quota-agent.zhex"]
+    let who = live.new("quota", argv, 10_000, "", "", executor.ignore(_))
+    let talk = executor.open(who, "", root) try
+    defer executor.close(talk)
+    executor.say(talk, "work", executor.choose("allow_once", _)) catch problem
+        check.equal(error.code(problem), "source-empty")
+        return
+    check.fail("the quota error was not named")
+
+word _quota-error(spec: String) -> String
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    file.write(spec + "|never", root + "/orders") try
+    let repo = test-support.sh(["pwd"], ".") try
+    let argv = ["env", "QUOTA_SCRIPT=" + root + "/orders", test-support.zhex(), "run", repo + "/testdata/quota-agent.zhex"]
+    let who = live.new("quota", argv, 10_000, "", "", executor.ignore(_))
+    let talk = executor.open(who, "", root) try
+    defer executor.close(talk)
+    executor.say(talk, "work", executor.choose("allow_once", _)) catch problem
+        return error.code(problem)
+    "no-error"
+
+word test-empty-texts-and-other-errors()
+    let usage-limit = _quota-error("rpc:-32000:usage limit reached") try
+    let hit-limit = _quota-error("rpc:-32000:hit your usage limit") try
+    let balance = _quota-error("rpc:-32000:insufficient balance") try
+    let network = _quota-error("rpc:-32603:network is unreachable") try
+    let other = _quota-error("rpc:-32000:some other error") try
+    check.equal(usage-limit, "source-empty")
+    check.equal(hit-limit, "source-empty")
+    check.equal(balance, "source-empty")
+    check.not-equal(network, "source-empty")
+    check.not-equal(other, "source-empty")
+
 word test-usage-without-cost-stays-unreported()
     let root = test-support.scratch() try
     defer test-support.clean(root)

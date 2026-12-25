@@ -2045,6 +2045,79 @@ word test-install()
     check.true(file.exists(root + "/other/bin/ticket"))
     check.false(file.exists(root + "/other/home/.local/bin/ticket"))
 
+# Two sources in the owner's home: luna says that she is empty after her
+# first turn, and nexus builds.
+word _setup-order(root: String, project: String) -> Unit
+    _setup-me(root, "") try
+    let folder = root + "/home/.zhex-agents/sources"
+    file.make-folder(folder, true) try
+    let here = _zhex() + " run " + _sh(["pwd"]) try + "/testdata/"
+    file.write("write:begun\nrpc:-32003:You have used up your plan.\n", root + "/luna-orders") try
+    file.write("build\n", root + "/nexus-orders") try
+    file.write("---\nagent: env QUOTA_SCRIPT=" + root + "/luna-orders QUOTA_STATE=" + root + " " + here + "quota-agent.zhex\n---\n", folder + "/luna.md") try
+    file.write("---\nagent: env TICKET_SCRIPT=" + root + "/nexus-orders " + here + "scripted-agent.zhex\n---\n", folder + "/nexus.md") try
+    let lines = [_project-line(line, project) for line in text.split(file.read(root + "/project.md") try, "\n")]
+    file.write(text.join(lines, "\n"), root + "/project.md") try
+
+word _project-line(line: String, project: String) -> String
+    if text.starts-with(line, "builder: ")
+        project
+    else
+        line
+
+word test-order-of-sources()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-order(root, "builder: luna, nexus") try
+    _call(root, ["tell", "513"]) try
+    let ran = _try(root, ["run"]) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    check.true(text.contains(ran.stderr, "note: goes on with nexus; luna is empty"), ran.stderr)
+    check.equal((_items(root) try)[0].status, "waiting")
+    let tree = root + "/trees/ticket-513"
+    check.equal(_sh(["git", "show", "HEAD:begun"], tree) try, "first source")
+    let shown = _call(root, ["show", "513"]) try
+    check.true(text.contains(shown, "worked on by: luna, nexus"), shown)
+    let listed = _call(root, ["status", "--", "--json"]) try
+    check.true(text.contains(listed, "\"source\":\"nexus\""), listed)
+    # The project names one agent now: it does not take over the conversation.
+    file.write("fix\n", root + "/build") try
+    file.write(text.replace(file.read(root + "/project.md") try, "builder: luna, nexus", "builder: env TICKET_SCRIPT=" + root + "/build " + _zhex() + " run " + _sh(["pwd"]) try + "/testdata/scripted-agent.zhex"), root + "/project.md") try
+    _call(root, ["change", "513", "more"]) try
+    let again = _try(root, ["run"]) try
+    check.equal(again.exit-code, 0, again.stderr)
+    check.false(text.contains(again.stderr, "resumed"), again.stderr)
+
+## With no source left the ticket stays, and says why; a trier without room
+## does not hold it.
+word test-order-without-room()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-order(root, "builder: nexus\ntrier: luna\ntrier-auto: yes") try
+    let empty = root + "/home/.zhex-agents/sources/.empty"
+    file.make-folder(empty) try
+    file.write(instant.to-string(instant.now()), empty + "/nexus") try
+    file.write(instant.to-string(instant.now()), empty + "/luna") try
+    _call(root, ["tell", "513"]) try
+    let ran = _try(root, ["run"]) try
+    check.not-equal(ran.exit-code, 0)
+    let listed = _call(root, ["status"]) try
+    check.true(text.contains(listed, "stopped at a limit"), listed)
+    check.true(text.contains(listed, "no source has room: nexus is empty"), listed)
+    file.delete(empty + "/nexus") try
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+    let shown = _call(root, ["show", "513"]) try
+    check.true(text.contains(shown, "the try failed: no source has room: luna is empty"), shown)
+
+word test-order-refuses()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    for row in [["builder: luna\nbuilder-model: x", "builder-model stands in the file of the source"], ["builder: luna, nobody", "nobody"]]
+        _setup-order(root + "/" + text.length(row[0]), row[0]) try
+        let ran = _try(root + "/" + text.length(row[0]), ["run"]) try
+        check.true(ran.exit-code != 0 and text.contains(ran.stderr, row[1]), ran.exit-code + ran.stdout + ran.stderr)
+
 ## A trier uses the built change in a copy, its findings are shown below the
 ## checks, and --findings sends all or some of them to the builder.
 word test-try-findings()

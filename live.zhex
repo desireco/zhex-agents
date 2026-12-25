@@ -97,7 +97,11 @@ word _timeout(what: String, limit-ms: Int) -> Error
 # Say what went wrong in the runner's own terms: a silent agent shows up as a
 # read timeout, and one that needs a sign-in as a numbered protocol error.
 word _named(problem: Error, limit-ms: Int) -> Error
-    if error.detail(problem, "reason") == "timeout"
+    if error.detail(problem, "rpc-code") == "-32003"
+        error.new("source-empty", text.split(error.message(problem), "\n")[0])
+    elif text.contains(text.lower(error.message(problem)), "usage limit reached") or text.contains(text.lower(error.message(problem)), "hit your usage limit") or text.contains(text.lower(error.message(problem)), "insufficient balance")
+        error.new("source-empty", text.split(error.message(problem), "\n")[0])
+    elif error.detail(problem, "reason") == "timeout"
         _timeout("said nothing for", limit-ms)
     elif error.detail(problem, "rpc-code") == int.to-string(acp.auth-required)
         error.new("not-signed-in", "the agent is not signed in; sign in with its own command, then run the task again")

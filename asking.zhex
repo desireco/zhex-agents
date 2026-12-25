@@ -56,7 +56,7 @@ word _fetch(service: String, url: String, key: String, timeout-ms: Int) -> Strin
         return err(_problem(service, "sent an answer we could not read"))
 
 word _line(source: sources.Source, at: Instant, plan: String, resets: String) -> usage.Line
-    usage.Line(at, usage.label(source.agent), source.model, Option.None, plan, resets)
+    usage.Line(at, usage.label(source.agent), source.model, Option.None, plan, resets, false)
 
 word _go-line(source: sources.Source, windows: Json, field: String, window: String, now: Instant) -> usage.Line
     let item = json.object(windows, field) try

@@ -15,6 +15,7 @@ use guide
 use land
 use manual
 use project
+use picking
 use saved
 use status
 use sources
@@ -248,7 +249,7 @@ word _command(args: _Args, one: Bool) -> Unit
 # not hide the others.
 word _sources() -> Unit
     # Beside the projects, wherever those are.
-    let folder = file.directory-of(choose.root() try) + "/sources"
+    let folder = picking.folder()
     let names = sources.names(folder) try
     if list.length(names) == 0
         print("no sources yet: put one file for each subscription into ~/.zhex-agents/sources")

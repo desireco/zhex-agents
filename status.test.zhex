@@ -197,3 +197,9 @@ word test-newest-first()
     check.equal(list.length(rows), 2)
     check.equal(rows[0].id, 2)
     check.equal(rows[1].id, 1)
+
+word test-json-includes-source()
+    let row = status.Row(project: "p", id: 1, number: "1", state: "building", source: "luna")
+    let doc = json.parse(status.json-document([row])) try
+    let ticket = (json.list(doc, "tickets") try)[0]
+    check.equal(json.text(ticket, "source") try, "luna")

@@ -21,6 +21,7 @@ type Row = record
     reason: String = ""
     since: String = ""
     order: Int = 0
+    source: String = ""
 
 ## A project a caller can hand tickets to, and where its code is.
 type Place = record
@@ -32,6 +33,7 @@ type _Job = record
     status: String = ""
     checks: String = ""
     cost: String = ""
+    source: String = ""
 
 type _Desc = record
     state: String
@@ -62,7 +64,7 @@ word _read-job(home: String, id: Int) -> Option<_Job>
     let raw = file.read(path) catch ""
     let parts = frontmatter.split(raw) catch problem
         return Option.None
-    Option.Some(_Job(_field(parts.fields, "status", ""), _field(parts.fields, "checks", ""), _field(parts.fields, "cost", "")))
+    Option.Some(_Job(_field(parts.fields, "status", ""), _field(parts.fields, "checks", ""), _field(parts.fields, "cost", ""), _field(parts.fields, "source", "")))
 
 word _held(home: String) -> Bool
     let path = home + "/state.lock"
@@ -292,6 +294,11 @@ word rows-at(home: String, name: String, all: Bool) -> List<Row>
             (now - finished-secs) * 1000
         else
             -1
+        let job-source = match _read-job(home, item.id)
+            case Option.Some(job)
+                job.source
+            case Option.None
+                ""
         let row = Row(
             project: name,
             id: item.id,
@@ -304,7 +311,8 @@ word rows-at(home: String, name: String, all: Bool) -> List<Row>
             words: item.words,
             reason: desc.reason,
             since: since,
-            order: newest)
+            order: newest,
+            source: job-source)
         if all or desc.state != "done" or age < 0 or age <= 172_800_000
             list.append(out, row)
     list.sort-with(out, _compare(_, _))
@@ -403,6 +411,12 @@ word _since-json(since: String) -> Json
     else
         Json.Text(since)
 
+word _source-json(source: String) -> Json
+    if source == ""
+        Json.Null
+    else
+        Json.Text(source)
+
 word _row-json(row: Row) -> Json
     Json.Object({
         "project": Json.Text(row.project),
@@ -414,7 +428,8 @@ word _row-json(row: Row) -> Json
         "title": Json.Text(row.title),
         "words": Json.Text(row.words),
         "reason": Json.Text(row.reason),
-        "since": _since-json(row.since)
+        "since": _since-json(row.since),
+        "source": _source-json(row.source)
     })
 
 ## One version 1 JSON document for rows: version and tickets, with times as

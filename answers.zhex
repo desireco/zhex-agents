@@ -54,6 +54,9 @@ word show(p: project.Project, home: String, args: List<String>) -> Unit
     _print("branch: " + tree.branch)
     _print("worktree: " + tree.folder)
     _print("round: " + at.round)
+    let worked = _worked(home, item)
+    if text.contains(worked, ",")
+        _print("worked on by: " + worked)
     if at.phase == "waiting"
         _print("waiting since " + at.since)
     if at.reason != ""
@@ -112,6 +115,11 @@ word _hold(path: String, busy: String) -> Lock
         return err(problem)
 
 # Why landing stopped, or "" when it did not.
+word _worked(home: String, item: agent.Item) -> String
+    let build = task.parse(file.read(home + "/jobs/" + item.id + "-build.md") catch "") catch
+        return ""
+    build.worked
+
 word _landing(home: String, item: agent.Item) -> String
     match land.read(home, item.id) try
         case Option.Some(found)

@@ -15,6 +15,8 @@ use known
 use remote
 use task
 use usage
+use picking
+use sources
 
 ## How a run ended: the task's status, and the reason when it is blocked.
 type Outcome = record
@@ -75,6 +77,15 @@ word _run(path: String, given: Option<executor.Executor>, on-write: (String) -> 
         if verdict.fault != ""
             return _finish(path, Outcome("blocked", verdict.fault), on-write) try
         first = _feedback(job.body, verdict)
+    match given
+        case Option.None
+            if job.sources != ""
+                return _in-order(path, job, folder, conditions, first, on-write) try
+        case Option.Some(_)
+            pass
+    _with-agent(path, job, folder, conditions, first, given, on-write) try
+
+word _with-agent(path: String, job: task.Task, folder: String, conditions: List<String>, first: String, given: Option<executor.Executor>, on-write: (String) -> Unit) -> Outcome
     let track: List<usage.Track> = [usage.start(job)]
     let who = match given
         case Option.Some(value)
@@ -100,6 +111,82 @@ word _run(path: String, given: Option<executor.Executor>, on-write: (String) -> 
     if list.length(map.keys(changes)) > 0
         _write(path, changes, on-write, job.status) try
     _steps(path, job, folder, talk, track, conditions, first, on-write) try
+
+const _took-over = "Another agent began this. Its work is in this folder: look at git status and git diff first, and go on from there."
+
+const _month-ms = 2_678_400_000
+
+# The task with the sources it names: when one has no room any more, the next
+# one goes on in the same folder, in a conversation of its own.
+word _in-order(path: String, saved: task.Task, folder: String, conditions: List<String>, first: String, on-write: (String) -> Unit) -> Outcome
+    let where = picking.folder()
+    let shut: Map<String, String> = {}
+    var job = saved
+    var words = first
+    while true
+        let lines = usage.lines(_month-ms) try
+        let source = match picking.next(where, picking.names(job.sources), job.source, lines, instant.now(), shut) try
+            case picking.Pick.Take(found)
+                found
+            case picking.Pick.Wait(reason)
+                return err(error.new("limit-reached", reason))
+        if source.name != job.source
+            if job.source != ""
+                console.err("note: goes on with " + source.name + "; " + job.source + " " + _why-left(where, job, lines, shut))
+                words = first + "\n\n" + _took-over
+            _change-source(path, job, source, on-write) try
+            job = task.parse(file.read(path) try) try
+        let ended = _with-agent(path, job, folder, conditions, words, Option.None, on-write) catch problem
+            if error.code(problem) == "source-empty"
+                picking.mark-empty(where, source.name, instant.now()) try
+                map.put(shut, source.name, "is empty: " + error.message(problem))
+            elif error.code(problem) == "source-closed"
+                map.put(shut, source.name, error.message(problem))
+            else
+                return err(problem)
+            job = task.parse(file.read(path) try) try
+            continue
+        return ended
+
+word _why-left(where: String, job: task.Task, lines: List<usage.Line>, shut: Map<String, String>) -> String
+    let why = map.get(shut, job.source, "")
+    if why != ""
+        return why
+    let left = picking.source(where, job.source) catch
+        return "is not there any more"
+    picking.why-closed(where, left, lines, instant.now())
+
+# Another source: its conversation, and what it tells about cost and plan,
+# begin anew. The cost of the task goes on.
+word _change-source(path: String, job: task.Task, source: sources.Source, on-write: (String) -> Unit) -> Unit
+    let worked = if job.worked == ""
+        source.name
+    elif list.contains(picking.names(job.worked), source.name)
+        job.worked
+    else
+        job.worked + ", " + source.name
+    let changes = {
+        "agent": frontmatter.quoted(source.agent) try,
+        "model": frontmatter.quoted(source.model) try,
+        "thinking": frontmatter.quoted(source.thinking) try,
+        "source": source.name,
+        "worked": worked,
+        "session": "",
+        "session-cost": "",
+        "plan": ""
+    }
+    _write(path, changes, on-write, job.status) try
+
+# Why the source in use takes no further turn, or "".
+word _source-closed(job: task.Task, track: List<usage.Track>) -> String
+    if job.source == ""
+        return ""
+    let where = picking.folder()
+    let lines = usage.lines(_month-ms) try
+    let told = track[0].session
+    if told.have-plan
+        list.append(lines, usage.Line(instant.now(), usage.label(job.agent), job.model, Option.None, told.plan, told.resets, false))
+    picking.why-closed(where, picking.source(where, job.source) try, lines, instant.now())
 
 word _setting-refused(problem: Error) -> Bool
     list.contains(["model-unknown", "thinking-unknown", "mode-unknown", "not-offered", "acp-invalid-option"], error.code(problem))
@@ -230,13 +317,17 @@ word _step(path: String, job: task.Task, folder: String, talk: executor.Talk, tr
     usage.begin(track)
     # An agent that reports its plan only when asked, such as Codex, is asked
     # between turns: before the first one and after each one, never during.
-    if track[0].limits.max-plan > 0
+    if track[0].limits.max-plan > 0 or job.source != ""
         executor.ask-plan(talk)
     let early = usage.before-turn(track)
     if early != ""
         _write(path, usage.changes(track), on-write) catch write-problem
             console.err("note: " + error.message(write-problem))
         return err(error.new("limit-reached", early))
+    let closed = _source-closed(job, track) try
+    if closed != ""
+        _write(path, usage.changes(track), on-write) try
+        return err(error.new("source-closed", closed))
     let reply = executor.say(talk, words, reply-to) catch problem
         # The turn began, so it counts in the usage file even when it ended
         # badly.

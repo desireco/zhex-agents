@@ -1,0 +1,103 @@
+use picking
+use sources
+use test-support
+use usage
+
+const _noon = "2026-12-25T12:00:00Z"
+
+word _at(moment: String) -> Instant
+    instant.parse(moment) try
+
+# Two sources: luna may use 80 % of a week, nexus a dollar a day.
+word _sources() -> String
+    let folder = test-support.scratch() try
+    file.write("---\nagent: codex\nmodel: gpt-6-luna\nlimit-week: 80\n---\n", folder + "/luna.md") try
+    file.write("---\nagent: opencode\nmodel: nexus/auto\nlimit-day: 1.00 dollars\nlimit-turns-day: 3\n---\n", folder + "/nexus.md") try
+    folder
+
+word _luna(plan: String, turn: Bool = true) -> usage.Line
+    usage.Line(_at("2026-12-25T11:00:00Z") try, "codex", "gpt-6-luna", Option.None, plan, "2026-12-30T16:55:12Z", turn)
+
+word _nexus(cost: Int) -> usage.Line
+    usage.Line(_at("2026-12-25T11:00:00Z") try, "opencode", "nexus/auto", Option.Some(cost), "", "")
+
+# The name of the source that is taken, or why none is.
+word _next(folder: String, order: String, current: String, lines: List<usage.Line>, now: String = "2026-12-25T12:00:00Z", shut: Map<String, String> = {}) -> String
+    match picking.next(folder, picking.names(order), current, lines, _at(now) try, shut) try
+        case picking.Pick.Take(source)
+            source.name
+        case picking.Pick.Wait(reason)
+            reason
+
+word test-what-is-an-order()
+    let folder = _sources() try
+    defer test-support.clean(folder)
+    for order in ["luna, nexus", "luna,opencode", "luna"]
+        check.true(picking.named(folder, order), order)
+    for one in ["codex", "env A={\"a\":1,\"b\":2} agent", "sh -c a,b", "luna,", ""]
+        check.false(picking.named(folder, one), one)
+
+word test-first-with-room()
+    let folder = _sources() try
+    defer test-support.clean(folder)
+    check.equal(_next(folder, "luna, nexus", "", []) try, "luna")
+    check.equal(_next(folder, "luna, nexus", "", [_luna("5h 4%, 7d 80%") try]) try, "nexus")
+
+## The conversation is not left because a better source opened again; a new
+## task begins with the first one.
+word test-stays-with-its-own()
+    let folder = _sources() try
+    defer test-support.clean(folder)
+    check.equal(_next(folder, "luna, nexus", "nexus", []) try, "nexus")
+    check.equal(_next(folder, "luna, nexus", "", []) try, "luna")
+    check.equal(_next(folder, "luna, nexus", "nexus", [_nexus(1_000_000_000) try]) try, "luna")
+
+word test-known-agent-in-the-order()
+    let folder = _sources() try
+    defer test-support.clean(folder)
+    check.equal(_next(folder, "luna, opencode", "", [_luna("7d 90%") try]) try, "opencode")
+    let unknown = _next(folder, "nobody, luna", "", []) catch problem
+        error.message(problem)
+    check.true(text.contains(unknown, "nobody"), unknown)
+
+word test-none-has-room()
+    let folder = _sources() try
+    defer test-support.clean(folder)
+    picking.mark-empty(folder, "nexus", _at("2026-12-25T11:14:00Z") try) try
+    check.equal(_next(folder, "luna, nexus", "luna", [_luna("7d 81%") try]) try, "no source has room: luna is closed until 2026-12-30 16:55 UTC; nexus is empty, next try 12:14 UTC")
+
+word test-empty-for-an-hour()
+    let folder = _sources() try
+    defer test-support.clean(folder)
+    picking.mark-empty(folder, "luna", _at(_noon) try) try
+    check.equal(_next(folder, "luna, nexus", "luna", [], "2026-12-25T12:59:00Z") try, "nexus")
+    check.equal(_next(folder, "luna, nexus", "luna", [], "2026-12-25T13:01:00Z") try, "luna")
+    picking.mark-empty(folder, "luna", _at("2026-12-25T13:02:00Z") try) try
+    check.equal(_next(folder, "luna, nexus", "luna", [], "2026-12-25T13:03:00Z") try, "nexus")
+    file.write("no time", folder + "/.empty/luna") try
+    check.equal(_next(folder, "luna, nexus", "luna", []) try, "luna")
+
+word test-closed-in-this-run()
+    let folder = _sources() try
+    defer test-support.clean(folder)
+    check.equal(_next(folder, "luna, nexus", "luna", [], _noon, {"luna": "is empty"}) try, "nexus")
+
+## What an agent tells between turns counts for the plan, and is no turn.
+word test-plan-just-heard()
+    let folder = _sources() try
+    defer test-support.clean(folder)
+    let luna = picking.source(folder, "luna") try
+    check.equal(picking.why-closed(folder, luna, [_luna("7d 85%", false) try], _at(_noon) try), "is closed until 2026-12-30 16:55 UTC")
+    let nexus = picking.source(folder, "nexus") try
+    let told = usage.Line(_at("2026-12-25T11:30:00Z") try, "opencode", "nexus/auto", Option.None, "", "", false)
+    check.equal(picking.why-closed(folder, nexus, [_nexus(1) try, _nexus(1) try, told], _at(_noon) try), "")
+    check.equal(picking.why-closed(folder, nexus, [_nexus(1) try, _nexus(1) try, _nexus(1) try], _at(_noon) try), "is closed")
+
+## A file with a mistake is said, and never passed over.
+word test-broken-source-file()
+    let folder = _sources() try
+    defer test-support.clean(folder)
+    file.write("---\nagent: codex\nlimit-week: lots\n---\n", folder + "/luna.md") try
+    let said = _next(folder, "luna, nexus", "", []) catch problem
+        error.message(problem)
+    check.true(text.contains(said, "limit-week"), said)
