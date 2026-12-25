@@ -279,6 +279,9 @@ word _send-back(p: project.Project, home: String, words: String, instructions: B
     if at.failed == "create" or at.failed == "prepare"
         _go-on(home, ticket, state, item, saved.Progress(phase: at.failed, findings: findings, notes: at.notes, instructions: at.instructions, checks: at.checks)) try
         return ok()
+    if at.phase == "blocked"
+        let stopped = building.work(p, ticket, item, at) try
+        building.save-unfinished(p, context, item, stopped) try
     let planned = saved.tree(ticket) try
     _clean-tree(planned, item) try
     let base = building.on-its-base(p, ticket, planned) try

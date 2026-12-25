@@ -231,9 +231,9 @@ You can answer a ticket that waits, one that is blocked, and one whose landing s
 
 `approve` says that the commit the branch is at now is good, prints it, and finishes the item as `done`. When that is not the commit that was built and checked, because you mended something yourself and committed it, the checks of the project run on it first. It is refused when a check fails, when a tracked file has a change that is not committed, or when a blocked ticket has no commit.
 
-`change` sends the words, or the text of `--file <path>`, to the builder in its own conversation, and the next `run` builds the next round from the commit the branch is at now. A ticket that failed before its first build goes on at the step that failed. It does so past the last round too: `rounds` limits how often agents review each other, not you. It is refused when a tracked file has a change that is not committed.
+`change` sends the words, or the text of `--file <path>`, to the builder in its own conversation, and the next `run` builds the next round from the commit the branch is at now. A ticket that failed before its first build goes on at the step that failed. It does so past the last round too: `rounds` limits how often agents review each other, not you. A blocked ticket commits what the builder left in the worktree when it stopped before taking the words, so you do not have to commit it; a tracked change the builder did not leave is still refused. Files the checks made stay out of that commit and in the worktree. For any other ticket, a tracked file with a change that is not committed refuses it.
 
-While a run is going, an answer for a waiting ticket is saved and the run takes it up; for the others, wait until it has ended. An answer for a round that was already answered is refused and changes nothing. Your answer is kept in the review folder's `result.json`, as an agent's is.
+While a run is going, an answer for a waiting ticket is saved and the run takes it up; for the others, wait until it has ended. In particular, `change` for a blocked ticket is refused while a run is going; it says so and changes nothing. An answer for a round that was already answered is refused and changes nothing. Your answer is kept in the review folder's `result.json`, as an agent's is.
 
 ## Try it before you look
 

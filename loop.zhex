@@ -260,11 +260,12 @@ word _step(path: String, job: task.Task, folder: String, talk: executor.Talk, tr
     var changes = usage.changes(track)
     map.put(changes, "attempts", int.to-string(attempt))
     map.put(changes, "reply", frontmatter.quoted(tail) try)
-    if said.status == "review"
-        map.put(changes, "checks", _checking)
+    if said.status == "review" or said.status == "blocked"
         # What the builder left, kept before the checks run, so the commit
         # knows it even when a stop comes between.
         map.put(changes, "dirty", frontmatter.quoted(checkout.status(folder) try) try)
+    if said.status == "review"
+        map.put(changes, "checks", _checking)
     _write(path, changes, on-write) try
     usage.log(job, track)
     let t = track[0]

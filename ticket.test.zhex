@@ -674,6 +674,71 @@ word test-change-keeps-off()
     check.true((_try(root, ["change", "438", "go on"]) try).exit-code != 0)
     check.equal((_items(root) try)[0].status, "blocked")
 
+## The builder's unfinished work when it blocked is committed before the
+## owner's words go back, so the owner does not commit it first.
+word test-change-blocked-unfinished()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "edit-blocked\nfix") try
+    _call(root, ["tell", "456"]) try
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "blocked")
+    let tree = root + "/trees/ticket-456"
+    check.equal(file.read(tree + "/source") try, "unfinished\n")
+    check.equal(_sh(["git", "status", "--porcelain"], tree) try, "M source\n?? \"with space.txt\"")
+    let sent = _call(root, ["change", "456", "use the old key"]) try
+    check.true(text.contains(sent, "sent back 456 for round 2"), sent)
+    check.equal(_sh(["git", "rev-list", "--count", "main..HEAD"], tree) try, "1")
+    check.equal(_sh(["git", "show", "HEAD:source"], tree) try, "unfinished")
+    check.equal(_sh(["git", "show", "HEAD:with space.txt"], tree) try, "note")
+    check.equal(_sh(["git", "status", "--porcelain"], tree) try, "")
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+    check.equal(_sh(["git", "rev-list", "--count", "main..HEAD"], tree) try, "2")
+    check.equal(_sh(["git", "show", "HEAD:source"], tree) try, "unfinished")
+    check.equal(file.read(tree + "/fixed") try, "fixed\n")
+    check.true(text.contains(file.read(root + "/build.1") try, "use the old key"))
+
+## A check-made untracked file stays out of the commit and in the worktree
+## when a blocked builder's unfinished work is committed before a change.
+word test-change-blocked-keeps-stray()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup(root, "extra\nedit-blocked\nfix", "changes\napprove") try
+    file.write("#!/bin/sh\necho stray >> stray.log\n", root + "/check") try
+    file.write("- sh " + root + "/check\n", root + "/project.md", true) try
+    _call(root, ["tell", "457"]) try
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "blocked")
+    let tree = root + "/trees/ticket-457"
+    check.equal(_sh(["git", "status", "--porcelain"], tree) try, "M source\n?? stray.log\n?? \"with space.txt\"")
+    let sent = _call(root, ["change", "457", "use the old key"]) try
+    check.true(text.contains(sent, "sent back 457 for round 3"), sent)
+    check.equal(_sh(["git", "rev-list", "--count", "main..HEAD"], tree) try, "2")
+    check.equal(_sh(["git", "show", "HEAD:source"], tree) try, "unfinished")
+    check.equal(_sh(["git", "status", "--porcelain"], tree) try, "?? stray.log")
+
+## A blocked ticket after a commit with check-made untracked files records
+## them, takes the owner's words without a new commit, and leaves them there.
+word test-change-blocked-after-commit-stray()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup(root, "extra\nblocked", "changes") try
+    file.write("#!/bin/sh\necho stray >> stray.log\n", root + "/check") try
+    file.write("- sh " + root + "/check\n", root + "/project.md", true) try
+    _call(root, ["tell", "458"]) try
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "blocked")
+    let tree = root + "/trees/ticket-458"
+    let head = _sh(["git", "rev-parse", "HEAD"], tree) try
+    check.equal(_sh(["git", "status", "--porcelain"], tree) try, "?? stray.log")
+    let job = task.parse(file.read(root + "/home/jobs/1-build.md") try) try
+    check.true(text.contains(job.dirty, "stray.log"), job.dirty)
+    let sent = _call(root, ["change", "458", "use the old key"]) try
+    check.true(text.contains(sent, "sent back 458 for round 3"), sent)
+    check.equal(_sh(["git", "rev-parse", "HEAD"], tree) try, head)
+    check.equal(_sh(["git", "status", "--porcelain"], tree) try, "?? stray.log")
+
 ## A blocked ticket with a tracked change left cannot be hand approved.
 word test-approve-blocked-dirty()
     let root = _sh(["mktemp", "-d"]) try

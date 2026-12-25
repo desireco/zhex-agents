@@ -388,6 +388,10 @@ word _ticket(turn: acp.Turn, path: String, words: String) -> String
         file.write("#!/bin/sh\n# changed line\nexit 0\n", "test-old.sh") try
         file.write("#!/bin/sh\nexit 0\n", "test-new.sh") try
         return "done"
+    if order == "edit-blocked"
+        file.write("unfinished\n", "source") try
+        file.write("note\n", "with space.txt") try
+        return "blocked: which key?"
     if order == "blocked"
         return "blocked: which key?"
     if order == "crash"

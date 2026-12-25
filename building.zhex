@@ -152,6 +152,12 @@ word work(p: project.Project, home: String, item: agent.Item, at: saved.Progress
         timeout-ms: _builder-timeout-ms(p))
     Work(home, tree, issue, build, p.rounds)
 
+## Commit what the builder left when it stopped blocked, so the owner does
+## not have to commit it before sending the words back.
+word save-unfinished(p: project.Project, context: agent.Context, item: agent.Item, work: Work) -> Unit
+    checkout.commit(work.tree, _subject(p, work.issue), job.dirty(context, item, work.build) try, job.check-files(context, item, work.build) try, work.home) try
+    ok()
+
 # How often a build goes on after a turn that took too long.
 const _long-turns = 3
 
