@@ -86,8 +86,39 @@ The text is given to the builder for every ticket. The checks come only from `##
 | commit-subject | owner | {title} (#{number}) | First line of the commit; needs {number} and {title}. | {title} (#{number}) |
 | land | owner | off | off refuses ticket land; push allows it. | push |
 | land-close | owner | no | yes lets ticket land close a GitHub issue when every box is ticked. | yes |
+| board | owner | none | A GitHub project board as <owner>/<number>; with it, ticket board lists the cards it would take. | desireco/8 |
+| tickets | owner | required with board | Repository whose issues the board links; a card from another repository is left alone. | desireco/zhex |
+| board-label | owner | required with board | Label an issue needs, besides not being epic, for its card to be taken. | ready |
+| board-from | owner | Ready | Board column whose cards ticket board may take. | Ready |
+| board-working | owner | In Progress | Board column for a ticket being built. | In Progress |
+| board-done | owner | Done | Board column for a ticket that is done. | Done |
+| board-open | owner | 2 | Most open tickets this project may have before it takes no more. | 2 |
 
 A ticket that stops at a limit is not blocked: it stays where it is, `ticket` shows `stopped at a limit` with the reason and the time the window starts again, and `ticket run` goes on when there is room again. The review's own turns are written to the usage file, and their dollars count in what `ticket` shows.
+
+## The board
+
+A project may name a GitHub project board, so `ticket board` can show what would be taken:
+
+```markdown
+board: desireco/8
+tickets: desireco/zhex
+board-label: ready
+board-from: Ready
+```
+
+`board` is the board as `<owner>/<number>`. `tickets` is required with `board` and names the repository whose issues the board links, as `<owner>/<repo>`. `board-label` is required with `board`, and a missing or empty one is refused: it names the label an issue needs, besides not being `epic`. `board-from` (Ready) is the column whose cards may be taken, `board-working` (In Progress) and `board-done` (Done) name the other columns, and `board-open` (2) is the most open tickets the project may have. Without `board` none of these settings is used: every other command behaves as it did, and `ticket board` says in one line that the project has no board.
+
+`ticket board` changes nothing. It lists, in board order, the cards of `board-from` that would be taken, and for every other card in `board-from` why not. Archived cards are skipped. A card would be taken when
+
+- only the board owner moved it to `board-from` — the owner part of `board`, matched without case. Only the owner moves cards to `board-from`, and no agent may move a card there;
+- its issue is open in `tickets`, and is from that repository, matched without case; a card from another repository is skipped and its number is never read as an issue here;
+- its text was written by the owner, a member or a collaborator; another's text is named and left alone for the owner to rewrite;
+- it has `board-label`, matched without case, and not `epic`;
+- the project does not know the issue yet, also when it was told during a run; and
+- the project has fewer open tickets — being built, blocked or waiting for the owner — than `board-open`.
+
+The board is read through `ZHEX_GH`, in one GraphQL read per page. When `gh` refuses, usually for a token without the project scope, the message says to run `gh auth refresh -s project`.
 
 ## Named projects
 

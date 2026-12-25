@@ -34,6 +34,13 @@ type Project = record
     trier-auto: String = "no"
     try-list: List<String> = []
     builder-timeout: Int = 30
+    board: String = ""
+    tickets: String = ""
+    board-label: String = ""
+    board-from: String = "Ready"
+    board-working: String = "In Progress"
+    board-done: String = "Done"
+    board-open: Int = 2
 
 ## Every field a project file may set: name, default, meaning, writer, example.
 word fields() -> List<guide.Field>
@@ -64,7 +71,14 @@ word fields() -> List<guide.Field>
         guide.Field(name: "rounds", default: "3", meaning: "How often a change may be built and reviewed.", writer: "owner", example: "3", where: "project file"),
         guide.Field(name: "commit-subject", default: "{title} (#{number})", meaning: "First line of the commit; needs {number} and {title}.", writer: "owner", example: "{title} (#{number})", where: "project file"),
         guide.Field(name: "land", default: "off", meaning: "off refuses ticket land; push allows it.", writer: "owner", example: "push", where: "project file"),
-        guide.Field(name: "land-close", default: "no", meaning: "yes lets ticket land close a GitHub issue when every box is ticked.", writer: "owner", example: "yes", where: "project file")
+        guide.Field(name: "land-close", default: "no", meaning: "yes lets ticket land close a GitHub issue when every box is ticked.", writer: "owner", example: "yes", where: "project file"),
+        guide.Field(name: "board", default: "none", meaning: "A GitHub project board as <owner>/<number>; with it, ticket board lists the cards it would take.", writer: "owner", example: "desireco/8", where: "project file"),
+        guide.Field(name: "tickets", default: "required with board", meaning: "Repository whose issues the board links; a card from another repository is left alone.", writer: "owner", example: "desireco/zhex", where: "project file"),
+        guide.Field(name: "board-label", default: "required with board", meaning: "Label an issue needs, besides not being epic, for its card to be taken.", writer: "owner", example: "ready", where: "project file"),
+        guide.Field(name: "board-from", default: "Ready", meaning: "Board column whose cards ticket board may take.", writer: "owner", example: "Ready", where: "project file"),
+        guide.Field(name: "board-working", default: "In Progress", meaning: "Board column for a ticket being built.", writer: "owner", example: "In Progress", where: "project file"),
+        guide.Field(name: "board-done", default: "Done", meaning: "Board column for a ticket that is done.", writer: "owner", example: "Done", where: "project file"),
+        guide.Field(name: "board-open", default: "2", meaning: "Most open tickets this project may have before it takes no more.", writer: "owner", example: "2", where: "project file")
     ]
 
 ## The first line of a commit, when the project does not name its own.
@@ -135,6 +149,53 @@ word _limit-plan(raw: String, key: String) -> String
         return err(_bad(key + " must be a whole percentage from 1 to 100, found \"" + raw + "\""))
     raw
 
+# A positive whole number written only with digits, with no sign or space.
+word _whole(raw: String) -> Int
+    if raw == ""
+        return -1
+    for i in range(0, text.length(raw))
+        let c = text.code-at(raw, i)
+        if c < 48 or c > 57
+            return -1
+    if text.length(raw) > 1 and text.code-at(raw, 0) == 48
+        return -1
+    text.to-int(raw) catch -1
+
+# An owner name: letters, digits and single hyphens inside, no leading or
+# trailing hyphen.
+word _owner-name(raw: String) -> Bool
+    if raw == ""
+        return false
+    for i in range(0, text.length(raw))
+        let c = text.code-at(raw, i)
+        let letter = (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+        let digit = c >= 48 and c <= 57
+        if c == 45
+            if i == 0 or i == text.length(raw) - 1 or text.code-at(raw, i - 1) == 45
+                return false
+        elif not (letter or digit)
+            return false
+    true
+
+# A repository name: letters, digits, -, _ and . only, but not . or ..
+word _repo-name(raw: String) -> Bool
+    if list.contains(["", ".", ".."], raw)
+        return false
+    for i in range(0, text.length(raw))
+        let c = text.code-at(raw, i)
+        let letter = (c >= 65 and c <= 90) or (c >= 97 and c <= 122)
+        let digit = c >= 48 and c <= 57
+        if not (letter or digit or c == 45 or c == 95 or c == 46)
+            return false
+    true
+
+# True when raw is written as <owner>/<repo>.
+word _repo-full(raw: String) -> Bool
+    let cut = text.index-of(raw, "/")
+    if cut <= 0
+        return false
+    _owner-name(text.slice(raw, 0, cut)) and _repo-name(text.slice(raw, cut + 1))
+
 word _instructions(body: String) -> String
     let kept: List<String> = []
     var inside = false
@@ -185,6 +246,37 @@ word parse(contents: String) -> Project
     let base = _required(parts, "base") try
     if land == "push" and not _remote-base(base)
         return err(_bad("base must name a remote branch such as origin/main when land is push"))
+    let board = _field(parts, "board")
+    let tickets = _field(parts, "tickets")
+    let board-label = _field(parts, "board-label")
+    let board-from = _field(parts, "board-from", "Ready")
+    let board-working = _field(parts, "board-working", "In Progress")
+    let board-done = _field(parts, "board-done", "Done")
+    var board-open = 2
+    if board != ""
+        board-open = _whole(_field(parts, "board-open", "2"))
+        if board-open < 1
+            return err(_bad("board-open must be a positive whole number"))
+        let cut = text.index-of(board, "/")
+        var good-board = false
+        if cut > 0
+            let owner-part = text.slice(board, 0, cut)
+            let rest = text.slice(board, cut + 1)
+            good-board = _owner-name(owner-part) and _whole(rest) > 0
+        if not good-board
+            return err(_bad("board must be <owner>/<number>, found \"" + board + "\""))
+        if tickets == ""
+            return err(_bad("board needs tickets"))
+        if not _repo-full(tickets)
+            return err(_bad("tickets must be <owner>/<repo>, found \"" + tickets + "\""))
+        if board-label == ""
+            return err(_bad("board needs board-label"))
+        if board-from == ""
+            return err(_bad("board-from must name a column"))
+        if board-working == ""
+            return err(_bad("board-working must name a column"))
+        if board-done == ""
+            return err(_bad("board-done must name a column"))
     let commands = checks.conditions(parts.body)
     if list.length(commands) == 0
         return err(_bad("list at least one check under ## Done when"))
@@ -205,7 +297,14 @@ word parse(contents: String) -> Project
         trier: trier,
         trier-auto: trier-auto,
         try-list: checks.conditions(parts.body, "## try"),
-        builder-timeout: builder-timeout)
+        builder-timeout: builder-timeout,
+        board: board,
+        tickets: tickets,
+        board-label: board-label,
+        board-from: board-from,
+        board-working: board-working,
+        board-done: board-done,
+        board-open: board-open)
 
 ## Resolve a folder from the directory where the command was started.
 word absolute(folder: String) -> String
@@ -237,7 +336,14 @@ word load(path: String) -> Project
         trier: p.trier,
         trier-auto: p.trier-auto,
         try-list: p.try-list,
-        builder-timeout: p.builder-timeout)
+        builder-timeout: p.builder-timeout,
+        board: p.board,
+        tickets: p.tickets,
+        board-label: p.board-label,
+        board-from: p.board-from,
+        board-working: p.board-working,
+        board-done: p.board-done,
+        board-open: p.board-open)
 
 ## Read PROJECT or project.md in the current directory.
 word read() -> Project

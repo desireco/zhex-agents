@@ -1,0 +1,384 @@
+use guide
+use mail
+use project
+use std/process
+use test-support
+
+word _exec(path: String, body: String) -> Unit
+    file.write(body, path) catch problem
+        console.fail(error.message(problem))
+    file.set-mode(path, 0o700) catch problem
+        console.fail(error.message(problem))
+
+word _sample(extra: String = "") -> String
+    "---\nrepository: /repo\nbase: main\nworktrees: /trees\nbuilder: codex\nreviewer: me\n" + extra + "---\nKeep this.\n## Done when\n- true"
+
+word _node(number: String, column: String = "Ready", creator: String = "owner", state: String = "OPEN", labels: List<String> = ["ready"], assoc: String = "OWNER", title: String = "", repo: String = "owner/repo", archived: Bool = false, author: String = "owner") -> Json
+    let names = [Json.Object({"name": Json.Text(one)}) for one in labels]
+    var content: Map<String, Json> = {}
+    if number == ""
+        let draft = if title == ""
+            "Just an idea"
+        else
+            title
+        map.put(content, "__typename", Json.Text("DraftIssue"))
+        map.put(content, "title", Json.Text(draft))
+    else
+        let shown = if title == ""
+            "Fix " + number
+        else
+            title
+        map.put(content, "__typename", Json.Text("Issue"))
+        map.put(content, "number", Json.Number(number))
+        map.put(content, "title", Json.Text(shown))
+        map.put(content, "body", Json.Text("do it"))
+        map.put(content, "state", Json.Text(state))
+        map.put(content, "authorAssociation", Json.Text(assoc))
+        map.put(content, "author", Json.Object({"login": Json.Text(author)}))
+        map.put(content, "repository", Json.Object({"nameWithOwner": Json.Text(repo)}))
+        map.put(content, "labels", Json.Object({"nodes": Json.List(names)}))
+    Json.Object({
+        "isArchived": Json.Bool(archived),
+        "fieldValueByName": Json.Object({
+            "name": Json.Text(column),
+            "creator": Json.Object({"login": Json.Text(creator)})
+        }),
+        "content": Json.Object(content)
+    })
+
+word _page-json(nodes: List<Json>, more: Bool, cursor: String) -> String
+    let end: Json = if cursor == ""
+        Json.Null
+    else
+        Json.Text(cursor)
+    let doc = Json.Object({
+        "data": Json.Object({
+            "repositoryOwner": Json.Object({
+                "projectV2": Json.Object({
+                    "items": Json.Object({
+                        "pageInfo": Json.Object({"hasNextPage": Json.Bool(more), "endCursor": end}),
+                        "nodes": Json.List(nodes)
+                    })
+                })
+            })
+        })
+    })
+    json.encode(doc) try
+
+word _write-board(root: String, nodes: List<Json>) -> Unit
+    file.write(_page-json(nodes, false, "") try, root + "/board-1.json") try
+
+word _write-pages(root: String, pages: List<List<Json>>) -> Unit
+    for i in range(0, list.length(pages))
+        let more = i < list.length(pages) - 1
+        let cursor = if more
+            "page-" + int.to-string(i + 2)
+        else
+            ""
+        file.write(_page-json(pages[i], more, cursor) try, root + "/board-" + int.to-string(i + 1) + ".json") try
+
+word _fake(root: String) -> Unit
+    let body = "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$*\" >> " + root + "/gh.log\n" + "if [ \"$1 $2\" = 'api graphql' ]; then\n  page=1\n  for a in \"$@\"; do\n    case \"$a\" in\n      cursor=page-*) page=${a#cursor=page-} ;;\n    esac\n  done\n  cat " + root + "/board-$page.json\n  exit 0\nfi\n" + "echo \"unexpected gh: $*\" >&2\nexit 1\n"
+    _exec(root + "/fake", body)
+
+word _setup(root: String, nodes: List<Json>, open: String = "5", extra: String = "") -> Unit
+    file.make-folder(root + "/repo", true) try
+    _write-board(root, nodes) try
+    _fake(root)
+    let config = "---\nrepository: " + root + "/repo\nbase: main\nworktrees: " + root + "/trees\nbuilder: codex\nreviewer: me\nboard: owner/8\ntickets: owner/repo\nboard-label: ready\nboard-open: " + open + "\n" + extra + "---\nKeep this.\n## Done when\n- true\n"
+    file.write(config, root + "/project.md") try
+
+word _env(root: String) -> Map<String, String>
+    {"HOME": root + "/home", "PROJECT": root + "/project.md", "ZHEX_GH": root + "/fake"}
+
+word _command(root: String) -> List<String>
+    [test-support.zhex(), "run", test-support.repo() try + "/ticket.zhex", "-home", root + "/home"]
+
+word _run-env(root: String, args: List<String>, vars: Map<String, String>) -> process.ProcessResult
+    process.run(list.append-all(_command(root) try, args), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 30000)) try
+
+word _run(root: String, args: List<String>) -> process.ProcessResult
+    _run-env(root, args, _env(root)) try
+
+word _call(root: String, args: List<String>) -> String
+    let ran = _run(root, args) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    ran.stdout
+
+word _lines(raw: String) -> List<String>
+    [line for line in text.split(raw, "\n") if line != ""]
+
+## A board needs its tickets and label, a strict <owner>/<number>, and a strict board-open.
+word test-board-settings()
+    let with-board = _sample("board: owner/8\ntickets: owner/repo\nboard-label: ready\n")
+    let p = project.parse(with-board) try
+    check.equal(p.board, "owner/8")
+    check.equal(p.tickets, "owner/repo")
+    check.equal(p.board-label, "ready")
+    check.equal(p.board-from, "Ready")
+    check.equal(p.board-working, "In Progress")
+    check.equal(p.board-done, "Done")
+    check.equal(p.board-open, 2)
+    let custom = _sample("board: owner/8\ntickets: owner/tickets\nboard-label: ready\nboard-from: Todo\nboard-working: Doing\nboard-done: Finished\nboard-open: 4\n")
+    let q = project.parse(custom) try
+    check.equal(q.tickets, "owner/tickets")
+    check.equal(q.board-from, "Todo")
+    check.equal(q.board-working, "Doing")
+    check.equal(q.board-done, "Finished")
+    check.equal(q.board-open, 4)
+    let plain = project.parse(_sample()) try
+    check.equal(plain.board, "")
+    check.equal(plain.board-label, "")
+    let no-board = project.parse(_sample("board-label: ready\nboard-from: Todo\nboard-working: Doing\nboard-done: Finished\nboard-open: 0\ntickets: not a repo\n")) try
+    check.equal(no-board.board, "")
+    check.equal(no-board.board-open, 2)
+    for bad in ["board: owner/8\ntickets: owner/repo\n", "board: owner/8\ntickets: owner/repo\nboard-label: \"\"\n", "board: owner/8\ntickets: owner/repo\nboard-label: \"   \"\n"]
+        project.parse(_sample(bad)) catch problem
+            check.true(text.contains(error.message(problem), "board-label"), error.message(problem))
+            continue
+        check.fail(bad)
+    for bad in ["board: owner/8\nboard-label: ready\n"]
+        project.parse(_sample(bad)) catch problem
+            check.true(text.contains(error.message(problem), "tickets"), error.message(problem))
+            continue
+        check.fail("board without tickets was accepted")
+    for bad in ["owner", "owner/", "/repo", "own er/repo", "owner/re po", "owner/repo/x", "bad_owner/repo"]
+        project.parse(_sample("board: owner/8\ntickets: " + bad + "\nboard-label: ready\n")) catch problem
+            check.true(text.contains(error.message(problem), "tickets"), error.message(problem))
+            continue
+        check.fail("tickets: " + bad)
+    for bad in ["owner", "owner/x", "owner/0", "owner/8/x", "owner/ 8", "owner /8", "ow ner/8", "owner/+8", "owner/-8", "owner/8x", "owner/08", "/8", "owner/", "bad_owner/8", "-owner/8", "owner-/8", "own--er/8"]
+        project.parse(_sample("board: " + bad + "\ntickets: owner/repo\nboard-label: ready\n")) catch problem
+            check.true(text.contains(error.message(problem), "board"), error.message(problem))
+            continue
+        check.fail("board: " + bad)
+    for bad in ["0", "-1", "+2", "2x", "2.0", "02", "2 3", "many"]
+        project.parse(_sample("board: owner/8\ntickets: owner/repo\nboard-label: ready\nboard-open: " + bad + "\n")) catch problem
+            check.true(text.contains(error.message(problem), "board-open"), error.message(problem))
+            continue
+        check.fail("board-open: " + bad)
+
+## Each start rule has its reason, in board order, and board-open stops more.
+word test-board-rules()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let nodes = [
+        _node("11"),
+        _node("12", "Ready", "other"),
+        _node("13", "Ready", "owner", "CLOSED"),
+        _node("14", "Ready", "owner", "OPEN", ["ready"], "CONTRIBUTOR"),
+        _node("15", "Ready", "owner", "OPEN", ["other"]),
+        _node("16", "Ready", "owner", "OPEN", ["ready", "epic"]),
+        _node("17"),
+        _node("18"),
+        _node("19"),
+        _node("20"),
+        _node("21"),
+        _node("22", "In Progress"),
+        _node("", "Ready"),
+        _node("23", "Ready", "owner", "OPEN", ["ready"], "OWNER", "", "owner/repo", true)
+    ]
+    _setup(root, nodes, "5") try
+    file.make-folder(root + "/home", true) try
+    file.write("{\"version\":2,\"items\":[{\"id\":1,\"words\":\"17\",\"status\":\"next\",\"result\":\"\"}],\"notes\":{},\"session\":\"\",\"told\":\"\",\"more\":{},\"taken\":[]}", root + "/home/state.json") try
+    mail.send(root + "/home", mail.Letter(words: "18")) try
+    let out = _call(root, ["board"]) try
+    let lines = _lines(out)
+    check.equal(lines, [
+        "take #11 Fix 11",
+        "skip #12 Fix 12: creator other is not the board owner owner; only the board owner moves cards to Ready",
+        "skip #13 Fix 13: issue #13 is CLOSED, not open",
+        "skip #14 Fix 14: author owner is CONTRIBUTOR; their text is left alone for the owner to rewrite",
+        "skip #15 Fix 15: it does not have the label ready",
+        "skip #16 Fix 16: it has the label epic",
+        "skip #17 Fix 17: issue #17 is already in this project",
+        "skip #18 Fix 18: issue #18 is already in this project",
+        "take #19 Fix 19",
+        "take #20 Fix 20",
+        "skip #21 Fix 21: board-open reached: 5 open tickets, and board-open is 5",
+        "skip Just an idea: it has no linked issue"
+    ])
+    # One read reaches the fake gh, with the filter, and no mutation.
+    let log = _lines(file.read(root + "/gh.log") try)
+    check.equal(list.length(log), 1)
+    check.true(text.starts-with(log[0], "api graphql "), log[0])
+    check.true(text.contains(log[0], "filter=status:\"Ready\""), log[0])
+    check.false(text.contains(log[0], "issue view"), log[0])
+    check.false(text.contains(log[0], "edit") or text.contains(log[0], "close") or text.contains(log[0], "project item"), log[0])
+
+## The board's order wins over issue number order.
+word test-board-order()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _setup(root, [_node("31"), _node("30")]) try
+    let lines = _lines(_call(root, ["board"]) try)
+    check.equal(lines, ["take #31 Fix 31", "take #30 Fix 30"])
+
+## Every page of the board is read, in board order.
+word test-board-pages()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let first: List<Json> = []
+    for n in range(1, 101)
+        list.append(first, _node(int.to-string(n)))
+    let second = [_node("101"), _node("102")]
+    _setup(root, [], "200") try
+    _write-pages(root, [first, second]) try
+    let lines = _lines(_call(root, ["board"]) try)
+    check.equal(list.length(lines), 102)
+    check.equal(lines[0], "take #1 Fix 1")
+    check.equal(lines[99], "take #100 Fix 100")
+    check.equal(lines[100], "take #101 Fix 101")
+    check.equal(lines[101], "take #102 Fix 102")
+    let log = _lines(file.read(root + "/gh.log") try)
+    check.equal(list.length(log), 2)
+    check.true(text.contains(log[1], "cursor=page-2"), log[1])
+
+## A card from another repository is skipped; a matching repository is not case-sensitive.
+word test-repository()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _setup(root, [_node("30", "Ready", "owner", "OPEN", ["ready"], "OWNER", "", "other/repo"), _node("31", "Ready", "owner", "OPEN", ["ready"], "OWNER", "", "Owner/Repo")]) try
+    let lines = _lines(_call(root, ["board"]) try)
+    check.equal(lines, [
+        "skip #30 Fix 30: issue #30 is from other/repo, not owner/repo",
+        "take #31 Fix 31"
+    ])
+    let log = _lines(file.read(root + "/gh.log") try)
+    check.equal(list.length(log), 1)
+
+## Without a board the command says so in one line and runs no gh.
+word test-no-board()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    file.make-folder(root + "/repo", true) try
+    _fake(root)
+    let config = "---\nrepository: " + root + "/repo\nbase: main\nworktrees: " + root + "/trees\nbuilder: codex\nreviewer: me\nboard-label: ready\nboard-from: Todo\nboard-working: Doing\nboard-done: Finished\nboard-open: 0\ntickets: not a repo\n---\nKeep this.\n## Done when\n- true\n"
+    file.write(config, root + "/project.md") try
+    let out = _call(root, ["board"]) try
+    check.equal(out, "this project has no board\n")
+    check.false(file.exists(root + "/gh.log"))
+
+## A damaged state is refused with its path, before any card is listed or gh runs.
+word test-damaged-state()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _setup(root, [_node("11")]) try
+    file.make-folder(root + "/home", true) try
+    let path = root + "/home/state.json"
+    let empty = "\"notes\":{},\"session\":\"\",\"told\":\"\",\"more\":{},\"taken\":[]"
+    let damaged = [
+        "{bad",
+        "{\"version\":99,\"items\":[]," + empty + "}",
+        "{\"version\":2,\"items\":[{\"id\":1,\"words\":\"11\",\"status\":\"weird\",\"result\":\"\"}]," + empty + "}",
+        "{\"version\":2,\"items\":[{\"id\":0,\"words\":\"11\",\"status\":\"next\",\"result\":\"\"}]," + empty + "}",
+        "{\"version\":2,\"items\":[{\"id\":1,\"words\":\"11\",\"status\":\"next\",\"result\":\"\"},{\"id\":1,\"words\":\"12\",\"status\":\"next\",\"result\":\"\"}]," + empty + "}"
+    ]
+    for bad in damaged
+        file.write(bad, path) try
+        let ran = _run(root, ["board"]) try
+        check.not-equal(ran.exit-code, 0, bad)
+        let said = ran.stdout + ran.stderr
+        check.true(text.contains(said, path), said)
+        check.false(text.contains(ran.stdout, "take #"), ran.stdout)
+        check.false(text.contains(ran.stdout, "skip "), ran.stdout)
+        check.false(file.exists(root + "/gh.log"), bad)
+
+## A version 1 state is upgraded and validated as agent._load does.
+word test-old-state()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _setup(root, [_node("11")]) try
+    file.make-folder(root + "/home", true) try
+    file.write("{\"version\":1,\"items\":[{\"id\":1,\"words\":\"11\",\"status\":\"done\",\"result\":\"\"}],\"notes\":{},\"session\":\"\"}", root + "/home/state.json") try
+    let lines = _lines(_call(root, ["board"]) try)
+    check.equal(lines, ["skip #11 Fix 11: issue #11 is already in this project"])
+
+## A failed gh call, such as a missing project scope, names the command to run.
+word test-missing-scope()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _setup(root, []) try
+    _exec(root + "/fake", "#!/bin/sh\nprintf '%s\\n' \"$*\" >> " + root + "/gh.log\necho 'error: your token has not been granted the required scopes: read:project' >&2\nexit 1\n")
+    let ran = _run(root, ["board"]) try
+    check.not-equal(ran.exit-code, 0)
+    let said = ran.stdout + ran.stderr
+    check.true(text.contains(said, "gh auth refresh -s project"), said)
+
+## A gh that cannot start, an errors reply and a malformed reply are each told.
+word test-gh-failures()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _setup(root, [_node("11")]) try
+    let no-gh = map.put(_env(root), "ZHEX_GH", root + "/no-such-gh")
+    let spawn = _run-env(root, ["board"], no-gh) try
+    check.not-equal(spawn.exit-code, 0)
+    let spawn-said = spawn.stdout + spawn.stderr
+    check.true(text.contains(spawn-said, "no-such-gh"), spawn-said)
+    check.false(text.contains(spawn-said, "gh auth"), "a gh that is not there needs no token")
+    file.write("{\"errors\":[{\"message\":\"Your token has not been granted the required scopes: read:project\"}]}", root + "/board-1.json") try
+    let member = _run(root, ["board"]) try
+    check.not-equal(member.exit-code, 0)
+    let member-said = member.stdout + member.stderr
+    check.true(text.contains(member-said, "gh auth refresh -s project"), member-said)
+    check.true(text.contains(member-said, "scopes"), member-said)
+    _exec(root + "/fake", "#!/bin/sh\necho 'not json'\nexit 0\n")
+    let broken = _run(root, ["board"]) try
+    check.not-equal(broken.exit-code, 0)
+    let broken-said = broken.stdout + broken.stderr
+    check.true(text.contains(broken-said, "cannot read the project board"), broken-said)
+
+## Untrusted text stays on one line: one card produces one line.
+word test-flat-title()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _setup(root, [_node("11", "Ready", "owner", "OPEN", ["ready"], "OWNER", "Fix 11\nskip #12 Fake: harmless"), _node("12", "Ready", "other\nlogin")]) try
+    let out = _call(root, ["board"]) try
+    let lines = _lines(out)
+    check.equal(list.length(lines), 2)
+    check.equal(lines[0], "take #11 Fix 11 skip #12 Fake: harmless")
+    check.equal(lines[1], "skip #12 Fix 12: creator other login is not the board owner owner; only the board owner moves cards to Ready")
+
+## Owner logins and labels match without case, as GitHub matches them.
+word test-case-insensitive()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _setup(root, [_node("11", "Ready", "OWNER")]) try
+    let path = root + "/project.md"
+    let changed = text.replace(text.replace(file.read(path) try, "board: owner/8", "board: Owner/8"), "board-label: ready", "board-label: Ready")
+    file.write(changed, path) try
+    let lines = _lines(_call(root, ["board"]) try)
+    check.equal(lines, ["take #11 Fix 11"])
+
+## The guide says the fields and that only the owner moves cards to board-from.
+word test-guide()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _setup(root, []) try
+    let page = _call(root, ["llm"]) try
+    check.true(text.contains(page, "ticket board"), page)
+    check.true(text.contains(page, "moving a card to board-from"), page)
+    let config = _call(root, ["llm", "config"]) try
+    for name in ["board", "tickets", "board-label", "board-from", "board-working", "board-done", "board-open"]
+        check.true(text.contains(config, "- " + name + " |"), config)
+
+## With a named project present, every --llm page still fits its limit.
+word test-guide-length()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let home = root + "/home"
+    let projects = home + "/.zhex-agents/projects"
+    file.make-folder(projects + "/demo", true) try
+    file.write(_sample(), projects + "/demo.md") try
+    let vars = {"HOME": home, "ZHEX_USAGE_DIR": root + "/usage"}
+    for part in ["", "config", "serve", "json", "files"]
+        let args = if part == ""
+            ["llm"]
+        else
+            ["llm", part]
+        let base = [test-support.zhex(), "run", test-support.repo() try + "/ticket.zhex"]
+        let ran = process.run(list.append-all(base, args), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 20000)) try
+        check.equal(ran.exit-code, 0, ran.stderr)
+        if part == ""
+            check.true(text.contains(ran.stdout, "project demo"), ran.stdout)
+        check.true(text.length(ran.stdout) <= guide.limit(part), part + " is " + text.length(ran.stdout))

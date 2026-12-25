@@ -121,6 +121,7 @@ It works in a copy of the worktree, is refused at every permission, and looks fo
 | `ticket show`, `ticket change`, `ticket approve` | Show a ticket, send it back (`--file`, `--findings` or `--new-instructions`), or finish it as done. |
 | `ticket try` | Give a built ticket to the trier named in the project file, before you look at it. |
 | `ticket land` | Take an approved ticket to the base branch; the owner only. |
+| `ticket board` | List, in board order, what would be taken from the board's `board-from` column, and why not for the rest; changes nothing. |
 | `ticket clean` | List finished work's caches, copies and merged worktrees; `--yes` removes them. |
 | `ticket --llm` | Tell another agent how to use it; `config`, `serve`, `json` and `files` give longer pages. |
 

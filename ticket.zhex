@@ -4,6 +4,7 @@
 use agent
 use answers
 use basics
+use board
 use building
 use choose
 use clean
@@ -171,7 +172,7 @@ word _project-for-home(home: String) -> project.Project
             return choose.project-at(root, name) try
     project.read() try
 
-const _on-tickets = "show approve change try land clean"
+const _on-tickets = "show approve change try land clean board"
 
 word _known-action(action: String) -> Bool
     list.contains([command.name for command in manual.commands()], action)
@@ -249,9 +250,10 @@ word _run-command(root: String, home: String, name: String, args: List<String>) 
             if _has-work(there)
                 _run(choose.project-at(root, each) try, there) try
 
-# What is done to one ticket, or by clean to all that are finished.
+# What is done to one ticket, or by clean and board to a whole project.
 word _on-ticket(root: String, home: String, name: String, action: String, args: List<String>) -> Unit
-    if action != "clean" and list.length(args) == 0
+    let whole = action == "clean" or action == "board"
+    if not whole and list.length(args) == 0
         return err(error.new("usage", "usage: ticket " + action + " <ticket>"))
     if root == ""
         _act(project.read() try, home, action, args) try
@@ -259,7 +261,7 @@ word _on-ticket(root: String, home: String, name: String, action: String, args: 
     let cwd = project.absolute(".") try
     let here = if name != ""
         name
-    elif action == "clean"
+    elif whole
         choose.pick-one-at(root, action, cwd) try
     else
         choose.pick-ticket-at(root, action, args[0], cwd) try
@@ -276,6 +278,8 @@ word _act(p: project.Project, home: String, action: String, args: List<String>) 
         answers.try-it(p, home, args) try
     elif action == "land"
         land.command(p, home, args) try
+    elif action == "board"
+        board.command(p, home, args) try
     else
         clean.command(p, home, args) try
 

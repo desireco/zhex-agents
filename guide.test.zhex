@@ -92,7 +92,9 @@ word test-order()
     for part in ["config", "serve", "json", "files"]
         check.true(text.contains(out.stdout, "--llm " + part), part)
 
-## Every page of every program stays under its character limit.
+## Every page of every program stays under its character limit. The first page
+## and config page limits are raised for ticket's board command and fields; a
+## named project adds lines to the first page, and three of them fit.
 word test-length()
     let root = test-support.scratch() try
     defer test-support.clean(root)
@@ -107,6 +109,18 @@ word test-length()
             let out = _cli(file, args, vars) try
             check.equal(out.exit-code, 0, file + " " + part + ": " + out.stderr)
             check.true(text.length(out.stdout) <= guide.limit(part), file + " " + part + " is " + text.length(out.stdout))
+    let projects = root + "/home/.zhex-agents/projects"
+    file.make-folder(projects + "/demo", true) try
+    for name in ["demo", "docs", "site"]
+        file.write(file.read(_project-file(root) try) try, projects + "/" + name + ".md") try
+    for part in ["", "config", "serve", "json", "files"]
+        let args = if part == ""
+            ["llm"]
+        else
+            ["llm", part]
+        let named = _cli("ticket.zhex", args, vars) try
+        check.equal(named.exit-code, 0, "ticket.zhex named " + part + ": " + named.stderr)
+        check.true(text.length(named.stdout) <= guide.limit(part), "ticket.zhex named " + part + " is " + text.length(named.stdout))
 
 ## --llm works without a project or state and changes nothing.
 word test-no-state()

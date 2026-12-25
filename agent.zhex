@@ -379,14 +379,14 @@ word _save(home: String, state: State) -> Result<Unit, Error>
     basics.write(path, json.encode(state) try) try
     ok()
 
-word _load(definition: Agent, home: String) -> State
-    if not list.contains(file.list(home) try, "state.json")
-        let init = definition.init
-        let fresh = init(State()) try
-        _save(home, fresh) try
-        return fresh
+## Read and check the saved state, or an empty State when there is none.
+## Writes nothing.
+word read-state(home: String) -> State
     let path = file.join(home, "state.json")
-    let raw = file.read(path) try
+    if not file.exists(path)
+        return State()
+    let raw = file.read(path) catch problem
+        return err(error.new("state-invalid", path + ": " + error.message(problem)))
     let parsed = json.parse(raw) catch problem
         return err(error.new("state-invalid", path + ": " + error.message(problem)))
     let version = json.int(parsed, "version") catch problem
@@ -395,15 +395,26 @@ word _load(definition: Agent, home: String) -> State
         let upgraded = _upgrade(raw) catch problem
             return err(error.new("state-invalid", path + ": " + error.message(problem)))
         return upgraded
+    let filled = _filled(parsed) catch problem
+        return err(error.new("state-invalid", path + ": " + error.message(problem)))
     # List elements have no decoder defaults. Require every saved field.
     let none: List<State> = []
-    let states = json.decode("[" + _filled(parsed) try + "]", none) catch problem
+    let states = json.decode("[" + filled + "]", none) catch problem
         return err(error.new("state-invalid", path + ": " + error.message(problem)))
     if list.length(states) != 1
         return err(error.new("state-invalid", path + ": expected one state"))
     _validate(states[0]) catch problem
         return err(error.new("state-invalid", path + ": " + error.message(problem)))
     states[0]
+
+word _load(definition: Agent, home: String) -> State
+    let path = file.join(home, "state.json")
+    if not file.exists(path)
+        let init = definition.init
+        let fresh = init(State()) try
+        _save(home, fresh) try
+        return fresh
+    read-state(home) try
 
 # Files from before items kept more than their words.
 word _filled(parsed: Json) -> String

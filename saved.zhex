@@ -40,11 +40,7 @@ word _damaged(path: String, problem: Error) -> Error
 
 ## The queue of a home, or an empty one when it has none.
 word state(home: String) -> agent.State
-    let path = home + "/state.json"
-    if not file.exists(path)
-        return agent.State()
-    json.decode(_read(path) try, agent.State()) catch problem
-        return err(_damaged(path, problem))
+    agent.read-state(home) try
 
 ## Save the queue whole.
 word save-state(home: String, now: agent.State) -> Unit
