@@ -10,7 +10,7 @@ The runner and the harness build into one native binary:
 zhex compile --target=native -o runner-native runner.zhex
 ```
 
-`./test.sh` runs everything a change has to pass: the format, every test file, four at a time, the examples in the comments, and the checks on these pages and their links. It ends with the number of tests that ran. `JOBS` changes how many files run at once, and `ZHEX=/path/to/zhex ./test.sh` names a `zhex` that is not on your PATH. One file alone:
+`./test.sh` runs everything a change has to pass: the format, every test file, as many at a time as half the machine's processors and at least four, the examples in the comments, and the checks on these pages and their links. It ends with the number of tests that ran. `JOBS` changes how many files run at once, and `ZHEX=/path/to/zhex ./test.sh` names a `zhex` that is not on your PATH. One file alone:
 
 ```bash
 zhex test loop.test.zhex

@@ -1,6 +1,7 @@
 #!/bin/sh
 # Everything a change has to pass: the format, every test file and the examples
-# in the comments. JOBS test files run at a time, 4 by default. ZHEX names the
+# in the comments. JOBS test files run at a time, by default
+# half as many as the machine has processors, and at least 4. ZHEX names the
 # zhex to use. The end of the log gives the number of tests.
 set -u
 cd "$(dirname "$0")" || exit 1
@@ -12,10 +13,12 @@ trap 'rm -r "$logs"' EXIT
 ZHEX_USAGE_DIR=$logs/usage
 export ZHEX_USAGE_DIR
 failed=0
+half=$(($(nproc) / 2))
+[ "$half" -ge 4 ] || half=4
 
 "$ZHEX" fmt --check . || failed=1
 
-ls ./*.test.zhex | xargs -P "${JOBS:-4}" -I{} sh -c '
+ls ./*.test.zhex | xargs -P "${JOBS:-$half}" -I{} sh -c '
     if "$ZHEX" test "$1" > "$2/$1.log" 2>&1; then
         echo "ok    $1: $(tail -n 1 "$2/$1.log")"
     else
