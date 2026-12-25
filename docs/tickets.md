@@ -100,7 +100,7 @@ The text of the project file is given to the builder for every ticket. The check
 | board-label | owner | required with board | Label an issue needs, besides not being epic, for its card to be taken. | ready |
 | board-from | owner | Ready | Board column whose cards ticket board may take. | Ready |
 | board-working | owner | In Progress | Board column a card is moved to before its first build. | In Progress |
-| board-done | owner | Done | Board column for a ticket that is done. | Done |
+| board-done | owner | Done | Board column for a landed ticket whose issue is closed. | Done |
 | board-open | owner | 2 | Most open tickets this project may have before it takes no more. | 2 |
 
 A ticket that stops at a limit is not blocked: it stays where it is, `ticket` shows `stopped at a limit` with the reason and the time the window starts again, and `ticket run` goes on when there is room again. The review's own turns are written to the usage file, and their dollars count in what `ticket` shows.
@@ -131,6 +131,14 @@ The board is read through `ZHEX_GH`, in one GraphQL read per page. When `gh` ref
 
 With `board` set, `ticket run` takes cards itself. It takes the first card `ticket board` would take, tells its issue number as `ticket tell` does, runs the queue, and looks again, stopping when no card was taken. Cards are taken in board order, one at a time, and the open tickets are counted each time, so `board-open` holds. A ticket that came from the board has `tickets/<id>/board.json` with the id of its card, the column it was last put in, the issue number, and `said`, the hidden mark of the last comment on its issue. Telling comes first, so a stop at any point loses nothing: before its first build, in the ticket step, a ticket whose card is not in `board-working` is read again and moved there. When the owner has moved the card meanwhile so it is no longer in `board-from` and not already in `board-working`, the ticket is blocked with that reason and nothing is built. When GitHub refuses the move, the run ends with the reason, the ticket stays next, and the next run tries again. Without `board` nothing changes and no card is read or moved.
 
+The whole way of a ticket from the board, in five lines:
+
+1. You put a card in `board-from` (Ready).
+2. `ticket run` takes it, moves the card to `board-working` (In Progress), and has the issue built.
+3. When it waits for you, the issue says `Ready for review`.
+4. You approve, and `ticket land` lands it; the issue says `Landed as <short>.`, and closes only with `land-close: yes` and every box ticked.
+5. When it has landed and its issue is closed, by `ticket land` or by you, its card goes to `board-done` (Done), once. A card you have put somewhere else by then stays there.
+
 A ticket that came from the board gets one fixed comment on its issue each time it comes to wait for the owner, is blocked, or has landed:
 
 ```text
@@ -139,7 +147,7 @@ Blocked in round 2. See `ticket show 12`.
 Landed as 4d7b6b8.
 ```
 
-Nothing an agent wrote, no reason, path or file name goes into a comment. Each comment ends with a hidden mark such as `<!-- ticket 12 round 2 ready -->`. `board.tell-board` looks at every ticket of the project that has a `board.json`: where the ticket stands decides what should have been said last, and when `board.json` does not have it yet, the comment is written and then saved there. Before writing, the comments of the issue are looked through for that mark, and when it is there only `board.json` is written; nothing else in the comments is read. It is called when a run begins, after each step of a run, and at the end of `ticket land`, so what failed or was cut short is done by the next call. When GitHub refuses, one line goes to stderr and the work goes on. `ticket status` shows nothing new; `ticket show` says `not said on the ticket yet` when a comment is still to come.
+Nothing an agent wrote, no reason, path or file name goes into a comment. Each comment ends with a hidden mark such as `<!-- ticket 12 round 2 ready -->`. `board.tell-board` looks at every ticket of the project that has a `board.json`: where the ticket stands decides what should have been said last, and when `board.json` does not have it yet, the comment is written and then saved there. When the ticket has landed and its issue is closed, by `ticket land` or by you, it also puts the card in `board-done`, once; when the issue stays open, because a box is not ticked or `land-close` is no, the card stays. Before writing, the comments of the issue are looked through for that mark, and when it is there only `board.json` is written; nothing else in the comments is read. It is called when a run begins, after each step of a run, and at the end of `ticket land`, so what failed or was cut short is done by the next call. When GitHub refuses, one line goes to stderr and the work goes on. `ticket status` shows nothing new; `ticket show` says `not said on the ticket yet` when a comment is still to come.
 
 When the project has a board and `tickets` names a repository, the issue of a ticket is read, commented on, and closed by `ticket land`, in that repository through `gh --repo`. Without a board `tickets` is not used.
 
@@ -250,7 +258,7 @@ The steps are:
 7. **The ticket.** Only with `land-close: yes`, only for a GitHub issue, and only after step 6, it closes the issue with one comment naming the commit when every box in its text is ticked. When the project has a board and `tickets` names a repository, it reads and closes the issue there through `gh --repo`. When a box is open it leaves the issue open and lists the open boxes. It never ticks a box, and a closed issue gets nothing.
 8. **Clean up.** It removes the worktree with `git worktree remove --force` only when no tracked file has a change and every untracked file is one the checks made and landing saved, and the branch only when its commit is in the remote base. When git refuses, or a file keeps the worktree, it says which; the ticket is still landed.
 
-At the end of `ticket land`, a ticket that came from the board gets its `Landed as <short>.` comment, as described under The board.
+At the end of `ticket land`, a ticket that came from the board gets its `Landed as <short>.` comment and, when the issue was closed, its card goes to `board-done`, as described under The board.
 
 A second `land` of a landed ticket says so, with the commit, and changes nothing. Two at the same time: the second refuses. `ticket` and `ticket show` say `landed <short commit>`, or at which step it stopped and why. It never changes your own checkout of the repository; at the end it prints the command that brings it up to date. `ticket --llm` lists `land` among what only the owner may start.
 

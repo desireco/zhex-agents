@@ -80,7 +80,7 @@ word _guide-files() -> List<guide.Place>
         guide.Place("a ticket Markdown file", "the path given to tell", "read once; never edited"),
         guide.Place("a project file given to add", "the path given on the command line", "read once; never edited"),
         guide.Place("a GitHub issue", "read through ZHEX_GH", "read by ticket; a board ticket gets fixed comments when ready, blocked or landed; closed by ticket land only with land-close: yes"),
-        guide.Place("a GitHub project board", "read through ZHEX_GH", "ticket run moves a card it takes from board-from to board-working; no agent may move a card to board-from")
+        guide.Place("a GitHub project board", "read through ZHEX_GH", "ticket run moves a card it takes from board-from to board-working, and a landed one whose issue is closed to board-done; no agent may move a card to board-from")
     ]
 
 # Lines on one home folder, without a word of what is in its tickets.

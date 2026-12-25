@@ -31,7 +31,7 @@ word _column(option: String) -> String
         return "In Progress"
     if option == "opt-done"
         return "Done"
-    ""
+    option
 
 word _read(state: String, args: List<String>) -> Unit
     let count-path = state + "/reads"
@@ -167,5 +167,15 @@ word main()
             file.delete(state + "/refuse-close") try
             console.fail("github refused the close")
         file.write("closed\n", state + "/closed") try
+        # The next read of the issue sees that it is closed.
+        let path = root + "/issue.json"
+        if file.exists(path)
+            let doc = json.parse(file.read(path) try) try
+            match doc
+                case Json.Object(fields)
+                    map.put(fields, "state", Json.Text("CLOSED"))
+                    file.write(json.encode(Json.Object(fields)) try, path) try
+                case _
+                    pass
         return
     console.fail("unexpected gh: " + text.join(args, " "))

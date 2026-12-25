@@ -981,3 +981,148 @@ word test-board-comment-gh-args()
     let log = file.read(root + "/gh.log") try
     for bad in ["noise.log", "I looked", "All is well", root]
         check.false(text.contains(log, bad), bad + ": " + log)
+
+## The whole way of a board ticket: from the owner's card in Ready through
+## ticket run, ticket approve and ticket land to Done, with the three comments
+## and the columns in order.
+word test-board-whole-way()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root, "2", "land: push\nland-close: yes\n") try
+    _flow-remote(root) try
+    _flow-add(root, "11") try
+    file.write("blocked\ntake\n", root + "/build") try
+    check.equal(_column(root, "11") try, "opt-ready")
+    let first = _run(root, ["run"]) try
+    check.equal(first.exit-code, 0, first.stderr)
+    check.equal(_column(root, "11") try, "opt-progress")
+    let blocked = _items(root) try
+    check.equal(blocked[0].status, "blocked", blocked[0].result)
+    _call(root, ["change", "11", "go"]) try
+    let second = _run(root, ["run"]) try
+    check.equal(second.exit-code, 0, second.stderr)
+    check.equal(_column(root, "11") try, "opt-progress")
+    let waiting = _items(root) try
+    check.equal(waiting[0].status, "waiting", waiting[0].result)
+    _call(root, ["approve", "11"]) try
+    let head = _sh(["git", "rev-parse", "HEAD"], root + "/trees/ticket-11") try
+    let landed = _call(root, ["land", "11"]) try
+    check.true(text.contains(landed, "landed"), landed)
+    check.equal(_column(root, "11") try, "opt-done")
+    check.equal(_flow-comments(root) try, [
+        "Blocked in round 1. See `ticket show 11`.\n\n<!-- ticket 11 round 1 blocked -->",
+        "Ready for review, round 2, branch ticket-11.\n\n<!-- ticket 11 round 2 ready -->",
+        "Landed as " + text.slice(head, 0, 7) + ".\n\n<!-- ticket 11 round 2 landed -->"
+    ])
+    check.equal(json.text(_flow-board(root) try, "column") try, "Done")
+    check.equal(json.text(_flow-board(root) try, "said") try, "<!-- ticket 11 round 2 landed -->")
+    let issue = json.parse(file.read(root + "/issue.json") try) try
+    check.equal(json.text(issue, "state") try, "CLOSED")
+    let again = _run(root, ["run"]) try
+    check.equal(again.exit-code, 0, again.stderr)
+    check.equal(list.length(_flow-comments(root) try), 3)
+    check.equal(_column(root, "11") try, "opt-done")
+    # Finished with: a card the owner takes back is theirs.
+    file.write("opt-progress\n", root + "/gh-state/cards/card-11/column") try
+    check.equal((_run(root, ["run"]) try).exit-code, 0)
+    check.equal(_column(root, "11") try, "opt-progress")
+
+## A landed ticket with an open box keeps its issue open, ticks no box, and
+## its card stays in board-working.
+word test-board-open-box-stays()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root, "2", "land: push\nland-close: yes\n") try
+    _flow-remote(root) try
+    _flow-add(root, "11") try
+    let body = "do it\n- [ ] later\n"
+    file.write(json.encode({"title": "Fix it", "body": body, "state": "OPEN"}) try, root + "/issue.json") try
+    let ran = _run(root, ["run"]) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    _call(root, ["approve", "11"]) try
+    let landed = _call(root, ["land", "11"]) try
+    check.true(text.contains(landed, "landed"), landed)
+    check.true(text.contains(landed, "open box: - [ ] later"), landed)
+    check.equal(_column(root, "11") try, "opt-progress")
+    check.equal(json.text(_flow-board(root) try, "column") try, "In Progress")
+    let issue = json.parse(file.read(root + "/issue.json") try) try
+    check.equal(json.text(issue, "body") try, body)
+    check.equal(json.text(issue, "state") catch "OPEN", "OPEN")
+    check.equal(list.length(_flow-comments(root) try), 2)
+
+## Closed later by the owner: the next run moves the card to Done.
+word test-board-closed-later-moves()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root, "2", "land: push\nland-close: yes\n") try
+    _flow-remote(root) try
+    _flow-add(root, "11") try
+    let body = "do it\n- [ ] later\n"
+    file.write(json.encode({"title": "Fix it", "body": body, "state": "OPEN"}) try, root + "/issue.json") try
+    let ran = _run(root, ["run"]) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    _call(root, ["approve", "11"]) try
+    let _landed = _call(root, ["land", "11"]) try
+    check.equal(_column(root, "11") try, "opt-progress")
+    # The owner closes the issue by hand.
+    file.write(json.encode({"title": "Fix it", "body": body, "state": "CLOSED"}) try, root + "/issue.json") try
+    let second = _run(root, ["run"]) try
+    check.equal(second.exit-code, 0, second.stderr)
+    check.equal(_column(root, "11") try, "opt-done")
+    check.equal(json.text(_flow-board(root) try, "column") try, "Done")
+    check.equal(list.length(_flow-comments(root) try), 2)
+    let third = _run(root, ["run"]) try
+    check.equal(third.exit-code, 0, third.stderr)
+    check.equal(_column(root, "11") try, "opt-done")
+
+## The owner moved the card somewhere else than board-working: it stays there.
+word test-board-owner-column-stays()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root, "2", "land: push\nland-close: yes\n") try
+    _flow-remote(root) try
+    _flow-add(root, "11") try
+    let body = "do it\n- [ ] later\n"
+    file.write(json.encode({"title": "Fix it", "body": body, "state": "OPEN"}) try, root + "/issue.json") try
+    let ran = _run(root, ["run"]) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    _call(root, ["approve", "11"]) try
+    let _landed = _call(root, ["land", "11"]) try
+    check.equal(_column(root, "11") try, "opt-progress")
+    # The owner closes the issue and moves the card back to Ready.
+    file.write(json.encode({"title": "Fix it", "body": body, "state": "CLOSED"}) try, root + "/issue.json") try
+    file.write("opt-ready\n", root + "/gh-state/cards/card-11/column") try
+    let second = _run(root, ["run"]) try
+    check.equal(second.exit-code, 0, second.stderr)
+    check.equal(_column(root, "11") try, "opt-ready")
+    let third = _run(root, ["run"]) try
+    check.equal(third.exit-code, 0, third.stderr)
+    check.equal(_column(root, "11") try, "opt-ready")
+
+## A refused move is one line on stderr, the work goes on, and the next run
+## moves the card.
+word test-board-move-refused-retried()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _flow-setup(root, "2", "land: push\nland-close: yes\n") try
+    _flow-remote(root) try
+    _flow-add(root, "11") try
+    let body = "do it\n- [ ] later\n"
+    file.write(json.encode({"title": "Fix it", "body": body, "state": "OPEN"}) try, root + "/issue.json") try
+    let ran = _run(root, ["run"]) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    _call(root, ["approve", "11"]) try
+    let _landed = _call(root, ["land", "11"]) try
+    file.write(json.encode({"title": "Fix it", "body": body, "state": "CLOSED"}) try, root + "/issue.json") try
+    file.write("x", root + "/gh-state/refuse-move") try
+    let first = _run(root, ["run"]) try
+    check.equal(first.exit-code, 0, first.stderr)
+    let refused = [line for line in _lines(first.stderr) if text.starts-with(line, "note: the card of ticket 11 was not moved")]
+    check.equal(list.length(refused), 1, first.stderr)
+    check.true(text.contains(refused[0], "refused the move"), refused[0])
+    check.equal(_column(root, "11") try, "opt-progress")
+    file.delete(root + "/gh-state/refuse-move") try
+    let second = _run(root, ["run"]) try
+    check.equal(second.exit-code, 0, second.stderr)
+    check.equal(_column(root, "11") try, "opt-done")
+    check.equal(json.text(_flow-board(root) try, "column") try, "Done")

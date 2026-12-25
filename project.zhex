@@ -77,7 +77,7 @@ word fields() -> List<guide.Field>
         guide.Field(name: "board-label", default: "required with board", meaning: "Label an issue needs, besides not being epic, for its card to be taken.", writer: "owner", example: "ready", where: "project file"),
         guide.Field(name: "board-from", default: "Ready", meaning: "Board column whose cards ticket board may take.", writer: "owner", example: "Ready", where: "project file"),
         guide.Field(name: "board-working", default: "In Progress", meaning: "Board column a card is moved to before its first build.", writer: "owner", example: "In Progress", where: "project file"),
-        guide.Field(name: "board-done", default: "Done", meaning: "Board column for a ticket that is done.", writer: "owner", example: "Done", where: "project file"),
+        guide.Field(name: "board-done", default: "Done", meaning: "Board column for a landed ticket whose issue is closed.", writer: "owner", example: "Done", where: "project file"),
         guide.Field(name: "board-open", default: "2", meaning: "Most open tickets this project may have before it takes no more.", writer: "owner", example: "2", where: "project file")
     ]
 
