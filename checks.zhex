@@ -29,17 +29,19 @@ type _Run = record
 
 const _output-limit = 4000
 
-## The conditions in a task's body: the list items under "## Done when", up to
-## the next heading. Backquotes around a command are dropped.
+## The conditions in a task's body: the list items under heading (default
+## "## Done when"), up to the next heading. Backquotes around a command are
+## dropped.
 ## > conditions("Do it.\n\n## Done when\n\n- just check\n- `just test`\n\n## Notes\n- no") |> text.join(", ")
 ## just check, just test
-word conditions(body: String) -> List<String>
+word conditions(body: String, heading: String = "## done when") -> List<String>
     let found: List<String> = []
     var inside = false
+    let wanted = text.lower(text.trim(heading))
     for raw in text.split(body, "\n")
         let line = text.trim(raw)
         if text.starts-with(line, "#")
-            inside = text.lower(line) == "## done when"
+            inside = text.lower(line) == wanted
         elif inside and text.starts-with(line, "- ")
             let command = text.trim(text.replace(text.slice(line, 2), "`", ""))
             if command != ""

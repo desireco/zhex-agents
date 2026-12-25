@@ -1,0 +1,528 @@
+use agent
+use checkout
+use choose
+use checks
+use inbox
+use project
+use std/process
+use task
+
+## What landing has done so far for one ticket.
+type Land = record
+    phase: String = "ready"
+    step: String = ""
+    reason: String = ""
+    commit: String = ""
+    onto: String = ""
+    landed: String = ""
+    moves: Int = 0
+    files: String = ""
+    made: List<String> = []
+
+type _Progress = record
+    phase: String = ""
+    round: Int = 1
+    start: String = ""
+
+type _Issue = record
+    number: String = ""
+    title: String = ""
+    body: String = ""
+
+type _Remote = record
+    name: String
+    branch: String
+
+type _Stray = record
+    path: String
+    sum: String = ""
+
+word _folder(home: String, id: Int) -> String
+    file.join(home, "tickets/" + int.to-string(id))
+
+word _path(home: String, id: Int) -> String
+    _folder(home, id) + "/land.json"
+
+## Read the saved landing state of a ticket, or none. A damaged file is an
+## error that names its path.
+word read(home: String, id: Int) -> Option<Land>
+    let path = _path(home, id)
+    if not file.exists(path)
+        return Option.None
+    let raw = file.read(path) catch problem
+        return err(error.new("land", path + ": " + error.message(problem)))
+    let at = json.decode(raw, Land()) catch problem
+        return err(error.new("land", path + ": " + error.message(problem)))
+    Option.Some(at)
+
+word _save(path: String, at: Land) -> Unit
+    file.make-folder-private(file.directory-of(path), true) try
+    task.replace-file(path, json.encode(at) try) try
+
+## The first seven characters of a commit.
+word short(commit: String) -> String
+    if text.length(commit) <= 7
+        return commit
+    text.slice(commit, 0, 7)
+
+## Lines ticket show prints about landing.
+word lines(home: String, id: Int) -> List<String>
+    let found = read(home, id) try
+    let out: List<String> = []
+    match found
+        case Option.None
+            return out
+        case Option.Some(at)
+            if at.landed != ""
+                list.append(out, "landed " + short(at.landed))
+            if at.step != ""
+                list.append(out, "land stopped at " + at.step + ": " + at.reason)
+            elif at.landed == "" and at.phase != "done" and at.phase != "ready"
+                list.append(out, "landing at " + at.phase)
+    out
+
+## True when landing stopped before the ticket landed, so it can be mended.
+word stopped(at: Land) -> Bool
+    at.step != "" and at.landed == ""
+
+## Put landing back at its first step, keeping the files checks made.
+word reset(home: String, id: Int) -> Unit
+    let path = _path(home, id)
+    let saved = read(home, id) catch (Option.None)
+    let made: List<String> = match saved
+        case Option.Some(at)
+            at.made
+        case Option.None
+            []
+    _save(path, Land(made: made)) try
+
+word _tree(home: String, id: Int) -> checkout.Tree
+    let path = _folder(home, id) + "/tree.json"
+    json.decode(file.read(path) try, checkout.Tree("", "", "", "", "")) try
+
+word _progress(home: String, id: Int) -> _Progress
+    let path = _folder(home, id) + "/progress.json"
+    let doc = json.parse(file.read(path) try) try
+    let phase = json.text(doc, "phase") catch ("")
+    let round = json.int(doc, "round") catch (1)
+    let start = json.text(doc, "start") catch ("")
+    _Progress(phase, round, start)
+
+word _saved-issue(home: String, id: Int) -> _Issue
+    let path = _folder(home, id) + "/issue.json"
+    if not file.exists(path)
+        return _Issue()
+    json.decode(file.read(path) try, _Issue()) try
+
+word _remote(p: project.Project) -> _Remote
+    let cut = text.index-of(p.base, "/")
+    if cut <= 0 or cut >= text.length(p.base) - 1
+        return err(error.new("land", "base must name a remote branch such as origin/main"))
+    _Remote(text.slice(p.base, 0, cut), text.slice(p.base, cut + 1))
+
+word _fetch(p: project.Project, remote: _Remote) -> Unit
+    let _out = checkout.git(p.repository, ["fetch", remote.name]) try
+    pass
+
+word _base-commit(p: project.Project) -> String
+    checkout.git(p.repository, ["rev-parse", "--verify", p.base + "^{commit}"]) try
+
+word _contains(p: project.Project, remote: _Remote, commit: String) -> Bool
+    let result = checkout.run(p.repository, ["merge-base", "--is-ancestor", commit, p.base]) try
+    if result.exit-code == 0
+        return true
+    if result.exit-code == 1
+        return false
+    return err(error.new("git", "cannot tell whether " + short(commit) + " is in " + p.base + ": " + text.trim(result.stderr)))
+
+word _stop(at: Land, step: String, reason: String) -> Land
+    Land(at.phase, step, reason, at.commit, at.onto, at.landed, at.moves, at.files, at.made)
+
+word _entries(folder: String) -> List<String>
+    let raw = checkout.status(folder) try
+    let nul = text.from-code-points([0])
+    [one for one in text.split(raw, nul) if one != ""]
+
+word _tracked-paths(folder: String) -> List<String>
+    let entries = _entries(folder) try
+    [text.slice(entry, 3) for entry in entries if not text.starts-with(entry, "??")]
+
+word _untracked-paths(folder: String) -> List<String>
+    let entries = _entries(folder) try
+    [text.slice(entry, 3) for entry in entries if text.starts-with(entry, "??")]
+
+word _remembered(home: String, id: Int) -> List<String>
+    let path = file.join(home, "jobs/" + int.to-string(id) + "-build.md")
+    if not file.exists(path)
+        return []
+    let saved = task.parse(file.read(path) try) try
+    if text.trim(saved.check-files) == ""
+        return []
+    let none: List<_Stray> = []
+    let found = json.decode(saved.check-files, none) catch []
+    [one.path for one in found]
+
+const _ways-start = "\n\nlet the builder mend it:\n"
+
+# The two ways on after a stop, as commands. By hand names what to do there.
+word _ways(tree: checkout.Tree, item: agent.Item, by-hand: String = "# mend it and commit") -> String
+    let where = "cd '" + text.replace(tree.folder, "'", "'\\''") + "'"
+    _ways-start + "  ticket change " + item.words + " \"what to do\"\n  ticket run\nor mend it yourself:\n  " + where + "\n  " + by-hand + "\nthen, both ways:\n  ticket approve " + item.words + "\n  ticket land " + item.words
+
+## Why landing stopped, for the builder: without the owner's commands.
+word why(at: Land) -> String
+    let cut = text.index-of(at.reason, _ways-start)
+    let said = if cut < 0
+        at.reason
+    else
+        text.slice(at.reason, 0, cut)
+    let more = if at.step == "rebase"
+        "\nPut this branch on top of the base with git rebase, and resolve the conflict there."
+    else
+        ""
+    "Landing this change stopped at " + at.step + ": " + said + more
+
+word _set-json-fields(path: String, changes: Map<String, Json>) -> Unit
+    let doc = json.parse(file.read(path) try) try
+    let fields = match doc
+        case Json.Object(values)
+            values
+        case _
+            return err(error.new("land", path + " is not a JSON object"))
+    for key, value in changes
+        map.put(fields, key, value)
+    task.replace-file(path, json.encode(Json.Object(fields)) try) try
+
+word _align(tree: checkout.Tree, home: String, item: agent.Item, head: String, base: String) -> Unit
+    let folder = _folder(home, item.id)
+    let tree-changes: Map<String, Json> = {"base": Json.Text(base)}
+    _set-json-fields(folder + "/tree.json", tree-changes) try
+    let files = text.join(checkout.files(tree.folder, base + ".." + head) try, "\n")
+    let progress-changes: Map<String, Json> = {
+        "start": Json.Text(head),
+        "previous": Json.Text(base),
+        "files": Json.Text(files)
+    }
+    _set-json-fields(folder + "/progress.json", progress-changes) try
+
+# One text for a change wherever it stands. Spaces count: they carry meaning in
+# some languages, and only what was approved may land.
+word _patch-id(folder: String, base: String, head: String) -> String
+    let diff = checkout.run(folder, ["diff", "--no-ext-diff", "--no-color", "--binary", "--full-index", base, head]) try
+    if diff.exit-code != 0 or diff.truncated
+        return err(error.new("git", "cannot diff " + short(base) + ".." + short(head) + ": " + text.trim(diff.stderr)))
+    let hashed = checkout.run(folder, ["patch-id", "--verbatim"], diff.stdout) try
+    if hashed.exit-code != 0 or hashed.truncated
+        return err(error.new("git", "cannot patch-id: " + text.trim(hashed.stderr)))
+    let raw = text.trim(hashed.stdout)
+    if raw == ""
+        return "empty"
+    let first-line = text.split(raw, "\n")[0]
+    let id = text.split(first-line, " ")[0]
+    if id == ""
+        return "empty"
+    id
+
+word _merge-base(repo: String, a: String, b: String) -> String
+    checkout.git(repo, ["merge-base", a, b]) try
+
+word _unmerged(folder: String) -> List<String>
+    let listed = checkout.git(folder, ["diff", "--name-only", "--diff-filter=U"]) try
+    if listed != ""
+        return [name for name in text.split(listed, "\n") if name != ""]
+    checkout.changed-paths(folder) catch []
+
+word _ready(p: project.Project, home: String, item: agent.Item, at: Land, tree: checkout.Tree) -> Land
+    if item.status != "done"
+        return _stop(at, "ready", "ticket " + item.words + " is " + item.status + ", not done (approved)")
+    let progress = _progress(home, item.id) catch _Progress()
+    if progress.phase != "done"
+        return _stop(at, "ready", "ticket " + item.words + " is not approved (phase " + progress.phase + ")")
+    if progress.start == ""
+        return _stop(at, "ready", "ticket " + item.words + " has no approved commit")
+    let base-at = Land(at.phase, at.step, at.reason, progress.start, tree.base, at.landed, at.moves, at.files, at.made)
+    checkout.verify(tree) try
+    let ref = checkout.git(tree.repository, ["rev-parse", "refs/heads/" + tree.branch]) try
+    if ref != progress.start
+        return _stop(base-at, "ready", "branch " + tree.branch + " changed after approval; expected " + short(progress.start) + ", found " + short(ref))
+    let head = checkout.git(tree.folder, ["rev-parse", "HEAD"]) try
+    if head != progress.start
+        return _stop(base-at, "ready", "worktree " + tree.folder + " is not at the approved commit; expected " + short(progress.start) + ", found " + short(head))
+    let tracked = _tracked-paths(tree.folder) try
+    let untracked = _untracked-paths(tree.folder) try
+    let known = _remembered(home, item.id) try
+    let bad: List<String> = []
+    for path in tracked
+        list.append(bad, path)
+    for path in untracked
+        if not list.contains(known, path) and not list.contains(at.made, path)
+            list.append(bad, path)
+    if list.length(bad) > 0
+        return _stop(base-at, "ready", "worktree is not clean: " + text.join(bad, ", "))
+    Land("rebase", "", "", progress.start, tree.base, at.landed, at.moves, at.files, at.made)
+
+word _rebase(p: project.Project, home: String, item: agent.Item, at: Land, tree: checkout.Tree) -> Land
+    let remote = _remote(p) try
+    _fetch(p, remote) try
+    let target = _base-commit(p) try
+    let admin = checkout.git(tree.folder, ["rev-parse", "--absolute-git-dir"]) try
+    if file.exists(admin + "/rebase-merge") or file.exists(admin + "/rebase-apply")
+        let aborted = checkout.run(tree.folder, ["rebase", "--abort"]) try
+        if aborted.exit-code != 0
+            return _stop(at, "rebase", "cannot abort an earlier rebase: " + text.trim(aborted.stderr))
+    let head = checkout.git(tree.folder, ["rev-parse", "HEAD"]) try
+    let ref = checkout.git(tree.repository, ["rev-parse", "refs/heads/" + tree.branch]) try
+    if head != at.commit or ref != at.commit
+        let old-base = if at.onto != ""
+            at.onto
+        else
+            tree.base
+        let saved = _patch-id(tree.folder, old-base, at.commit) try
+        let merge = _merge-base(tree.repository, target, head) try
+        let now-patch = _patch-id(tree.folder, merge, head) try
+        if head == ref and saved == now-patch
+            _align(tree, home, item, head, merge) try
+            return Land("checks", "", "", head, merge, at.landed, at.moves, at.files, at.made)
+        return _stop(at, "rebase", "branch " + tree.branch + " is at " + short(ref) + ", not the saved commit " + short(at.commit) + _ways(tree, item))
+    let before = head
+    let rebased = checkout.run(tree.folder, ["rebase", target]) try
+    if rebased.exit-code != 0
+        let files = _unmerged(tree.folder) try
+        let admin2 = checkout.git(tree.folder, ["rev-parse", "--absolute-git-dir"]) try
+        if file.exists(admin2 + "/rebase-merge") or file.exists(admin2 + "/rebase-apply")
+            let aborted = checkout.run(tree.folder, ["rebase", "--abort"]) try
+            if aborted.exit-code != 0
+                return _stop(at, "rebase", "cannot abort the rebase: " + text.trim(aborted.stderr))
+        let now = checkout.git(tree.folder, ["rev-parse", "HEAD"]) try
+        if now != before
+            return _stop(at, "rebase", "the branch moved while aborting the rebase; expected " + short(before) + ", found " + short(now))
+        if list.length(files) > 0
+            let named = text.join(files, ", ")
+            let help = _ways(tree, item, "git rebase " + p.base + "\n  # resolve the conflict, git add, git rebase --continue")
+            return Land(at.phase, "rebase", "conflict in " + named + " while rebasing onto " + p.base + help, at.commit, at.onto, at.landed, at.moves, named, at.made)
+        let said = text.trim(rebased.stderr + " " + rebased.stdout)
+        return _stop(at, "rebase", "rebase onto " + p.base + " failed: " + said)
+    let head2 = checkout.git(tree.folder, ["rev-parse", "HEAD"]) try
+    _align(tree, home, item, head2, target) try
+    Land("checks", "", "", head2, target, at.landed, at.moves, at.files, at.made)
+
+word _checks(p: project.Project, home: String, item: agent.Item, at: Land, tree: checkout.Tree) -> Land
+    let commands: List<String> = []
+    for command in p.checks
+        list.append(commands, command)
+    for command in p.before-landing
+        list.append(commands, command)
+    let verdict = checks.run(commands, tree.folder, 1_800_000) try
+    let untracked = _untracked-paths(tree.folder) try
+    if not verdict.passed
+        let why = if verdict.failed != ""
+            if verdict.output != ""
+                verdict.failed + "\n" + verdict.output
+            else
+                verdict.failed
+        else
+            verdict.fault
+        let stopped = _stop(at, "checks", why + _ways(tree, item))
+        return Land(stopped.phase, stopped.step, stopped.reason, stopped.commit, stopped.onto, stopped.landed, stopped.moves, stopped.files, untracked)
+    Land("moved", "", "", at.commit, at.onto, at.landed, at.moves, at.files, untracked)
+
+word _moved(p: project.Project, home: String, item: agent.Item, at: Land, tree: checkout.Tree) -> Land
+    let head = checkout.git(tree.folder, ["rev-parse", "HEAD"]) try
+    let ref = checkout.git(tree.repository, ["rev-parse", "refs/heads/" + tree.branch]) try
+    if head != at.commit or ref != at.commit
+        let found = if head != at.commit
+            head
+        else
+            ref
+        return _stop(at, "moved", "branch moved after checks; expected " + short(at.commit) + ", found " + short(found) + _ways(tree, item))
+    let tracked = _tracked-paths(tree.folder) try
+    let untracked = _untracked-paths(tree.folder) try
+    if list.length(tracked) > 0
+        return Land(at.phase, "moved", "worktree has a change in a tracked file after checks: " + text.join(tracked, ", ") + _ways(tree, item), at.commit, at.onto, at.landed, at.moves, at.files, untracked)
+    let remote = _remote(p) try
+    _fetch(p, remote) try
+    let base = _base-commit(p) try
+    if base != at.onto
+        if at.moves >= 3
+            return Land(at.phase, "moved", "the base moved four times; stopped", at.commit, at.onto, at.landed, at.moves, at.files, untracked)
+        return Land("rebase", "", "", at.commit, at.onto, at.landed, at.moves + 1, at.files, untracked)
+    Land("push", "", "", at.commit, at.onto, at.landed, at.moves, at.files, untracked)
+
+word _push(p: project.Project, home: String, item: agent.Item, at: Land, tree: checkout.Tree) -> Land
+    let remote = _remote(p) try
+    _fetch(p, remote) try
+    if _contains(p, remote, at.commit) try
+        return Land("verify", "", "", at.commit, at.onto, at.landed, at.moves, at.files, at.made)
+    let pushed = checkout.run(tree.repository, ["push", remote.name, at.commit + ":refs/heads/" + remote.branch]) try
+    if pushed.exit-code == 0
+        return Land("verify", "", "", at.commit, at.onto, at.landed, at.moves, at.files, at.made)
+    _fetch(p, remote) try
+    if _contains(p, remote, at.commit) try
+        return Land("verify", "", "", at.commit, at.onto, at.landed, at.moves, at.files, at.made)
+    let base = _base-commit(p) try
+    if base != at.onto
+        if at.moves >= 3
+            return _stop(at, "push", "the base moved four times; push refused")
+        return Land("rebase", "", "", at.commit, at.onto, at.landed, at.moves + 1, at.files, at.made)
+    let said = text.trim(pushed.stderr + " " + pushed.stdout)
+    return _stop(at, "push", "push failed: " + said)
+
+word _verify(p: project.Project, home: String, item: agent.Item, at: Land, tree: checkout.Tree) -> Land
+    let remote = _remote(p) try
+    _fetch(p, remote) try
+    if not _contains(p, remote, at.commit) try
+        return _stop(at, "verify", "the remote branch " + p.base + " does not contain " + short(at.commit))
+    Land("ticket", "", "", at.commit, at.onto, at.commit, at.moves, at.files, at.made)
+
+word _is-number(raw: String) -> Bool
+    raw != "" and choose.number(raw) == raw
+
+word _open-boxes(body: String) -> List<String>
+    let found: List<String> = []
+    for raw in text.split(body, "\n")
+        let line = text.trim(raw)
+        var box = false
+        for mark in ["- [ ]", "* [ ]", "+ [ ]"]
+            if text.starts-with(line, mark)
+                box = true
+        if box
+            list.append(found, line)
+    found
+
+word _ticket(p: project.Project, home: String, item: agent.Item, at: Land, tree: checkout.Tree) -> Land
+    if p.land-close != "yes"
+        return Land("clean", "", "", at.commit, at.onto, at.landed, at.moves, at.files, at.made)
+    if not _is-number(item.words)
+        return Land("clean", "", "", at.commit, at.onto, at.landed, at.moves, at.files, at.made)
+    let saved = _saved-issue(home, item.id) catch _Issue()
+    let gh = match env.get("ZHEX_GH")
+        case Option.Some(path)
+            path
+        case Option.None
+            "gh"
+    let viewed = process.run([gh, "issue", "view", item.words, "--json", "state,body"], process.ProcessOptions(workdir: p.repository)) try
+    if viewed.exit-code != 0 or viewed.truncated
+        return err(error.new("land", "cannot read issue #" + item.words + ": " + text.trim(viewed.stderr)))
+    let doc = json.parse(viewed.stdout) try
+    let state = json.text(doc, "state") catch "OPEN"
+    let body = json.text(doc, "body") catch (saved.body)
+    if text.lower(text.trim(state)) == "closed"
+        return Land("clean", "", "", at.commit, at.onto, at.landed, at.moves, at.files, at.made)
+    let open = _open-boxes(body)
+    if list.length(open) > 0
+        for box in open
+            print("open box: " + box)
+        return Land("clean", "", "", at.commit, at.onto, at.landed, at.moves, at.files, at.made)
+    let comment = "Landed in " + at.commit
+    let closed = process.run([gh, "issue", "close", item.words, "--comment", comment], process.ProcessOptions(workdir: p.repository)) try
+    if closed.exit-code != 0 or closed.truncated
+        return err(error.new("land", "cannot close issue #" + item.words + ": " + text.trim(closed.stderr)))
+    print("closed issue #" + item.words)
+    Land("clean", "", "", at.commit, at.onto, at.landed, at.moves, at.files, at.made)
+
+word _cleanup(p: project.Project, home: String, item: agent.Item, at: Land, tree: checkout.Tree) -> Land
+    let remote = _remote(p) try
+    if file.exists(tree.folder)
+        let tracked = _tracked-paths(tree.folder) try
+        let untracked = _untracked-paths(tree.folder) try
+        let bad: List<String> = []
+        for path in tracked
+            list.append(bad, path)
+        for path in untracked
+            if not list.contains(at.made, path)
+                list.append(bad, path)
+        if list.length(bad) > 0
+            print("could not remove worktree " + tree.folder + ": not committed: " + text.join(bad, ", "))
+        else
+            let gone = checkout.run(p.repository, ["worktree", "remove", "--force", "--", tree.folder]) try
+            if gone.exit-code != 0
+                print("could not remove worktree " + tree.folder + ": " + text.trim(gone.stderr))
+    let fetched = checkout.run(p.repository, ["fetch", remote.name]) try
+    if fetched.exit-code != 0
+        print("could not fetch " + remote.name + ": " + text.trim(fetched.stderr))
+    else
+        let inside = checkout.run(p.repository, ["merge-base", "--is-ancestor", at.commit, p.base]) try
+        if inside.exit-code == 0
+            let ref = "refs/heads/" + tree.branch
+            let found = checkout.run(p.repository, ["show-ref", "--verify", "--quiet", ref]) try
+            if found.exit-code == 0
+                let deleted = checkout.run(p.repository, ["branch", "-D", tree.branch]) try
+                if deleted.exit-code != 0
+                    print("could not remove branch " + tree.branch + ": " + text.trim(deleted.stderr))
+        elif inside.exit-code != 1
+            print("could not check branch " + tree.branch + ": " + text.trim(inside.stderr))
+    Land("done", "", "", at.commit, at.onto, at.landed, at.moves, at.files, at.made)
+
+word _advance(p: project.Project, home: String, item: agent.Item, at: Land, tree: checkout.Tree) -> Land
+    if at.landed == "" and (at.phase == "checks" or at.phase == "moved" or at.phase == "push" or at.phase == "verify")
+        let head = checkout.git(tree.folder, ["rev-parse", "HEAD"]) try
+        let ref = checkout.git(tree.repository, ["rev-parse", "refs/heads/" + tree.branch]) try
+        if head != at.commit or ref != at.commit
+            return _stop(at, at.phase, "branch " + tree.branch + " is at " + short(ref) + ", not the saved commit " + short(at.commit) + _ways(tree, item))
+    if at.phase == "ready"
+        return _ready(p, home, item, at, tree) try
+    if at.phase == "rebase"
+        return _rebase(p, home, item, at, tree) try
+    if at.phase == "checks"
+        return _checks(p, home, item, at, tree) try
+    if at.phase == "moved"
+        return _moved(p, home, item, at, tree) try
+    if at.phase == "push"
+        return _push(p, home, item, at, tree) try
+    if at.phase == "verify"
+        return _verify(p, home, item, at, tree) try
+    if at.phase == "ticket"
+        return _ticket(p, home, item, at, tree) try
+    if at.phase == "clean"
+        return _cleanup(p, home, item, at, tree) try
+    return err(error.new("land", "unknown land phase " + at.phase))
+
+## Land an approved ticket: push its checked commit to the remote base, close
+## its issue when allowed, and remove its worktree.
+word command(p: project.Project, home: String, args: List<String>) -> Unit
+    if list.length(args) != 1
+        return err(error.new("usage", "expected land <ticket>"))
+    if p.land != "push"
+        return err(error.new("land", "the project field land is " + p.land + "; set land: push to allow landing"))
+    let state = inbox.read-state(home) try
+    let found = [item for item in state.items if choose.same(item, args[0])]
+    if list.length(found) == 0
+        return err(error.new("land", "unknown ticket " + args[0]))
+    if list.length(found) > 1
+        return err(error.new("land", "several tickets are named " + args[0]))
+    let item = found[0]
+    let ticket = _folder(home, item.id)
+    let path = _path(home, item.id)
+    let _early = read(home, item.id) try
+    file.make-folder-private(ticket, true) try
+    let lock = file.lock(ticket + "/land.lock", false, false) catch problem
+        if error.code(problem) == "file-lock" and error.detail(problem, "reason") == "busy"
+            return err(error.new("land", "another land is going for " + item.words))
+        return err(problem)
+    defer file.unlock(lock)
+    let saved = read(home, item.id) try
+    var at = match saved
+        case Option.Some(value)
+            value
+        case Option.None
+            Land()
+    if at.phase == "done" and at.landed != ""
+        print(item.words + " is already landed at " + short(at.landed))
+        return
+    at = Land(at.phase, at.step, at.reason, at.commit, at.onto, at.landed, 0, at.files, at.made)
+    let tree = _tree(home, item.id) catch problem
+        let stopped = _stop(at, at.phase, error.message(problem))
+        _save(path, stopped) try
+        return err(problem)
+    while at.phase != "done"
+        let phase = at.phase
+        let next = _advance(p, home, item, at, tree) catch problem
+            let stopped = _stop(at, phase, error.message(problem))
+            _save(path, stopped) try
+            return err(problem)
+        at = next
+        _save(path, at) try
+        if at.step != ""
+            return err(error.new("land", at.reason))
+    print("landed " + item.words + " at " + short(at.landed))
+    print("git -C '" + text.replace(p.repository, "'", "'\\''") + "' pull --ff-only")

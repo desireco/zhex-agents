@@ -55,7 +55,7 @@ ticket tell notes/idea.md
 ticket run
 ```
 
-The text is given to the builder for every ticket. The checks come only from `## Done when` in the project file. A list like that in a ticket is part of its text and runs nothing.
+The text is given to the builder for every ticket. The checks come only from `## Done when` in the project file. A check is one command, split at its spaces and run without a shell, so quotes and pipes count as text; put anything longer in a script. A `## Before landing` list in the project file runs after those, only when landing; a list like that in a ticket is part of its text and runs nothing.
 
 | Field | Written by | Default | Meaning | Example |
 | --- | --- | --- | --- | --- |
@@ -77,6 +77,8 @@ The text is given to the builder for every ticket. The checks come only from `##
 | reviewer-max-plan | owner | none | Share of the plan at which the reviewer stops; not with reviewer: me. | 80 |
 | rounds | owner | 3 | How often a change may be built and reviewed. | 3 |
 | commit-subject | owner | {title} (#{number}) | First line of the commit; needs {number} and {title}. | {title} (#{number}) |
+| land | owner | off | off refuses ticket land; push allows it. | push |
+| land-close | owner | no | yes lets ticket land close a GitHub issue when every box is ticked. | yes |
 
 A ticket that stops at a limit is not blocked: it stays where it is, `ticket` shows `stopped at a limit` with the reason and the time the window starts again, and `ticket run` goes on when there is room again. The review's own turns are written to the usage file, and their dollars count in what `ticket` shows.
 
@@ -112,7 +114,7 @@ For each ticket it reads the text with `gh`, makes the branch `ticket-<number>` 
 
 The commit holds what the builder left and nothing else. Before the checks run, the runner notes what the worktree holds and keeps that with the job. A file that appears later, or a tracked file the builder had not changed, is left out of the commit and named in the report. A file the builder left that a check changed afterwards is committed as it is then. An untracked file a check makes is remembered with its contents for as long as the ticket is open, so every later round and every turn after a failed check leaves it out and names it in the report too. When the builder changes that file afterwards, it is the builder's and is committed. The report and `status` list the files the commit adds, so a stray file the builder itself added is seen.
 
-- **It never merges, pushes, or writes to a ticket.** That is yours.
+- **It never merges, and never pushes or writes to a ticket except `ticket land` when the project allows it.** Merging is yours.
 - **Stopped at any point, the next run goes on** and does not repeat a build, a review or a branch that was finished.
 - **A branch or worktree of that name that it did not make is left alone**, and the item is `blocked`.
 - **Each round costs a turn or more of the builder and, unless the reviewer is you, the reviewer.** Builder and reviewer have to be named, so that no account is used by default.
@@ -140,6 +142,31 @@ The commands take the number or the Markdown file name you gave `tell`, and the 
 
 `approve` finishes the item as `done`. `change` sends the words, or the text of `--file <path>`, to the builder in its own session, and the next `run` builds the next round. At the last round, `change` blocks the item with those findings. `change` also takes a `blocked` item up again as the next round, including one blocked by a refused permission or the last round, and one blocked before its first build, which goes on at the step that failed. An answer for a ticket that is not waiting, or for a round that was already answered, is refused and changes nothing. If the branch changed after the build, `approve` and `change` refuse it and change nothing. The owner's answer is kept in the review folder's `result.json`, as an agent's is.
 
+## Landing a ticket
+
+`ticket land <ticket>` takes an approved ticket to the base branch. It uses no model and runs fixed steps, saving `tickets/<id>/land.json` whole after each one. A run stopped at any point goes on at the next run and repeats nothing that finished. A damaged `land.json` is refused with its path and left as it was.
+
+Landing is off by default. With `land: off` the command refuses, names the field and changes nothing. Only `land: push` allows it, and that needs a `base` that names a remote, such as `origin/main`; any other base is refused when the project file is read. `land-close: yes` also allows closing a GitHub issue; its default is `no`.
+
+Git hooks of the repository are off here, as in all of the agent's git, so what a `pre-push` hook does belongs under `## Before landing`.
+
+The steps are:
+
+1. **Ready?** The ticket must be `done` (approved), the branch where it was approved, and the worktree clean. Otherwise it refuses and says which.
+2. **On top of the base.** It fetches the remote and rebases the branch in its worktree. At a conflict it aborts the rebase, leaves the branch as it was, names the files, and stops with commands you can use.
+3. **Checks.** It runs `## Done when`, then `## Before landing`, in the worktree. At a red check it stops, shows the command and the end of its output, and pushes nothing.
+4. **Nothing moved.** It checks that the commit is the one checked and the worktree is clean, then fetches again. When the base moved it goes back to step 2, at most three times.
+5. **Push.** It pushes exactly the checked commit to the branch of the base, never with force. When the push is refused because the base moved, it goes back to step 2 within the same three times.
+6. **Really there?** It fetches and sees that the remote branch contains the commit. Only then is the ticket landed. A run stopped between the push and its saving finds this out here and does not push again.
+7. **The ticket.** Only with `land-close: yes`, only for a GitHub issue, and only after step 6, it closes the issue with one comment naming the commit when every box in its text is ticked. When a box is open it leaves the issue open and lists the open boxes. It never ticks a box, and a closed issue gets nothing.
+8. **Clean up.** It removes the worktree with `git worktree remove --force` only when no tracked file has a change and every untracked file is one the checks made and landing saved, and the branch only when its commit is in the remote base. When git refuses, or a file keeps the worktree, it says which; the ticket is still landed.
+
+A second `land` of a landed ticket says so, with the commit, and changes nothing. Two at the same time: the second refuses. `ticket` and `ticket show` say `landed <short commit>`, or at which step it stopped and why. It never changes your own checkout of the repository; at the end it prints the command that brings it up to date. `ticket --llm` lists `land` among what only the owner may start.
+
+A check that leaves an untracked file behind does not stop landing: a file remembered from the ticket's checks is allowed at step 1, and files made by landing checks are saved in `land.json` at step 4. A change in a tracked file stops step 1 or step 4.
+
+When landing stops, at a conflict, a red check or a file a check changed, you can mend it in either of two ways. Send it to the builder with `ticket change <ticket> <words>`: it is the next round, even past the last round, its base is set to the commit the branch really stands on, and `land.json` goes back to the beginning. Or fix it by hand in the worktree and commit, then `ticket approve <ticket>`: it approves the commit the branch is at now, when no tracked file has a change left, and says which commit it approved. Both start `ticket land` again at step 1. A `ticket land` that goes on after a stop checks the branch is at the commit it saved; when it is not, it stops and names both ways.
+
 ## Where files are
 
 | Path | What it holds |
@@ -154,7 +181,7 @@ The commands take the number or the Markdown file name you gave `tell`, and the 
 | `~/.zhex-agents/remote/<id>.md` | Copy of a task on the machine it runs on. |
 | `~/.zhex-agents/bin/runner` | The compiled runner on another machine. |
 
-Inside a ticket home, `jobs/<item id>-<name>.md` holds each job, `tickets/<id>/` holds `issue.json`, `tree.json`, `progress.json` and `review-<round>/`, and `inbox/<id>.json` holds a ticket told during a run.
+Inside a ticket home, `jobs/<item id>-<name>.md` holds each job, `tickets/<id>/` holds `issue.json`, `tree.json`, `progress.json`, `land.json` and `review-<round>/`, and `inbox/<id>.json` holds a ticket told during a run.
 
 Each `zhex` session keeps its own build cache under its `tmp/` folder, in `~/.zhex-agents/zhex-sessions/<id>/tmp`; the conversation, the notes and the meter stay beside it. The cache is not shared: one session could then change what another one builds from. When a ticket is `done`, approved, the runner empties its sessions' `tmp/` folders; the conversation, the notes and the meter stay, so the session can still be continued. A ticket that waits or is blocked keeps everything, because it can still be continued.
 

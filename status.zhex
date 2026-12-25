@@ -2,6 +2,7 @@ use agent
 use choose
 use harness
 use inbox
+use land
 use std/math
 use std/process
 use task
@@ -85,6 +86,17 @@ word _describe(home: String, item: agent.Item, at-opt: Option<_At>, job-opt: Opt
             value
         case Option.None
             _At()
+    let landing = land.read(home, item.id) catch (Option.None)
+    match landing
+        case Option.Some(done)
+            if done.landed != "" and done.step != ""
+                return _Desc("landed " + land.short(done.landed) + "; stopped at " + done.step, done.reason, at.round)
+            if done.landed != ""
+                return _Desc("landed " + land.short(done.landed), "", at.round)
+            if done.step != ""
+                return _Desc("land stopped at " + done.step, done.reason, at.round)
+        case Option.None
+            pass
     if item.status == "waiting"
         return _Desc("waiting for you", "", at.round)
     if item.status == "blocked"
@@ -423,7 +435,7 @@ word show-rows(rows: List<Row>) -> Unit
         let left = text.pad-right(row.project, projects) + "  " + text.pad-left(row.number, numbers) + "  "
         let line = left + text.pad-right(_details(row), details) + "  " + row.title
         print(_cut-end(line, width))
-        if (row.state == "blocked" or row.state == "stopped at a limit") and text.trim(row.reason) != ""
+        if (row.state == "blocked" or row.state == "stopped at a limit" or (text.starts-with(row.state, "land") and text.trim(row.reason) != "")) and text.trim(row.reason) != ""
             print(text.repeat(" ", text.length(left)) + _cut(row.reason, width - text.length(left)))
 
 ## Print one project's tickets.

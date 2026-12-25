@@ -38,6 +38,34 @@ word test-reviewer-me()
             continue
         check.fail(field)
 
+## Landing is off by default; push needs a remote base, and Before landing is
+## a separate list of checks.
+word test-land-settings()
+    let p = project.parse(_sample) try
+    check.equal(p.land, "off")
+    check.equal(p.land-close, "no")
+    check.equal(p.before-landing, [])
+    let raw = text.replace(_sample, "base: main", "base: origin/main\nland: push\nland-close: yes")
+    let before = text.replace(raw, "## Notes", "## Before landing\n- just land\n## Notes")
+    let q = project.parse(before) try
+    check.equal(q.land, "push")
+    check.equal(q.land-close, "yes")
+    check.equal(q.checks, ["true"])
+    check.equal(q.before-landing, ["just land"])
+    check.true(text.contains(q.instructions, "Keep this too."))
+    check.false(text.contains(q.instructions, "- just land"))
+    for field in ["land: maybe", "land-close: maybe"]
+        project.parse(text.replace(_sample, "base: main", "base: main\n" + field)) catch problem
+            check.true(text.contains(error.message(problem), text.split(field, ":")[0]), error.message(problem))
+            continue
+        check.fail(field)
+    let bad = text.replace(_sample, "base: main", "base: main\nland: push")
+    project.parse(bad) catch problem
+        check.true(text.contains(error.message(problem), "base"), error.message(problem))
+        project.parse(_sample) try
+        return
+    check.fail("land: push with a local base was accepted")
+
 ## Limits on the builder and the reviewer are read and checked.
 word test-role-limits()
     let raw = text.replace(_sample, "base: main", "base: main\nbuilder-max-cost: 2.50\nbuilder-max-plan: 80\nreviewer-max-cost: 0.50\nreviewer-max-plan: 60")

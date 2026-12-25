@@ -27,6 +27,9 @@ type Project = record
     subject: String
     instructions: String
     checks: List<String>
+    land: String
+    land-close: String
+    before-landing: List<String>
 
 ## Every field a project file may set: name, default, meaning, writer, example.
 word fields() -> List<guide.Field>
@@ -48,7 +51,9 @@ word fields() -> List<guide.Field>
         guide.Field("reviewer-max-cost", "none", "Most dollars for the reviews of a ticket; not with reviewer: me.", "owner", "0.50", "project file"),
         guide.Field("reviewer-max-plan", "none", "Share of the plan at which the reviewer stops; not with reviewer: me.", "owner", "80", "project file"),
         guide.Field("rounds", "3", "How often a change may be built and reviewed.", "owner", "3", "project file"),
-        guide.Field("commit-subject", "{title} (#{number})", "First line of the commit; needs {number} and {title}.", "owner", "{title} (#{number})", "project file")
+        guide.Field("commit-subject", "{title} (#{number})", "First line of the commit; needs {number} and {title}.", "owner", "{title} (#{number})", "project file"),
+        guide.Field("land", "off", "off refuses ticket land; push allows it.", "owner", "push", "project file"),
+        guide.Field("land-close", "no", "yes lets ticket land close a GitHub issue when every box is ticked.", "owner", "yes", "project file")
     ]
 
 ## The first line of a commit, when the project does not name its own.
@@ -115,10 +120,15 @@ word _instructions(body: String) -> String
     for raw in text.split(body, "\n")
         let line = text.trim(raw)
         if text.starts-with(line, "#")
-            inside = text.lower(line) == "## done when"
+            let heading = text.lower(line)
+            inside = heading == "## done when" or heading == "## before landing"
         if not inside
             list.append(kept, raw)
     text.trim(text.join(kept, "\n"))
+
+word _remote-base(base: String) -> Bool
+    let cut = text.index-of(base, "/")
+    cut > 0 and cut < text.length(base) - 1
 
 ## Read project frontmatter and take checks only from the project's Done when list.
 word parse(contents: String) -> Project
@@ -133,12 +143,21 @@ word parse(contents: String) -> Project
     let subject = _field(parts, "commit-subject", _default-subject)
     if not text.contains(subject, "{number}") or not text.contains(subject, "{title}")
         return err(_bad("commit-subject needs {number} and {title}"))
+    let land = _field(parts, "land", "off")
+    if land != "off" and land != "push"
+        return err(_bad("land must be off or push"))
+    let land-close = _field(parts, "land-close", "no")
+    if land-close != "no" and land-close != "yes"
+        return err(_bad("land-close must be no or yes"))
+    let base = _required(parts, "base") try
+    if land == "push" and not _remote-base(base)
+        return err(_bad("base must name a remote branch such as origin/main when land is push"))
     let commands = checks.conditions(parts.body)
     if list.length(commands) == 0
         return err(_bad("list at least one check under ## Done when"))
     Project(
         repository: _required(parts, "repository") try,
-        base: _required(parts, "base") try,
+        base: base,
         worktrees: _required(parts, "worktrees") try,
         prepare: _field(parts, "prepare"),
         builder: _role(parts, "builder") try,
@@ -146,7 +165,10 @@ word parse(contents: String) -> Project
         rounds: rounds,
         subject: subject,
         instructions: _instructions(parts.body),
-        checks: commands)
+        checks: commands,
+        land: land,
+        land-close: land-close,
+        before-landing: checks.conditions(parts.body, "## before landing"))
 
 ## Resolve a folder from the directory where the command was started.
 word absolute(folder: String) -> String
@@ -161,7 +183,7 @@ word load(path: String) -> Project
         return err(_bad(path + ": " + error.message(problem)))
     let repo = absolute(p.repository) try
     let trees = absolute(p.worktrees) try
-    Project(repo, p.base, trees, p.prepare, p.builder, p.reviewer, p.rounds, p.subject, p.instructions, p.checks)
+    Project(repo, p.base, trees, p.prepare, p.builder, p.reviewer, p.rounds, p.subject, p.instructions, p.checks, p.land, p.land-close, p.before-landing)
 
 ## Read PROJECT or project.md in the current directory.
 word read() -> Project

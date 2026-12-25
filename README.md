@@ -87,7 +87,7 @@ ticket run
 ticket approve 12
 ```
 
-The work is on the branch `ticket-12`. Merging it is yours: the program never merges, pushes, or writes to a ticket.
+The work is on the branch `ticket-12`. Merging is yours, or set `land: push` in the project file and run `ticket land 12` to take an approved ticket to the base branch. The program never merges.
 
 | Commands | What they do |
 | --- | --- |
@@ -95,6 +95,7 @@ The work is on the branch `ticket-12`. Merging it is yours: the program never me
 | `ticket add`, `ticket projects` | Copy a checked project file to `~/.zhex-agents/projects/<name>.md`, or list projects. |
 | `ticket tell`, `ticket run` | Hand a ticket number or Markdown file to a project, and work the projects that have work. |
 | `ticket show`, `ticket change`, `ticket approve` | Show a ticket, send it back (`--file` or `--new-instructions`), or finish it as done. |
+| `ticket land` | Take an approved ticket to the base branch; the owner only. |
 | `ticket clean` | List finished work's caches, copies and merged worktrees; `--yes` removes them. |
 | `ticket --llm` | Tell another agent how to use it; `config`, `serve`, `json` and `files` give longer pages. |
 
