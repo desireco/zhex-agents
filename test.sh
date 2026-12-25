@@ -1,6 +1,6 @@
 #!/bin/sh
 # Everything a change has to pass: the format, every test file and the examples
-# in the comments. JOBS test files run at a time, by default
+# in the comments. JOBS of them run at a time, by default
 # half as many as the machine has processors, and at least 4. ZHEX names the
 # zhex to use. The end of the log gives the number of tests.
 set -u
@@ -18,14 +18,25 @@ half=$(($(nproc) / 2))
 
 "$ZHEX" fmt --check . || failed=1
 
-ls ./*.test.zhex | xargs -P "${JOBS:-$half}" -I{} sh -c '
-    if "$ZHEX" test "$1" > "$2/$1.log" 2>&1; then
-        echo "ok    $1: $(tail -n 1 "$2/$1.log")"
+# A file with many tests would hold up all others at the end, so each of its
+# tests is a run of its own. A name that begins another one runs that as well.
+for file in ./*.test.zhex; do
+    names=$(sed -n 's/^word \(test-[a-z0-9-]*\)(.*/\1/p' "$file")
+    if [ "$(echo "$names" | wc -l)" -gt 30 ]; then
+        for name in $names; do echo "$file $name"; done
     else
-        echo "FAIL  $1"
-        cat "$2/$1.log"
+        echo "$file"
+    fi
+done > "$logs/runs"
+xargs -P "${JOBS:-$half}" -L 1 sh -c '
+    log="$0/$1.$2.log"
+    if "$ZHEX" test "$1" ${2:+-k "$2"} > "$log" 2>&1; then
+        echo "ok    $1${2:+ $2}: $(tail -n 1 "$log")"
+    else
+        echo "FAIL  $1${2:+ $2}"
+        cat "$log"
         exit 1
-    fi' sh {} "$logs" || failed=1
+    fi' "$logs" < "$logs/runs" || failed=1
 
 for module in ./*.zhex; do
     case $module in *.test.zhex) continue ;; esac
@@ -75,5 +86,5 @@ for command in $commands; do
     fi
 done
 
-echo "$(cat "$logs"/*.log | grep -c '^PASS') tests passed in $(ls ./*.test.zhex | wc -l) files"
+echo "$(cat "$logs"/*.log | grep '^PASS' | sort -u | wc -l) tests passed in $(ls ./*.test.zhex | wc -l) files"
 exit $failed
