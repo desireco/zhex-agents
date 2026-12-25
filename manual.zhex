@@ -13,7 +13,7 @@ word commands() -> List<guide.Command>
         guide.Command("show", "show <ticket> [--diff]", "ticket show 12 --diff", "Prints branch, worktree, checks, files, round, findings and git commands; --diff the whole change too."),
         guide.Command("try", "try <ticket>", "ticket try 12", "Gives a built ticket to the trier named in the project file; show lists its findings and change --findings sends them to the builder."),
         guide.Command("tell", "tell [project] <ticket or file>", "ticket tell app 12", "Adds a ticket by number or Markdown file; a run in progress takes it up."),
-        guide.Command("run", "run [project]", "ticket run", "Works every project with work and ends when nothing is left to do; with a board it takes cards, one at a time."),
+        guide.Command("run", "run [project]", "ticket run", "Works every project with work and ends when nothing is left to do; the builders field sets how many tickets build at once."),
         guide.Command("approve", "approve <ticket>", "ticket approve 12", "Says the commit on the branch is good; checks it first when you made it yourself; the owner only."),
         guide.Command("land", "land <ticket>", "ticket land 12", "Takes an approved ticket to the base branch; the owner only."),
         guide.Command("change", "change <ticket> <words> | --file <path> | --new-instructions [<words>]", "ticket change 12 \"missing case\"", "Sends words or a file back to the builder, or takes new project instructions."),
@@ -31,7 +31,6 @@ word environment() -> List<guide.Field>
     [
         guide.Field("HOME", "none", "Holds ~/.zhex-agents/projects and default homes.", "owner", "/home/you", "environment"),
         guide.Field("PROJECT", "project.md", "Project file to use and turn named projects off.", "owner", "/work/app/project.md", "environment"),
-        guide.Field("TICKET_WORKER", "none", "Command that works on a second ticket at once, such as zhex run ticket.zhex.", "owner", "zhex run ticket.zhex", "environment"),
         guide.Field("ZHEX_GH", "gh", "Program that reads GitHub issues and boards.", "owner", "/work/bin/gh", "environment"),
         guide.Field("ZHEX_USAGE_DIR", "~/.zhex-agents", "Folder for usage.jsonl written by jobs.", "owner", "/work/usage", "environment"),
         guide.Field("OPENROUTER_API_KEY", "none", "Key for a zhex builder, read from the environment or .env.", "owner", "set in .env", "environment")

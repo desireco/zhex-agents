@@ -8,6 +8,7 @@ use board
 use building
 use choose
 use clean
+use crew
 use executor
 use guide
 use land
@@ -92,7 +93,26 @@ word _notes(p: project.Project, home: String) -> Unit
 
 # The queue is the framework's: it takes in what is told, also during a run.
 word _queue(p: Option<project.Project>, home: String, args: List<String>) -> Unit
-    let definition = match p
+    let many = match p
+        case Option.Some(found)
+            found.builders > 1
+        case Option.None
+            false
+    if not many
+        agent.command(_definition(p) try, home, args) try
+        return
+    let team = crew.new()
+    defer crew.stop(team)
+    let found = match p
+        case Option.Some(one)
+            one
+        case Option.None
+            return
+    # Looking after several is many steps; the tickets have limits of their own.
+    agent.command((_definition(p) try).with(step: crew.step(found, team, _tell(home, _), _, _, _)), home, list.append-all(args, ["--step-limit", "100000"])) try
+
+word _definition(p: Option<project.Project>) -> agent.Agent
+    match p
         case Option.Some(found)
             agent.Agent(
                 name: "ticket",
@@ -101,7 +121,6 @@ word _queue(p: Option<project.Project>, home: String, args: List<String>) -> Uni
                 rest: _rest(_))
         case Option.None
             agent.Agent(name: "ticket", executor: building.nobody(), step: _no-step(_, _, _))
-    agent.command(definition, home, args) try
 
 word _no-step(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
     return err(error.new("ticket", "a ticket is only told here"))

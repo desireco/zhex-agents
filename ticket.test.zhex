@@ -297,19 +297,169 @@ word test-standalone()
     check.equal(file.read(repo + "/new") try, "untracked\n")
     check.false(file.exists(repo + "/cache"))
 
-## With a second worker, each check sees the other build before either can pass.
-word test-parallel()
+## Three workers can take tickets from one run.
+word test-builders-three()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup(root, "done\ndone\ndone\ndone\ndone\ndone\ndone\ndone\ndone\ndone\ndone\ndone\ndone\ndone\ndone", "approve\napprove\napprove\napprove\napprove") try
+    let path = root + "/project.md"
+    file.write(text.replace(file.read(path) try, "\nrounds:", "\nbuilders: 3\nrounds:"), path) try
+    for item in ["21", "22", "23"]
+        _call(root, ["tell", item]) try
+    let vars = map.put(_env(root), "TICKET_PROGRAM", _zhex() + " run " + _sh(["pwd"]) try + "/ticket.zhex")
+    let ran = process.run(list.append(_command(root) try, "run"), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 30000)) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    check.true(text.contains(ran.stdout, ": begins"), ran.stdout)
+    check.equal([item.status for item in _items(root) try], ["done", "done", "done"])
+
+## A freed worker slot takes the next ticket.
+word test-builders-refill()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup(root, "done\ndone\ndone\ndone\ndone\ndone", "approve\napprove\napprove") try
+    let path = root + "/project.md"
+    file.write(text.replace(file.read(path) try, "\nrounds:", "\nbuilders: 2\nrounds:"), path) try
+    for item in ["21", "22", "23"]
+        _call(root, ["tell", item]) try
+    let vars = map.put(_env(root), "TICKET_PROGRAM", _zhex() + " run " + _sh(["pwd"]) try + "/ticket.zhex")
+    let ran = process.run(list.append(_command(root) try, "run"), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 30000)) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    check.equal([item.status for item in _items(root) try], ["done", "done", "done"])
+
+## One worker error is reported after other tickets complete.
+word test-builders-one-fails()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup(root, "done\ndone\ndone\ndone", "approve\napprove\napprove") try
+    let path = root + "/project.md"
+    file.write(text.replace(file.read(path) try, "\nrounds:", "\nbuilders: 3\nrounds:"), path) try
+    let wrapper = root + "/worker"
+    file.write("#!/bin/sh\nif test \"$3\" = 1; then exit 1; fi\nexec " + _zhex() + " run " + _sh(["pwd"]) try + "/ticket.zhex \"$@\"\n", wrapper) try
+    file.set-mode(wrapper, 0o700) try
+    for item in ["21", "22", "23"]
+        _call(root, ["tell", item]) try
+    let vars = map.put(_env(root), "TICKET_PROGRAM", wrapper)
+    let ran = process.run(list.append(_command(root) try, "run"), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 30000)) try
+    check.equal(ran.exit-code, 1, ran.stderr)
+    check.equal([_status-of(root, 1) try, _status-of(root, 2) try, _status-of(root, 3) try], ["next", "done", "done"])
+
+## A ticket told during a run starts when one worker frees a place.
+word test-builders-told-meanwhile()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup(root, "done\ndone\ndone\ndone\ndone\ndone", "approve\napprove\napprove") try
+    let path = root + "/project.md"
+    file.write(text.replace(file.read(path) try, "\nrounds:", "\nbuilders: 2\nrounds:"), path) try
+    let wrapper = root + "/worker"
+    let ticket-program = _zhex() + " run " + _sh(["pwd"]) try + "/ticket.zhex"
+    file.write("#!/bin/sh\necho started > " + root + "/started-$3\nif test \"$3\" = 1 || test \"$3\" = 2; then while test ! -f " + root + "/release-$3; do sleep .02; done; fi\nexec " + ticket-program + " \"$@\"\n", wrapper) try
+    file.set-mode(wrapper, 0o700) try
+    for item in ["21", "22"]
+        _call(root, ["tell", item]) try
+    let vars = map.put(_env(root), "TICKET_PROGRAM", wrapper)
+    let run = proc.spawn(list.append(_command(root) try, "run"), root, true, vars, "inherit") try
+    defer proc.kill(run)
+    test-support.wait-file(root + "/started-1", 5000) try
+    test-support.wait-file(root + "/started-2", 5000) try
+    _call(root, ["tell", "23"]) try
+    file.write("go", root + "/release-1") try
+    test-support.wait-file(root + "/started-3", 5000) try
+    file.write("go", root + "/release-2") try
+    check.equal(proc.wait(run) try, 0)
+    check.equal([item.status for item in _items(root) try], ["done", "done", "done"])
+
+# A project whose tickets the owner reviews, with several builders. Worker n
+# waits for the file go-n before it begins, when hold names it.
+word _setup-crew(root: String, builders: Int, hold: String = "") -> Map<String, String>
+    _setup-me(root, "build\nbuild\nbuild\nbuild") try
+    let path = root + "/project.md"
+    file.write(text.replace(file.read(path) try, "\nrounds:", "\nbuilders: " + builders + "\nrounds:"), path) try
+    let wrapper = root + "/worker"
+    let program = _zhex() + " run " + _sh(["pwd"]) try + "/ticket.zhex"
+    file.write("#!/bin/sh\necho $$ > " + root + "/started-$3\ncase \"" + hold + "\" in *$3*) while test ! -f " + root + "/go-$3; do sleep .02; done;; esac\nexec " + program + " \"$@\"\n", wrapper) try
+    file.set-mode(wrapper, 0o700) try
+    map.put(_env(root), "TICKET_PROGRAM", wrapper)
+
+word _status-of(root: String, id: Int) -> String
+    for item in _items(root) try
+        if item.id == id
+            return item.status
+    "none"
+
+## A built ticket waits for the owner while another one is still being built,
+## and can be approved at once.
+word test-builders-approve-meanwhile()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    let vars = _setup-crew(root, 2, "1") try
+    for item in ["21", "22"]
+        _call(root, ["tell", item]) try
+    let run = proc.spawn(list.append(_command(root) try, "run"), root, true, vars, "inherit") try
+    defer proc.kill(run)
+    test-support.wait-file(root + "/started-1", 10_000) try
+    for i in range(0, 1000)
+        if _status-of(root, 2) try == "waiting"
+            break
+        duration.sleep(duration.from-milliseconds(20)) try
+    check.equal(_status-of(root, 2) try, "waiting")
+    _call(root, ["approve", "22"]) try
+    file.write("go", root + "/go-1") try
+    check.equal(proc.wait(run, 60_000) try, 0)
+    process.run(list.append(_command(root) try, "run"), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 60_000)) try
+    check.equal(_status-of(root, 2) try, "done")
+    check.equal(_status-of(root, 1) try, "waiting")
+
+## Checks of tickets built side by side never run at the same time.
+word test-builders-checks-in-turn()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    let vars = _setup-crew(root, 3) try
+    file.write("- sh " + root + "/alone\n", root + "/project.md", true) try
+    file.write("mkdir " + root + "/busy || exit 1\nsleep .2\nrmdir " + root + "/busy\n", root + "/alone") try
+    for item in ["21", "22", "23"]
+        _call(root, ["tell", item]) try
+    let ran = process.run(list.append(_command(root) try, "run"), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 60_000)) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    check.equal([item.status for item in _items(root) try], ["waiting", "waiting", "waiting"])
+
+## A run that is stopped stops its workers. One that is killed cannot: the
+## next run leaves the ticket of a worker that lives on, and does the others.
+word test-builders-stopped-and-killed()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    let vars = _setup-crew(root, 2, "1") try
+    _call(root, ["tell", "21"]) try
+    let pid = root + "/run.pid"
+    let first = proc.spawn(list.append-all(["sh", "-c", "echo $$ > " + pid + "; exec \"$@\"", "sh"], list.append(_command(root) try, "run")), root, true, vars, "discard") try
+    let worker = test-support.wait-file(root + "/started-1", 10_000) try
+    _sh(["kill", "-TERM", test-support.wait-file(pid, 5000) try]) try
+    let _code = proc.wait(first, 20_000) catch -1
+    check.not-equal((process.run(["kill", "-0", worker]) try).exit-code, 0)
+    # The lock of the ticket stands for a worker that lives on.
+    let held = file.lock(root + "/home/tickets/1/lock") try
+    _call(root, ["tell", "22"]) try
+    file.write("go", root + "/go-1") try
+    let ran = process.run(list.append(_command(root) try, "run"), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 60_000)) try
+    file.unlock(held)
+    check.equal(ran.exit-code, 1)
+    check.true(text.contains(ran.stderr, "another run still works on 21"), ran.stderr)
+    check.equal(_status-of(root, 2) try, "waiting")
+    check.equal(_status-of(root, 1) try, "next")
+    let again = process.run(list.append(_command(root) try, "run"), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 60_000)) try
+    check.equal(again.exit-code, 0, again.stderr)
+    check.equal(_status-of(root, 1) try, "waiting")
+
+## Two builders each see the other's build before either can pass.
+word test-builders-two()
     let root = _sh(["mktemp", "-d"]) try
     defer _clean(root)
     _setup(root, "done\ndone", "approve\napprove") try
     let path = root + "/project.md"
-    let worker = _zhex() + " run " + _sh(["pwd"]) try + "/ticket.zhex"
-    file.write("- sh " + root + "/both\n", path, true) try
-    file.write("touch ready\nfor n in $(seq 50); do test -f ../ticket-21/ready && test -f ../ticket-22/ready && exit 0; sleep .02; done\nexit 1\n", root + "/both") try
+    file.write(text.replace(file.read(path) try, "\nrounds:", "\nbuilders: 2\nrounds:"), path) try
     for item in ["21", "22"]
         _call(root, ["tell", item]) try
-    let vars = map.put(_env(root), "TICKET_WORKER", worker)
-    let ran = process.run(list.append(_command(root) try, "run"), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 8000)) try
+    let vars = map.put(_env(root), "TICKET_PROGRAM", _zhex() + " run " + _sh(["pwd"]) try + "/ticket.zhex")
+    let ran = process.run(list.append(_command(root) try, "run"), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 12000)) try
     check.equal(ran.exit-code, 0, ran.stderr)
     check.equal([item.status for item in _items(root) try], ["done", "done"])
 

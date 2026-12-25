@@ -117,7 +117,7 @@ It works in a copy of the worktree, is refused at every permission, and looks fo
 | --- | --- |
 | `ticket`, `ticket status`, `ticket help` | Show tickets (`--all` includes finished ones), or list the commands. |
 | `ticket add`, `ticket projects` | Copy a checked project file to `~/.zhex-agents/projects/<name>.md`, or list projects. |
-| `ticket tell`, `ticket run` | Hand a ticket number or Markdown file to a project, and work the projects that have work; with a board, `run` takes cards from it one at a time. |
+| `ticket tell`, `ticket run` | Hand a ticket number or Markdown file to a project, and work the projects that have work; `builders` in the project file sets how many tickets build at once (1 to 8). |
 | `ticket show`, `ticket change`, `ticket approve` | Show a ticket, send it back (`--file`, `--findings` or `--new-instructions`), or finish it as done. |
 | `ticket try` | Give a built ticket to the trier named in the project file, before you look at it. |
 | `ticket land` | Take an approved ticket to the base branch; the owner only. |

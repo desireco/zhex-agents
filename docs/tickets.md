@@ -82,6 +82,7 @@ The text of the project file is given to the builder for every ticket. The check
 | builder-max-plan | owner | none | Share of the plan, 1 to 100, at which the builder stops until there is room again. | 80 |
 | builder-timeout | owner | 30 | Minutes allowed for one turn. | 30 |
 | builder-step-limit | owner | 5 | Most turns in one go; at the limit the next run goes on. | 10 |
+| builders | owner | 1 | Most tickets built at once, from 1 to 8. | 3 |
 | reviewer | owner | required | A known agent, zhex, a whole command, or me. | me |
 | reviewer-model | owner | the agent's own | Model for the reviewer; not with reviewer: me. | gpt-6.2-astra |
 | reviewer-thinking | owner | the agent's own | Thinking level for the reviewer; not with reviewer: me. | medium |
@@ -177,7 +178,7 @@ What happens now is `waiting to start`, `preparing`, `building`, `checking`, `in
 
 A turn of the builder may take 30 minutes, or what `builder-timeout` says. When it takes longer, `run` goes on in the same conversation, up to three times in a row; then it stops, and the next `run` goes on. Cost and plan limits hold over all of it.
 
-`TICKET_WORKER` set to `zhex run ticket.zhex` works on two tickets at once. `ticket help` or `ticket -h` lists the commands. An unknown command prints the same list and exits 1.
+With `builders: 3`, up to three tickets build at once. Their checks run one after another. Each worker checks cost and plan limits before its turn, so up to three turns can end after a limit is reached. `ticket help` or `ticket -h` lists the commands. An unknown command prints the same list and exits 1.
 
 A ticket keeps the instructions and checks it began with, saved with it at its first step. When the project file has other ones now, `run` and `show` say so in one line. `ticket change <number> --new-instructions "words"` takes the project's new instructions and checks into the same conversation; the words are sent as feedback. Settings such as the model, limits, rounds and permissions are read from the project file each time.
 

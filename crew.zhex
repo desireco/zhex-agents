@@ -1,0 +1,141 @@
+# Several tickets at a time: each is worked on by a program of its own, and
+# the run hands out the work, looks who has ended and alone writes the queue.
+
+use agent
+use basics
+use board
+use building
+use mail
+use project
+use saved
+
+## One ticket that is worked on, and the program that does it.
+type Worker = record
+    words: String
+    child: Proc
+
+## Who works for a run, and which tickets it has given up, by the item's id.
+## `ask` holds one entry while it is worth asking the board for more.
+type Crew = record
+    running: Map<Int, Worker>
+    failed: Map<Int, String>
+    ask: List<Bool>
+
+## Nobody works yet.
+word new() -> Crew
+    Crew({}, {}, [true])
+
+## Stop everybody, with the agents they started.
+word stop(crew: Crew) -> Unit
+    for worker in crew.running
+        proc.kill(worker.child)
+
+word _ended(home: String, id: Int) -> String
+    saved.folder(home, id) + "/ended"
+
+# A worker is a shell that writes down how its program ended, as a program that
+# still runs cannot be asked. Nothing here is put together as text for it.
+const _script = "end=$1; shift; \"$@\"; echo $? > \"$end.next\" && mv \"$end.next\" \"$end\""
+
+word _start(home: String, crew: Crew, item: agent.Item) -> Unit
+    let folder = saved.folder(home, item.id)
+    file.make-folder-private(folder, true) try
+    file.delete(_ended(home, item.id)) catch
+        pass
+    let program = basics.words(basics.setting("TICKET_PROGRAM", "ticket"))
+    let argv = list.append-all(["sh", "-c", _script, "worker", _ended(home, item.id)], list.append-all(program, ["work", home, int.to-string(item.id)]))
+    let child = proc.spawn(argv, ".", true, {"TICKET_CHECKS_LOCK": home + "/checks.lock"}, "file:" + folder + "/run.log") try
+    crew.running[item.id] = Worker(item.words, child)
+    print(item.words + ": begins")
+
+# The last line a worker wrote says why it failed.
+word _why(home: String, id: Int) -> String
+    let log = text.trim(file.read(saved.folder(home, id) + "/run.log") catch "")
+    if log == ""
+        return "the worker ended without a word"
+    text.split(log, "\n")[-1]
+
+# Take note of those that have ended. True when there was one.
+word _collect(home: String, crew: Crew) -> Bool
+    var some = false
+    for id in map.keys(crew.running)
+        if not file.exists(_ended(home, id))
+            continue
+        match crew.running[id]
+            case Option.Some(worker)
+                let _status = proc.wait(worker.child) catch -1
+                map.remove(crew.running, id)
+                if text.trim(file.read(_ended(home, id)) try) == "0"
+                    let at = saved.progress(saved.folder(home, id)) try
+                    print(worker.words + ": " + at.phase)
+                else
+                    crew.failed[id] = _why(home, id)
+                    print(worker.words + ": failed: " + _why(home, id))
+            case Option.None
+                pass
+        some = true
+    some
+
+# True when nothing is left to do for a ticket until somebody answers it.
+word _settled(home: String, item: agent.Item) -> Bool
+    let ticket = saved.folder(home, item.id)
+    if not saved.begun(ticket)
+        return false
+    let at = saved.progress(ticket) try
+    at.phase == "done" or at.phase == "blocked" or (at.phase == "waiting" and not building.answered(ticket, at))
+
+word _idle(crew: Crew, item: agent.Item) -> Bool
+    item.status == "next" and not map.contains(crew.running, item.id) and not map.contains(crew.failed, item.id)
+
+# Give work to everybody who has none.
+word _hand-out(p: project.Project, home: String, state: agent.State, crew: Crew, tell: (String) -> Result<Unit, Error>) -> Unit
+    for item in state.items
+        if map.length(crew.running) >= p.builders
+            return
+        if _idle(crew, item) and not _settled(home, item) try
+            _start(home, crew, item) catch problem
+                crew.failed[item.id] = error.message(problem)
+    if list.length(crew.ask) > 0 and map.length(crew.running) < p.builders
+        # What is taken comes back as mail; without any, ask when one has ended.
+        if not board.take(p, home, tell) try
+            list.remove-at(crew.ask, 0)
+
+# Put the first item the queue can be told about before all others. False when
+# there is none.
+word _to-front(home: String, state: agent.State, crew: Crew) -> Bool
+    for at in range(0, list.length(state.items))
+        let item = state.items[at]
+        if _idle(crew, item) and _settled(home, item) try
+            list.remove-at(state.items, at)
+            list.insert(state.items, 0, item)
+            return true
+    false
+
+## One step of the queue: it returns when a ticket can be written down as
+## waiting, blocked or done, whichever it is, or when something new was told.
+## A ticket that failed is left where it is, and is an error only when all the
+## others have come as far as they can.
+word step(p: project.Project, crew: Crew, tell: (String) -> Result<Unit, Error>, context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+    let home = context.home
+    while true
+        if _collect(home, crew) try and list.length(crew.ask) == 0
+            list.append(crew.ask, true)
+        if _idle(crew, item) and _settled(home, item) try
+            return ok(building.step(p, context, state, item) try)
+        if _to-front(home, state, crew) try
+            return ok(agent.next(state, "working"))
+        _hand-out(p, home, state, crew, tell) try
+        if list.length(mail.waiting(home) try) > 0
+            return ok(agent.next(state, "working"))
+        if map.length(crew.running) == 0
+            let given-up = [other.words + ": " + _reason(crew, other.id) for other in state.items if map.contains(crew.failed, other.id)]
+            if list.length(given-up) > 0
+                return err(error.new("worker", text.join(given-up, "\n")))
+        duration.sleep(duration.from-milliseconds(200)) try
+
+word _reason(crew: Crew, id: Int) -> String
+    match crew.failed[id]
+        case Option.Some(why)
+            why
+        case Option.None
+            ""

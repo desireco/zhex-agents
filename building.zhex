@@ -459,28 +459,14 @@ word _over(home: String, item: agent.Item) -> Bool
 word _one(p: project.Project, context: agent.Context, state: agent.State, item: agent.Item) -> agent.Step
     let home = saved.folder(context.home, item.id)
     file.make-folder-private(home, true) try
-    let lock = file.lock(home + "/lock") try
+    let lock = file.lock(home + "/lock", false, false) catch problem
+        return err(error.new("worker", "another run still works on " + item.words))
     defer file.unlock(lock)
     _step(p, context, state, item) try
 
-## One step of the ticket agent: a ticket as far as it goes. With TICKET_WORKER
-## a second one is worked on meanwhile.
+## One step of the ticket agent: a ticket as far as it goes.
 word step(p: project.Project, context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
-    let worker = basics.words(basics.setting("TICKET_WORKER"))
-    let pending = [other for other in state.items if other.status == "next"]
-    if list.length(worker) == 0 or context.remaining < 2 or list.length(pending) < 2 or _over(context.home, item) try
-        return ok(_one(p, context, state, item) try)
-    let next = pending[1]
-    if next.words == item.words
-        return ok(_one(p, context, state, item) try)
-    let argv = list.append-all(worker, ["work", context.home, int.to-string(next.id)])
-    let vars: Map<String, String> = {}
-    let child = proc.spawn(argv, ".", true, vars, "inherit") try
-    defer proc.kill(child)
-    let first = _one(p, context, state, item) try
-    if proc.wait(child) try != 0
-        return err(error.new("worker", "ticket worker failed for item " + next.id))
-    ok(first)
+    ok(_one(p, context, state, item) try)
 
 ## Work on one ticket beside a run.
 word worker(p: project.Project, context: agent.Context, id: Int) -> Unit

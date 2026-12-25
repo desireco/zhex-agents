@@ -11,6 +11,7 @@ word test-defaults()
     check.equal(p.rounds, 3)
     check.equal(p.builder-timeout, 30)
     check.equal(p.builder-step-limit, 5)
+    check.equal(p.builders, 1)
     check.equal(p.checks, ["true"])
     check.true(text.contains(p.instructions, "Keep this too."))
     check.false(text.contains(p.instructions, "- true"))
@@ -25,6 +26,12 @@ word test-invalid()
         check.fail(field)
     check.equal((project.parse(text.replace(_sample, "builder: codex", "builder: codex\nbuilder-timeout: 12")) try).builder-timeout, 12)
     check.equal((project.parse(text.replace(_sample, "builder: codex", "builder: codex\nbuilder-step-limit: 9")) try).builder-step-limit, 9)
+    check.equal((project.parse(text.replace(_sample, "builder: codex", "builder: codex\nbuilders: 3")) try).builders, 3)
+    for bad in ["0", "9", "x"]
+        project.parse(text.replace(_sample, "builder: codex", "builder: codex\nbuilders: " + bad)) catch problem
+            check.true(text.contains(error.message(problem), "builders"), error.message(problem))
+            continue
+        check.fail("builders: " + bad)
     for bad in ["0", "-1", "many"]
         project.parse(text.replace(_sample, "builder: codex", "builder: codex\nbuilder-step-limit: " + bad)) catch problem
             check.true(text.contains(error.message(problem), "builder-step-limit"), error.message(problem))
