@@ -10,6 +10,7 @@ use harness
 use known
 use remote
 use task
+use usage
 
 ## How a run ended: the task's status, and the reason when it is blocked.
 type Outcome = record
@@ -70,11 +71,12 @@ word _run(path: String, given: Option<executor.Executor>, on-write: (String) -> 
         if verdict.fault != ""
             return _finish(path, Outcome("blocked", verdict.fault), on-write) try
         first = _feedback(job.body, verdict)
+    let track: List<usage.Track> = [usage.start(job)]
     let who = match given
         case Option.Some(value)
             value
         case Option.None
-            _named-agent(job) try
+            _named-agent(job, track) try
     if not who.edits-files
         return err(_cannot-edit(who))
     let talk = executor.open(who, job.session, folder) catch problem
@@ -93,7 +95,7 @@ word _run(path: String, given: Option<executor.Executor>, on-write: (String) -> 
         changes = map.put(changes, "session", talk.session)
     if list.length(map.keys(changes)) > 0
         _claim(path, job.status, changes, on-write) try
-    _steps(path, job, folder, talk, conditions, first, on-write) try
+    _steps(path, job, folder, talk, track, conditions, first, on-write) try
 
 word _setting-refused(problem: Error) -> Bool
     list.contains(["model-unknown", "thinking-unknown", "mode-unknown", "not-offered", "acp-invalid-option"], error.code(problem))
@@ -101,7 +103,7 @@ word _setting-refused(problem: Error) -> Bool
 word _cannot-edit(who: executor.Executor) -> Error
     error.new("cannot-edit", "the executor \"" + who.name + "\" cannot edit files; a task needs an executor that edits files")
 
-word _steps(path: String, job: task.Task, folder: String, talk: executor.Talk, conditions: List<String>, first: String, on-write: (String) -> Unit) -> Outcome
+word _steps(path: String, job: task.Task, folder: String, talk: executor.Talk, track: List<usage.Track>, conditions: List<String>, first: String, on-write: (String) -> Unit) -> Outcome
     if job.permissions == "refuse" and not known.asks(job.agent)
         console.err("note: " + job.agent + " was not seen to ask for permission, so do not count on refuse")
     let kind = answer-kind(job.permissions)
@@ -109,7 +111,7 @@ word _steps(path: String, job: task.Task, folder: String, talk: executor.Talk, c
     var words = first
     var failed = ""
     for step in range(1, job.step-limit + 1)
-        let done = _step(path, talk, reply-to, words + "\n\n" + _report, job.attempts + step, on-write) try
+        let done = _step(path, job, talk, track, reply-to, words + "\n\n" + _report, job.attempts + step, on-write) try
         if done.said.status == "blocked"
             return _finish(path, done.said, on-write) try
         words = _go-on
@@ -153,12 +155,13 @@ word _check-rules(job: task.Task) -> checks.Rules
         writable: task.check-writable-folders(job.check-writable) try,
         network: job.check-network != "off")
 
-word _named-agent(job: task.Task) -> executor.Executor
+word _named-agent(job: task.Task, track: List<usage.Track>) -> executor.Executor
+    let events = usage.on-event(track, _)
     if job.agent == "zhex"
-        return _zhex-agent(job)
-    known.agent(job.agent, known.Choice(timeout-ms: job.timeout-ms, model: job.model, thinking: job.thinking)) try
+        return _zhex-agent(job, events)
+    known.agent(job.agent, known.Choice(timeout-ms: job.timeout-ms, model: job.model, thinking: job.thinking, events: events, stop: usage.stop-reason(track, _))) try
 
-word _zhex-agent(job: task.Task) -> executor.Executor
+word _zhex-agent(job: task.Task, events: (executor.Event) -> Unit) -> executor.Executor
     let setup = endpoint.Setup(
         name: "zhex",
         address: "https://openrouter.ai/api/v1",
@@ -167,10 +170,13 @@ word _zhex-agent(job: task.Task) -> executor.Executor
         folder: "",
         timeout-ms: job.timeout-ms,
         thinking: job.thinking)
-    let limit = harness.cost(job.max-cost)
+    let limit = if job.max-cost == ""
+        0
+    else
+        harness.cost(job.max-cost)
     # The cost is the limit here: tokens and turns cost very different amounts
     # from one model to another.
-    harness.new(setup, harness.Settings(confine: job.confine != "off", turns: 1000, run-tokens: 0, max-cost: limit))
+    harness.new(setup, harness.Settings(confine: job.confine != "off", turns: 1000, run-tokens: 0, max-cost: limit, events: events))
 
 # What the agent is told after a failed check.
 word _feedback(body: String, verdict: checks.Verdict) -> String
@@ -192,17 +198,42 @@ word answer-kind(setting: String) -> String
 
 # One turn, written to the file after it ends. The task stays in building:
 # the caller decides what the agent's report means.
-word _step(path: String, talk: executor.Talk, reply-to: (executor.Question) -> String, words: String, attempt: Int, on-write: (String) -> Unit) -> _Step
+word _step(path: String, job: task.Task, talk: executor.Talk, track: List<usage.Track>, reply-to: (executor.Question) -> String, words: String, attempt: Int, on-write: (String) -> Unit) -> _Step
+    usage.begin(track)
+    let early = usage.before-turn(track)
+    if early != ""
+        return err(error.new("limit-reached", early))
     let reply = executor.say(talk, words, reply-to) catch problem
+        # The turn began, so it counts in the usage file even when it ended
+        # badly.
+        usage.log(job, track)
+        if track[0].turn.saw-cost or track[0].turn.saw-plan
+            let changes = usage.changes(track)
+            _write(path, changes, on-write) catch write-problem
+                console.err("note: " + error.message(write-problem))
         if error.code(problem) == "permission-refused"
             return _Step(Outcome("blocked", error.message(problem)))
         return err(problem)
+    usage.after-reply(track, reply)
+    if track[0].turn.over != ""
+        let changes = usage.changes(track)
+        _write(path, changes, on-write) try
+        usage.log(job, track)
+        return err(error.new("limit-reached", track[0].turn.over))
     let tail = text.slice(reply.words, text.length(reply.words) - _reply-limit)
     let said = report(reply.words)
-    let changes = {"attempts": int.to-string(attempt), "reply": task.quoted(tail) try}
+    var changes = usage.changes(track)
+    map.put(changes, "attempts", int.to-string(attempt))
+    map.put(changes, "reply", task.quoted(tail) try)
     if said.status == "review"
         map.put(changes, "checks", _checking)
     _write(path, changes, on-write) try
+    usage.log(job, track)
+    let t = track[0]
+    if t.limits.max-cost > 0 and not t.session.have-cost
+        return err(error.new("limit-unknown", "the agent reported no cost by the end of its first turn"))
+    if t.limits.max-plan > 0 and not t.session.have-plan
+        return err(error.new("limit-unknown", "the agent reported no plan by the end of its first turn"))
     _Step(said)
 
 word _finish(path: String, outcome: Outcome, on-write: (String) -> Unit) -> Outcome

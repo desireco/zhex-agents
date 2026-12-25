@@ -5,6 +5,32 @@ use scripted
 use std/process
 use task
 
+word usage-dir() -> String
+    "/tmp/opencode/zhex-usage-job-test"
+
+word use-usage(root: String) -> Unit
+    match env.get("ZHEX_USAGE_DIR")
+        case Option.Some(value)
+            if value != ""
+                return
+        case Option.None
+            pass
+    file.write("ZHEX_USAGE_DIR=" + usage-dir() + "\n", root + "/usage.env") catch problem
+        console.err(error.message(problem))
+    env.load(root + "/usage.env") catch problem
+        console.err(error.message(problem))
+
+word clean-usage() -> Unit
+    file.delete-tree(usage-dir()) catch problem
+        pass
+    match env.get("ZHEX_USAGE_DIR")
+        case Option.Some(value)
+            if value != ""
+                file.delete-tree(value) catch problem
+                    pass
+        case Option.None
+            pass
+
 word _zhex() -> String
     match env.get("ZHEX")
         case Option.Some(path)
@@ -16,7 +42,10 @@ word _sh(argv: List<String>, folder: String = ".") -> String
     let ran = process.run(argv, process.ProcessOptions(workdir: folder)) try
     if ran.exit-code != 0
         return err(error.new("setup", ran.stderr))
-    text.trim(ran.stdout)
+    let out = text.trim(ran.stdout)
+    if list.length(argv) > 0 and argv[0] == "mktemp"
+        use-usage(out)
+    out
 
 word _worker() -> String
     _zhex() + " run " + _sh(["pwd"]) try + "/testdata/scripted-agent.zhex"
@@ -24,6 +53,7 @@ word _worker() -> String
 word _clean(root: String) -> Unit
     file.delete-tree(root) catch problem
         console.err(error.message(problem))
+    clean-usage()
 
 word _trees(root: String, names: List<String>) -> Unit
     _sh(["git", "init", "-q", "main"], root) try

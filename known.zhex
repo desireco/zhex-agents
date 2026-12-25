@@ -58,14 +58,19 @@ word command(agent: String) -> List<String>
 word asks(agent: String) -> Bool
     agent != "pi"
 
+word _never-stop(event: executor.Event) -> String
+    ""
+
 ## Choices for a known agent: the turn's time limit, the model and thinking
-## level it should use, and a word that receives its events. Empty model and
-## thinking let the agent's harness decide.
+## level it should use, a word that receives its events, and a word that looks
+## at each usage report and says why to stop or "". Empty model and thinking
+## let the agent's harness decide.
 type Choice = record
     timeout-ms: Int = 1_800_000
     model: String = ""
     thinking: String = ""
     events: (executor.Event) -> Unit = executor.ignore(_)
+    stop: (executor.Event) -> String = _never-stop(_)
 
 ## An executor for a known agent, or for the whole command that starts one.
 ## Without a choice it uses the agent's own model and thinking level.
@@ -74,7 +79,7 @@ type Choice = record
 word agent(name: String, options: Choice = Choice()) -> executor.Executor
     if name == "zhex"
         return _zhex(options) try
-    live.new(name, command(name) try, options.timeout-ms, options.model, options.thinking, options.events, _mode(name))
+    live.new(name, command(name) try, options.timeout-ms, options.model, options.thinking, options.events, _mode(name), options.stop)
 
 word _zhex(options: Choice) -> executor.Executor
     if options.model == ""

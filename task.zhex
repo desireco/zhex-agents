@@ -29,6 +29,10 @@ type Task = record
     permissions: String
     confine: String
     max-cost: String
+    max-plan: String
+    cost: String
+    plan: String
+    session-cost: String
     timeout-ms: Int
     check-timeout-ms: Int
     check-confine: String
@@ -48,7 +52,7 @@ type Parts = record
     body: String
 
 word _known() -> List<String>
-    ["id", "title", "status", "priority", "agent", "model", "thinking", "workdir", "machine", "permissions", "confine", "max-cost", "timeout-ms", "check-timeout-ms", "check-confine", "check-writable", "check-network", "step-limit", "session", "attempts", "reason", "reply", "checks"]
+    ["id", "title", "status", "priority", "agent", "model", "thinking", "workdir", "machine", "permissions", "confine", "max-cost", "max-plan", "cost", "plan", "session-cost", "timeout-ms", "check-timeout-ms", "check-confine", "check-writable", "check-network", "step-limit", "session", "attempts", "reason", "reply", "checks"]
 
 word _invalid(message: String) -> Error
     error.new("task-invalid", message)
@@ -59,6 +63,10 @@ word parse(contents: String) -> Task
     let fields = parts.fields
     let agent = _get(fields, "agent", default-agent)
     let confine = _get(fields, "confine", "on")
+    let default-cost = if agent == "zhex"
+        "1.00"
+    else
+        ""
     let task = Task(
         status: _get(fields, "status", ""),
         priority: _priority(fields) try,
@@ -69,7 +77,11 @@ word parse(contents: String) -> Task
         machine: _get(fields, "machine", ""),
         permissions: _get(fields, "permissions", default-permissions),
         confine: confine,
-        max-cost: _get(fields, "max-cost", "1.00"),
+        max-cost: _get(fields, "max-cost", default-cost),
+        max-plan: _get(fields, "max-plan", ""),
+        cost: _get(fields, "cost", "not reported"),
+        plan: _get(fields, "plan", "not reported"),
+        session-cost: _get(fields, "session-cost", ""),
         timeout-ms: _number(fields, "timeout-ms", 1_800_000, 1) try,
         check-timeout-ms: _number(fields, "check-timeout-ms", 1_800_000, 1) try,
         check-confine: _check-confine(fields, agent, confine),
@@ -103,14 +115,18 @@ word check-ready(task: Task) -> Result<Unit, Error>
             return err(_invalid("agent zhex needs a model"))
         if task.thinking != "" and not list.contains(["low", "medium", "high"], task.thinking)
             return err(_invalid("thinking for agent zhex must be low, medium or high, found \"" + task.thinking + "\""))
-        if harness.cost(task.max-cost) <= 0
-            return err(_invalid("max-cost must be dollars above 0, such as 0.50, found \"" + task.max-cost + "\""))
     else
         known.command(task.agent) try
         if task.confine != "on"
             return err(_invalid("confine is only for agent zhex"))
-        if task.max-cost != "1.00"
-            return err(_invalid("max-cost is only for agent zhex"))
+    if task.max-cost != "" and harness.cost(task.max-cost) <= 0
+        return err(_invalid("max-cost must be dollars above 0, such as 0.50, found \"" + task.max-cost + "\""))
+    if task.max-plan != ""
+        let percent = text.to-int(task.max-plan) catch 0
+        if percent < 1 or percent > 100
+            return err(_invalid("max-plan must be a whole percentage from 1 to 100, found \"" + task.max-plan + "\""))
+        if task.agent == "codex"
+            return err(_invalid("max-plan is not available for codex: std/acp cannot send quota/status"))
     if task.permissions != "refuse" and task.permissions != "allow-once"
         return err(_invalid("permissions must be refuse or allow-once, found \"" + task.permissions + "\""))
     ok()

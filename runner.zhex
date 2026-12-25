@@ -7,6 +7,7 @@ use doctor
 use install
 use loop
 use remote
+use usage
 
 word _far-run(path: String, on-write: (String) -> Unit) -> remote.Ended
     let outcome = loop.run-watch(path, on-write) catch problem
@@ -30,6 +31,10 @@ word main()
         return
     if first == "remote-log"
         remote.log-main() catch problem
+            console.fail(error.code(problem) + ": " + error.message(problem))
+        return
+    if first == "usage"
+        usage.report() catch problem
             console.fail(error.code(problem) + ": " + error.message(problem))
         return
     if first == "doctor"

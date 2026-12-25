@@ -20,6 +20,21 @@ word sh(argv: List<String>, folder: String) -> String
         return err(error.new("setup", argv[0] + " failed: " + result.stderr))
     text.trim(result.stdout)
 
+word usage-dir() -> String
+    "/tmp/opencode/zhex-usage-loop-test"
+
+word use-usage(root: String) -> Unit
+    match env.get("ZHEX_USAGE_DIR")
+        case Option.Some(value)
+            if value != ""
+                return
+        case Option.None
+            pass
+    file.write("ZHEX_USAGE_DIR=" + usage-dir() + "\n", root + "/usage.env") catch problem
+        console.err(error.message(problem))
+    env.load(root + "/usage.env") catch problem
+        console.err(error.message(problem))
+
 # A new folder holding a repository in main/ and a linked worktree in work/.
 word scratch() -> String
     let root = sh(["mktemp", "-d"], ".") try
@@ -27,11 +42,21 @@ word scratch() -> String
     sh(["git", "init", "-q"], root + "/main") try
     sh(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "start"], root + "/main") try
     sh(["git", "worktree", "add", "-q", "../work"], root + "/main") try
+    use-usage(root)
     root
 
 word clean(root: String) -> Unit
     file.delete-tree(root) catch problem
         console.err(error.message(problem))
+    file.delete-tree(usage-dir()) catch problem
+        pass
+    match env.get("ZHEX_USAGE_DIR")
+        case Option.Some(value)
+            if value != ""
+                file.delete-tree(value) catch problem
+                    pass
+        case Option.None
+            pass
 
 # Write a task whose agent follows script, and return the path of its file.
 word given(root: String, script: String, more: String = "", status: String = "next", ends: String = "\n## Done when\n\n- true\n") -> String
@@ -376,7 +401,7 @@ word _writer(root: String, script: String) -> executor.Executor
 
 word _check-task(root: String, extra: String) -> String
     let path = root + "/task.md"
-    let contents = "---\ntitle: Check confinement\nstatus: next\nagent: zhex\nmodel: test-model\nworkdir: " + root + "/work\nstep-limit: 1\n" + extra + "---\n\nDo it.\n\n## Done when\n\n- sh check.sh\n"
+    let contents = "---\ntitle: Check confinement\nstatus: next\nagent: opencode\nworkdir: " + root + "/work\ncheck-confine: on\nstep-limit: 1\n" + extra + "---\n\nDo it.\n\n## Done when\n\n- sh check.sh\n"
     file.write(contents, path) try
     path
 
@@ -416,7 +441,7 @@ word test-check-writable-folder-is-writable()
 word test-confined-check-needs-bwrap-before-claim()
     let root = _tree() try
     defer clean(root)
-    let path = _check-task(root, "check-confine: on\n") try
+    let path = _check-task(root, "") try
     file.make-folder(root + "/bin") try
     let linked = process.run(["ln", "-s", "/bin/bash", root + "/bin/bash"], process.ProcessOptions()) try
     check.equal(linked.exit-code, 0, linked.stderr)
@@ -446,3 +471,162 @@ word test-served-editor()
     check.equal((loop.run(path) try).status, "review")
     check.equal(field(path, "session") try, id)
     check.equal(file.read(root + "/work/taken") try, "xxx")
+
+word test-cost-under-the-limit()
+    let root = scratch() try
+    defer clean(root)
+    let path = given(root, "usage cost=0.25;say=done", "max-cost: 1.00\n") try
+    check.equal((loop.run(path) try).status, "review")
+    check.equal(field(path, "cost") try, "0.250000000")
+    check.equal(field(path, "plan") try, "not reported")
+
+word test-cost-over-the-limit-during-a-turn()
+    let root = scratch() try
+    defer clean(root)
+    let path = given(root, "usage cost=0.75;ask", "max-cost: 0.50\n") try
+    check.equal(code-of(path), "limit-reached")
+    check.equal(field(path, "status") try, "building")
+    check.equal(field(path, "session") try, "scripted-1")
+    check.equal(field(path, "attempts") try, "(missing)")
+    check.equal(field(path, "cost") try, "0.750000000")
+
+word test-higher-limit-goes-on()
+    let root = scratch() try
+    defer clean(root)
+    let path = given(root, "usage cost=0.75;ask, usage cost=0.90;say=done", "max-cost: 0.50\n") try
+    check.equal(code-of(path), "limit-reached")
+    file.write(text.replace(file.read(path) try, "max-cost: 0.50", "max-cost: 1.00"), path) try
+    check.equal((loop.run(path) try).status, "review")
+    check.equal(field(path, "cost") try, "0.900000000")
+    check.equal(field(path, "session") try, "scripted-1")
+
+word test-both-limits()
+    let root = scratch() try
+    defer clean(root)
+    let plan-path = given(root, "usage cost=0.10;5h=85;7d=10;ask", "max-cost: 1.00\nmax-plan: 80\n") try
+    check.equal(code-of(plan-path), "limit-reached")
+    check.equal(field(plan-path, "cost") try, "0.100000000")
+    check.equal(field(plan-path, "plan") try, "5h 85%, 7d 10%")
+    let second = scratch() try
+    defer clean(second)
+    let cost-path = given(second, "usage cost=0.75;5h=5;7d=10;ask", "max-cost: 0.50\nmax-plan: 80\n") try
+    check.equal(code-of(cost-path), "limit-reached")
+    check.equal(field(cost-path, "cost") try, "0.750000000")
+    check.equal(field(cost-path, "plan") try, "5h 5%, 7d 10%")
+
+word test-plan-over-the-limit()
+    let root = scratch() try
+    defer clean(root)
+    let path = given(root, "usage cost=0.10;5h=5;7d=81;ask", "max-plan: 80\n") try
+    check.equal(code-of(path), "limit-reached")
+    check.equal(field(path, "plan") try, "5h 5%, 7d 81%")
+
+## A limit cancels the turn at once, before the agent finishes its work.
+word test-a-limit-stops-the-turn()
+    let root = scratch() try
+    defer clean(root)
+    let path = given(root, "linger", "max-cost: 0.50\n") try
+    let ran = process.run([zhex(), "run", "runner.zhex", path], process.ProcessOptions(timeout-ms: 30_000)) try
+    check.equal(ran.exit-code, 1, ran.stderr)
+    check.false(ran.timed-out, "the run ended on its own")
+    check.false(file.exists(root + "/work/lingered"), "the cancelled turn did not write its file")
+    check.true(ran.duration-ms < 4000, "the run took " + ran.duration-ms + " ms; the work takes longer")
+    check.equal(field(path, "status") try, "building")
+    check.equal(field(path, "cost") try, "0.750000000")
+
+## A plan saved by an earlier run does not refuse a new run. Only what this
+## run hears counts.
+word test-a-saved-plan-does-not-refuse()
+    let root = scratch() try
+    defer clean(root)
+    let path = given(root, "usage 5h=10;say=done", "max-plan: 80\nplan: 5h 90%\n") try
+    check.equal((loop.run(path) try).status, "review")
+    check.equal(field(path, "plan") try, "5h 10%")
+
+word test-agent-that-reports-nothing()
+    let root = scratch() try
+    defer clean(root)
+    let cost-path = given(root, "done", "max-cost: 0.50\n") try
+    check.equal(code-of(cost-path), "limit-unknown")
+    check.equal(field(cost-path, "status") try, "building")
+    check.equal(field(cost-path, "session") try, "scripted-1")
+    check.equal(field(cost-path, "attempts") try, "1")
+    check.equal(field(cost-path, "cost") try, "not reported")
+    check.equal(field(cost-path, "plan") try, "not reported")
+    let second = scratch() try
+    defer clean(second)
+    let plan-path = given(second, "usage cost=0.10;say=done", "max-plan: 80\n") try
+    check.equal(code-of(plan-path), "limit-unknown")
+    check.equal(field(plan-path, "status") try, "building")
+    check.equal(field(plan-path, "session") try, "scripted-1")
+    check.equal(field(plan-path, "cost") try, "0.100000000")
+    check.equal(field(plan-path, "plan") try, "not reported")
+
+word test-session-cost-starts-again-from-zero()
+    let root = scratch() try
+    defer clean(root)
+    let path = given(root, "usage cost=0.20;say=blocked, usage cost=0.05;say=done", "max-cost: 1.00\n") try
+    loop.run(path) try
+    file.write(text.replace(file.read(path) try, "status: blocked", "status: next"), path) try
+    check.equal((loop.run(path) try).status, "review")
+    check.equal(field(path, "cost") try, "0.250000000")
+    check.equal(field(path, "session") try, "scripted-1")
+
+word test-usage-record-and-report()
+    let root = scratch() try
+    defer clean(root)
+    let path = given(root, "usage cost=0.10;5h=5;7d=46;say=working, usage cost=0.30;5h=5;7d=46;say=done", "max-cost: 1.00\nmodel: local/tiny\n") try
+    check.equal((loop.run(path) try).status, "review")
+    let usage-path = usage-dir() + "/usage.jsonl"
+    let raw = file.read(usage-path) try
+    let lines = text.split(text.trim(raw), "\n")
+    check.equal(list.length(lines), 2)
+    let doc = json.parse(lines[0]) try
+    check.equal(json.text(doc, "model") try, "local/tiny")
+    check.equal(json.text(doc, "cost") try, "0.100000000")
+    check.equal(json.text(doc, "plan") try, "5h 5%, 7d 46%")
+    check.true(json.text(doc, "time") try != "", "the line has a time")
+    check.true(json.text(doc, "agent") try != "", "the line has an agent")
+    check.false(text.index-of(raw, root) >= 0, "no path of the project is in the usage file")
+    check.false(text.index-of(raw, "script: usage") >= 0, "no instruction is in the usage file")
+    check.false(text.index-of(raw, "working") >= 0, "no reply is in the usage file")
+    let old = json.encode(Json.Object({
+        "time": Json.Text("2000-01-01T00:00:00Z"),
+        "agent": Json.Text("old-agent"),
+        "model": Json.Text("old-model"),
+        "cost": Json.Text("9.000000000"),
+        "plan": Json.Text("not reported")
+    })) try
+    file.write(old + "\n", usage-path, true) try
+    let ran = process.run([zhex(), "run", "runner.zhex", "usage"], process.ProcessOptions(env: {"ZHEX_USAGE_DIR": usage-dir()})) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    check.true(text.index-of(ran.stdout, "last 24 hours") >= 0, ran.stdout)
+    check.true(text.index-of(ran.stdout, "last 5 hours") >= 0, ran.stdout)
+    check.false(text.index-of(ran.stdout, "today") >= 0, ran.stdout)
+    check.true(text.index-of(ran.stdout, "last 24 hours 2 turns, $0.3000") >= 0, ran.stdout)
+    check.true(text.index-of(ran.stdout, "last 5 hours 2 turns, $0.3000") >= 0, ran.stdout)
+    check.true(text.index-of(ran.stdout, "last plan 5h 5%, 7d 46%") >= 0, ran.stdout)
+    check.false(text.index-of(ran.stdout, "old-agent") >= 0, ran.stdout)
+
+## An agent whose turns gave no cost is listed too, and a turn that timed out
+## counts.
+word test-usage-lists-turns-without-cost()
+    let root = scratch() try
+    defer clean(root)
+    let path = given(root, "done") try
+    check.equal((loop.run(path) try).status, "review")
+    let lines = text.split(text.trim(file.read(usage-dir() + "/usage.jsonl") try), "\n")
+    check.equal(list.length(lines), 1)
+    let doc = json.parse(lines[0]) try
+    check.equal(json.text(doc, "cost") try, "not reported")
+    check.equal(json.text(doc, "plan") try, "not reported")
+    let second = scratch() try
+    defer clean(second)
+    check.equal(code-of(given(second, "silent", "timeout-ms: 1000\n") try), "turn-timeout")
+    let after = text.split(text.trim(file.read(usage-dir() + "/usage.jsonl") try), "\n")
+    check.equal(list.length(after), 2)
+    let ran = process.run([zhex(), "run", "runner.zhex", "usage"], process.ProcessOptions(env: {"ZHEX_USAGE_DIR": usage-dir()})) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    check.true(text.index-of(ran.stdout, "2 turns") >= 0, ran.stdout)
+    check.true(text.index-of(ran.stdout, "cost not reported") >= 0, ran.stdout)
+    check.true(text.index-of(ran.stdout, "plan not reported") >= 0, ran.stdout)

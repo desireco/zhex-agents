@@ -189,7 +189,7 @@ word text-field(value: Json) -> Option<String>
             Option.None
 
 word _runner-fields() -> List<String>
-    ["status", "reason", "reply", "checks", "session", "attempts"]
+    ["status", "reason", "reply", "checks", "session", "attempts", "cost", "plan", "session-cost"]
 
 word _raw-field(contents: String, name: String) -> Option<String>
     let raw = text.split(contents, "\n")

@@ -126,6 +126,113 @@ word owner-edits(old: String, new: String) -> Result<Unit, Error>
     file.write(text.replace(file.read(path) try, old, new), path) try
     ok()
 
+word _trim-zeros(shown: String) -> String
+    var out = shown
+    while text.ends-with(out, "0")
+        out = text.slice(out, 0, text.length(out) - 1)
+    out
+
+word _fraction(percent: String) -> String
+    let shown = text.trim(percent)
+    let dot = text.index-of(shown, ".")
+    let whole = if dot >= 0
+        text.slice(shown, 0, dot)
+    else
+        shown
+    let frac = if dot >= 0
+        text.slice(shown, dot + 1)
+    else
+        ""
+    let digits = whole + frac
+    if digits == ""
+        return "0"
+    let places = text.length(frac) + 2
+    var padded = digits
+    while text.length(padded) <= places
+        padded = "0" + padded
+    let cut = text.length(padded) - places
+    let left = text.slice(padded, 0, cut)
+    let right = _trim-zeros(text.slice(padded, cut))
+    if right == ""
+        left
+    else
+        left + "." + right
+
+word _token(tokens: List<String>, key: String) -> Option<String>
+    for part in tokens
+        if text.starts-with(part, key + "=")
+            return Option.Some(text.slice(part, text.length(key) + 1))
+    Option.None
+
+word _has-token(tokens: List<String>, key: String) -> Bool
+    list.contains(tokens, key)
+
+word _window(percent: String) -> Json
+    Json.Object({
+        "utilization": Json.Number(_fraction(percent)),
+        "resetsAt": Json.Number("1900000000")
+    })
+
+word _usage-order(turn: acp.Turn, tokens: List<String>, fallback: String) -> Unit
+    let used = match _token(tokens, "used")
+        case Option.Some(shown)
+            text.to-int(shown) catch 100
+        case Option.None
+            100
+    var fields: Map<String, Json> = {
+        "sessionUpdate": Json.Text("usage_update"),
+        "used": Json.Number(int.to-string(used))
+    }
+    match _token(tokens, "cost")
+        case Option.Some(amount)
+            if amount != ""
+                map.put(fields, "cost", Json.Object({"amount": Json.Number(amount), "currency": Json.Text("USD")}))
+        case Option.None
+            pass
+    var windows: Map<String, Json> = {}
+    match _token(tokens, "5h")
+        case Option.Some(percent)
+            map.put(windows, "five_hour", _window(percent))
+        case Option.None
+            pass
+    match _token(tokens, "7d")
+        case Option.Some(percent)
+            map.put(windows, "seven_day", _window(percent))
+        case Option.None
+            pass
+    if list.length(map.keys(windows)) > 0
+        let limit = Json.Object({"unifiedWindows": Json.Object(windows)})
+        map.put(fields, "_meta", Json.Object({"_claude/rateLimit": limit}))
+    emit(turn, Json.Object(fields))
+    if _has-token(tokens, "ask")
+        let _answer = ask(turn)
+    let reply = match _token(tokens, "say")
+        case Option.Some(shown)
+            shown
+        case Option.None
+            fallback
+    say(turn, reply)
+
+# Report past a limit, then keep working: text now and then, and a file at
+# the end. A turn the runner cancels is noticed at the next question and
+# leaves the file out.
+word _linger(turn: acp.Turn) -> Unit
+    _usage-order(turn, ["cost=0.75"], "done")
+    for n in range(0, 24)
+        say(turn, "still going ")
+        if ask(turn) == "cancelled"
+            return
+        duration.sleep(duration.from-milliseconds(250)) catch problem
+            console.err(error.message(problem))
+    file.write("x", "lingered") catch problem
+        console.err(error.message(problem))
+
+word _usage-tokens(order: String, prefix: String, first-key: String) -> List<String>
+    let raw = text.split(text.slice(order, text.length(prefix)), ";")
+    if list.length(raw) > 0 and text.index-of(raw[0], "=") < 0
+        raw[0] = first-key + "=" + raw[0]
+    raw
+
 word on-prompt(turn: acp.Turn, params: Json) -> acp.Reply
     let words = prompt-text(params) catch ""
     match env.get("TICKET_SCRIPT")
@@ -159,6 +266,8 @@ word on-prompt(turn: acp.Turn, params: Json) -> acp.Reply
             say(turn, "still going ")
             duration.sleep(duration.from-milliseconds(50)) catch problem
                 console.err(error.message(problem))
+    elif order == "linger"
+        _linger(turn)
     elif order == "silent"
         while true
             let line = read-line("") catch
@@ -196,6 +305,12 @@ word on-prompt(turn: acp.Turn, params: Json) -> acp.Reply
         owner-edits("status: building", "status: ready") catch problem
             console.err(error.message(problem))
         say(turn, "done")
+    elif text.starts-with(order, "usage ")
+        _usage-order(turn, text.split(text.slice(order, 6), ";"), "done")
+    elif text.starts-with(order, "cost ")
+        _usage-order(turn, _usage-tokens(order, "cost ", "cost"), "done")
+    elif text.starts-with(order, "plan ")
+        _usage-order(turn, _usage-tokens(order, "plan ", "5h"), "done")
     else
         say(turn, order)
     acp.Reply.Ok(acp.prompt-result("end_turn"))

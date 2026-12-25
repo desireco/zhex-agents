@@ -226,7 +226,7 @@ word _over-limit(settings: Settings, meter: _Meter) -> String
     if settings.run-tokens > 0 and meter.tokens >= settings.run-tokens
         return "token limit " + settings.run-tokens
     if settings.max-cost > 0 and meter.cost >= settings.max-cost
-        return "cost limit " + settings.max-cost
+        return "cost limit " + format-cost(settings.max-cost)
     ""
 
 word _elapsed(started: Instant) -> Int
@@ -337,13 +337,13 @@ word _say(setup: endpoint.Setup, settings: Settings, home: String, work: String,
         if list.length(reply.tool-calls) == 0
             meter = _Meter(turn: meter.turn, tokens: meter.tokens, cost: meter.cost, elapsed-ms: base-ms + _elapsed(started))
             let finished = _finish-answer(home, state, reply, meter) try
-            events(executor.Event.Usage(reply.tokens, meter.tokens, _format-cost(meter.cost), meter.elapsed-ms))
+            events(executor.Event.Usage(reply.tokens, meter.tokens, format-cost(meter.cost), meter.elapsed-ms))
             return ok(finished)
         let results = _results(reply.tool-calls, setup, settings, home, work, meter.turn) try
         list.append-all(state.messages, results)
         state = _after-tools(home, transcript, state.raw, state.messages, results, state.edited)
         meter = _Meter(turn: meter.turn, tokens: meter.tokens, cost: meter.cost, elapsed-ms: base-ms + _elapsed(started))
-        events(executor.Event.Usage(reply.tokens, meter.tokens, _format-cost(meter.cost), meter.elapsed-ms))
+        events(executor.Event.Usage(reply.tokens, meter.tokens, format-cost(meter.cost), meter.elapsed-ms))
         state = _saved-turn(home, transcript, state, meter, reply.tokens) try
     return err(error.new("harness", "unreachable"))
 
@@ -574,7 +574,11 @@ word _parse-cost(raw: String) -> Int
     let divisor = _pow10(places)
     sign * ((value + divisor / 2) / divisor)
 
-word _format-cost(cost: Int) -> String
+## Whole billionths of a dollar as a decimal number of dollars, such as
+## "0.500000000".
+## > dollars(500000000)
+## 0.500000000
+word dollars(cost: Int) -> String
     let sign = if cost < 0
         "-"
     else
@@ -583,12 +587,16 @@ word _format-cost(cost: Int) -> String
         0 - cost
     else
         cost
-    let dollars = abs / 1_000_000_000
+    let whole = abs / 1_000_000_000
     let frac = abs % 1_000_000_000
-    sign + "$" + dollars + "." + text.pad-left(int.to-string(frac), 9, "0")
+    sign + whole + "." + text.pad-left(int.to-string(frac), 9, "0")
+
+## Whole billionths of a dollar as a dollar amount, such as "$0.500000000".
+word format-cost(cost: Int) -> String
+    "$" + dollars(cost)
 
 word _minutes(ms: Int) -> String
     int.to-string(ms / 60_000) + "." + int.to-string((ms % 60_000) / 6000)
 
 word _meter-line(meter: _Meter, context: Int) -> String
-    "[meter] turn " + meter.turn + " | context " + context + " tokens | total " + meter.tokens + " tokens | cost " + _format-cost(meter.cost) + " | " + _minutes(meter.elapsed-ms) + " min"
+    "[meter] turn " + meter.turn + " | context " + context + " tokens | total " + meter.tokens + " tokens | cost " + format-cost(meter.cost) + " | " + _minutes(meter.elapsed-ms) + " min"

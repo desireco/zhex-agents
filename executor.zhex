@@ -31,11 +31,14 @@ type Reply = record
 ## arrive. `CommandStarted` names a command it began. `CommandEnded` gives the
 ## command, its status line and its output. `Usage` gives the size of the
 ## conversation in tokens, total tokens used, cost text and elapsed time.
+## `Plan` gives the last share of each plan window as text, such as
+## "5h 5%, 7d 46%", and the highest window as a whole percent.
 type Event = choice
     Text(words: String)
     CommandStarted(command: String)
     CommandEnded(command: String, status: String, output: String)
     Usage(context: Int, tokens: Int, cost: String, elapsed-ms: Int)
+    Plan(plan: String, share: Int)
 
 ## Do nothing with an event. This is the default event word.
 word ignore(event: Event) -> Unit

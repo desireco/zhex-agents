@@ -86,6 +86,8 @@ word _describe(event: executor.Event) -> String
             "end:" + command + "|" + status + "|" + output
         case executor.Event.Usage(context, tokens, cost, elapsed-ms)
             "usage:" + context + ":" + tokens + ":" + cost
+        case executor.Event.Plan(plan, share)
+            "plan:" + plan + ":" + share
 
 word _record(seen: List<String>, event: executor.Event) -> Unit
     list.append(seen, _describe(event))

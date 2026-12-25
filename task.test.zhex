@@ -18,6 +18,10 @@ word test-parse-and-defaults()
     check.equal(job.step-limit, 5)
     check.equal(job.attempts, 0)
     check.equal(job.reason, "")
+    check.equal(job.max-cost, "")
+    check.equal(job.max-plan, "")
+    check.equal(job.cost, "not reported")
+    check.equal(job.plan, "not reported")
     check.equal(job.body, "Do it.\n---\nstatus: not a field")
 
 word test-only-named-lines-change()
@@ -98,7 +102,10 @@ word test-model-and-thinking-for-every-agent()
 word test-zhex-task-settings-are-checked()
     check-fails("---\nstatus: next\nagent: zhex\nworkdir: /w\n---\n\nDo it.\n", "needs a model")
     check-fails("---\nstatus: next\nagent: zhex\nmodel: m\nthinking: extreme\nworkdir: /w\n---\n\nDo it.\n", "thinking")
-    check-fails("---\nstatus: next\nagent: opencode\nmax-cost: 2\nworkdir: /w\n---\n\nDo it.\n", "max-cost is only for agent zhex")
+    let other = task.parse("---\nstatus: next\nagent: opencode\nmax-cost: 2\nworkdir: /w\n---\n\nDo it.\n") try
+    check.equal(other.max-cost, "2")
+    task.check-ready(other) try
+    check-fails("---\nstatus: next\nagent: opencode\nmax-cost: lots\nworkdir: /w\n---\n\nDo it.\n", "max-cost must be dollars above 0")
     check-fails("---\nstatus: next\nagent: zhex\nmodel: m\nmax-cost: lots\nworkdir: /w\n---\n\nDo it.\n", "max-cost must be dollars above 0")
     check-fails("---\nstatus: next\nagent: opencode\nconfine: off\nworkdir: /w\n---\n\nDo it.\n", "confine is only for agent zhex")
     check-fails("---\nstatus: next\nagent: zhex\nmodel: m\nconfine: maybe\nworkdir: /w\n---\n\nDo it.\n", "confine must be on or off")
@@ -146,3 +153,28 @@ word test-check-writable-folders()
         case Option.None
             "/home"
     check.equal(task.check-writable-folders("~/cache /tmp/x") try, [file.join(home, "cache"), "/tmp/x"])
+
+word test-cost-and-plan-fields()
+    let zhex-job = task.parse(_zhex) try
+    check.equal(zhex-job.max-cost, "1.00")
+    check.equal(zhex-job.max-plan, "")
+    check.equal(zhex-job.cost, "not reported")
+    check.equal(zhex-job.plan, "not reported")
+    let filled = text.replace(_zhex, "model: openai/test-model\n", "model: openai/test-model\nmax-cost: 0.50\nmax-plan: 80\ncost: 0.25\nplan: 5h 5%, 7d 46%\n")
+    let job = task.parse(filled) try
+    check.equal(job.max-cost, "0.50")
+    check.equal(job.max-plan, "80")
+    check.equal(job.cost, "0.25")
+    check.equal(job.plan, "5h 5%, 7d 46%")
+    check.equal(task.unknown-fields(filled) try, [])
+    task.check-ready(job) try
+
+word test-max-plan-is-checked()
+    let good = "---\nstatus: next\nagent: claude\nmax-plan: 80\nworkdir: /w\n---\n\nDo it.\n"
+    task.check-ready(task.parse(good) try) try
+    check-fails("---\nstatus: next\nagent: claude\nmax-plan: 0\nworkdir: /w\n---\n\nDo it.\n", "max-plan")
+    check-fails("---\nstatus: next\nagent: claude\nmax-plan: 101\nworkdir: /w\n---\n\nDo it.\n", "max-plan")
+    check-fails("---\nstatus: next\nagent: claude\nmax-plan: lots\nworkdir: /w\n---\n\nDo it.\n", "max-plan")
+    check-fails("---\nstatus: next\nagent: codex\nmax-plan: 80\nworkdir: /w\n---\n\nDo it.\n", "codex")
+    let zhex-plan = text.replace(_zhex, "confine: off\n", "confine: off\nmax-plan: 80\n")
+    task.check-ready(task.parse(zhex-plan) try) try

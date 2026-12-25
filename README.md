@@ -255,6 +255,16 @@ zhex run runner.zhex task.md
 
 `status: next` is your go-ahead. The runner takes no other task, except one that an earlier run left at `building`.
 
+## See what agents used
+
+`runner usage` lists what each agent used in the last 24 hours and the last 5 hours, from the runner's own records. Every agent with a turn gets one line: how many turns it had, the dollars it spent or `cost not reported`, and the last plan it gave. A turn that failed or timed out counts too, so a line is written for every turn that began.
+
+```bash
+zhex run runner.zhex usage
+```
+
+The runner appends one line for each turn that begins to `~/.zhex-agents/usage.jsonl`, readable only by you. A line has the time, agent, model, dollars used that turn or `not reported`, and the last plan the agent had given. It has no instruction, reply or path of the project. Set `ZHEX_USAGE_DIR` to keep the file in another folder. A task that runs on another machine leaves its usage lines on that machine.
+
 ## Run a task on another machine
 
 Put `machine: sidian` in the task file. The value is a host name as `ssh` knows it: letters, digits, dots, hyphens and underscores, not starting with a hyphen, with an optional user before `@`. Without `machine`, nothing changes.
@@ -309,7 +319,8 @@ Fields come first, one `key: value` on each line between two `---` lines. Everyt
 | `workdir` | you | required | A folder in a linked git worktree. The agent works from the worktree's top folder. |
 | `machine` | you | empty | The host to run the task on, as `ssh` knows it. Empty runs it here. |
 | `permissions` | you | `refuse` | How to answer a permission request: `refuse` or `allow-once`. It does not turn off the harness confinement. |
-| `max-cost` | you | `1.00` | The most dollars the `zhex` agent may spend on this task, over all runs. To go on after the limit, raise it. It is an error for any other agent. |
+| `max-cost` | you | `1.00` for `zhex`, none for others | The most dollars the agent may spend on this task, over all runs. At the limit the task stops with `limit-reached`; raise it to go on. |
+| `max-plan` | you | none | A whole percentage from 1 to 100. The task stops with `limit-reached` when any plan window the agent reports reaches it. Not available for `codex`, because `std/acp` cannot send its `quota/status` request. |
 | `confine` | you | `on` | `off` turns off the `zhex` agent's sandbox. It is an error for any other agent. |
 | `check-confine` | you | `on` for `zhex` unless `confine: off`, else `off` | `on` runs the checks under `bwrap`; `off` runs them as you. |
 | `check-writable` | you | empty | Folders a confined check may write, separated by spaces. Each is absolute or starts with `~/`. |
@@ -322,6 +333,11 @@ Fields come first, one `key: value` on each line between two `---` lines. Everyt
 | `reason` | runner | empty | Why the task is blocked. |
 | `reply` | runner | empty | The last 2,000 characters the agent said, as one quoted line. |
 | `checks` | runner | empty | How each check went the last time, with the end of the output of one that failed. |
+| `cost` | runner | `not reported` | Dollars used over all runs. An agent that gives none has `not reported`. |
+| `plan` | runner | `not reported` | The last share of each plan window the agent gave, such as `5h 5%, 7d 46%`. An agent that gives none has `not reported`, never 0. |
+| `session-cost` | runner | empty | The last session cost the agent reported, so a resumed session that starts again from 0 is added up right. |
+
+A `max-cost` or `max-plan` limit is looked at with every usage report. When a limit is reached the turn is cancelled as at a time limit, the session is kept, and the task stops with `limit-reached` and stays `building`; raise the limit and run again to go on. A plan share saved in the task does not hold a new run back: only what the run itself has heard counts. An agent that has reported no cost, or no plan, by the end of its first turn while a limit of that kind is set stops there with `limit-unknown`, with the session kept. A whole-command agent is treated the same. An agent reports cost for the session so far; the runner adds differences to `cost`, and when a resumed session starts again from 0 and reports a lower value than the last, it counts that value whole.
 
 The runner changes only its own lines and `status`. You can edit the file during a run: your changes are kept, and settings and instructions apply from the next run. A field the runner does not know is kept, with a note in case it is misspelled.
 
@@ -336,6 +352,18 @@ Every agent except `zhex` is driven over the [Agent Client Protocol](https://age
 | `claude` | Works: turns, resuming, timeouts, permissions. |
 | `pi` | Works: turns, resuming, timeouts. **It never asks for permission.** |
 | `zhex` | Built in. Works: bash, edits, transcript edits, limits, confinement. |
+
+What each agent reports, measured on 2026-12-24:
+
+| Agent | During a turn | At the end of a turn |
+| --- | --- | --- |
+| OpenCode 2.6.7 | nothing | one `usage_update` with `used` (the size of the conversation) and `cost.amount` in USD for the session so far, and the turn's `inputTokens`, `outputTokens`, `cachedReadTokens` and `totalTokens` in the turn's own `usage` |
+| Claude Code (adapter 0.119.2) | `used`, and the plan in `_meta["_claude/rateLimit"].unifiedWindows.five_hour.utilization` (0.05 is 5 %) and `.seven_day.utilization`, each with `resetsAt` in seconds since 1970, about 1 s into the turn; `cost.amount` for the session so far once near the end | the same token fields and `cachedWriteTokens` |
+| Pi (pi-acp 0.0.36) | `used` and `cost.amount` for the session so far, after every model reply | nothing |
+| Codex (codex-acp 2.18.0, read in its code, not run) | `used` only, no cost | the token fields |
+| `zhex` | its own events, `executor.Event.Usage` | `Reply.tokens` and `Reply.cost` |
+
+So a limit is not checked at the same moment for every agent. OpenCode reports only at the end of a turn, so for OpenCode a limit works between turns, and one turn can go far past it. For Claude Code a plan limit bites about a second into a turn, and a cost limit at its end. For Pi a cost limit bites after the model's next reply. Codex sends no cost at all. Its plan comes only when asked: the request `quota/status` answers with `pools`, each with `meters` that have `meterId` (`primary`, `secondary`), `usedPercent`, a window and `resetsAt`. `std/acp` has no way to send that request, so Codex has no `max-plan` here. Claude Code's cost is what the same work would cost through the API; on a plan it is not billed. Most of `totalTokens` is text read from the cache, which costs little.
 
 Any other agent that speaks the protocol works by its command, for example `agent: my-agent --acp`. That includes one you write in Zhex with `std/acp`.
 
@@ -416,7 +444,7 @@ To answer a blocked task, edit the instruction and set `status: next`. To stop a
 The agent is asked to end its reply with a line `done`, `blocked: <reason>` or `continue`. Only the last line counts.
 
 - **Files the agent already changed stay changed**, however the run ends.
-- **A turn can run a little past its limit.** The runner checks the limit when the agent sends something, and stops a silent agent after `timeout-ms` without output. A cancelled agent gets up to 30 seconds to finish.
+- **A turn can run past its limit, and how far depends on the agent.** The runner checks a cost or plan limit with every usage report and stops the turn there. OpenCode sends its one usage report at the end of a turn, so for OpenCode a limit works between turns only, and one turn can go far past it. Claude Code gives its plan about 1 s into a turn and its cost at the end, Pi its cost after every model reply. A cancelled agent gets up to 30 seconds to finish. The runner stops a silent agent after `timeout-ms` without output. For `zhex`, `max-cost` is checked before the next model call, so one model reply and the commands it asks for can run past it.
 
 ## What this does not protect
 
@@ -439,6 +467,7 @@ For the `zhex` agent, commands are confined by default, but that confinement is 
 - `many.zhex` — the command that runs several tasks.
 - `pool.zhex` — the many-task scheduler.
 - `loop.zhex` — the claim, the turns and the report.
+- `usage.zhex` — what a run counts of an agent's use, the usage file and the `runner usage` report.
 - `checks.zhex` — the done-conditions, run confined when the task says so.
 - `known.zhex` — the agents known by name.
 - `executor.zhex` — the shape of everything that can answer a request.

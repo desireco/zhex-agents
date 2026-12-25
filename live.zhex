@@ -3,6 +3,7 @@
 # by the program.
 
 use executor
+use harness
 use std/acp
 
 type _Watch = record
@@ -13,34 +14,47 @@ type _Watch = record
     refused: List<String>
     events: (executor.Event) -> Unit
     titles: Map<String, String>
+    decide: (executor.Event) -> String
+    stopped: List<String>
+
+type _Plan = record
+    text: String
+    share: Int
+
+word _never(event: executor.Event) -> String
+    ""
 
 ## An executor named `name` that starts `command` and gives each turn
 ## `timeout-ms` before it is stopped. `model` and `thinking` choose the
 ## harness's model and thinking level when they are not empty; empty lets the
 ## harness decide. It edits files in the folder `open` gets. `events` receives
-## text and commands as they arrive. `mode` chooses the harness's permission
-## mode the same way, and a harness that does not offer it is not started.
-word new(name: String, command: List<String>, timeout-ms: Int = 1_800_000, model: String = "", thinking: String = "", events: (executor.Event) -> Unit = executor.ignore(_), mode: String = "") -> executor.Executor
-    let open = _open(command, timeout-ms, model, thinking, mode, events, _, _)
+## text, commands and usage as they arrive. `mode` chooses the harness's
+## permission mode the same way, and a harness that does not offer it is not
+## started. `stop` looks at each usage report and returns why to stop, or ""
+## to go on; a stopped turn is cancelled and fails with `limit-reached`.
+word new(name: String, command: List<String>, timeout-ms: Int = 1_800_000, model: String = "", thinking: String = "", events: (executor.Event) -> Unit = executor.ignore(_), mode: String = "", stop: (executor.Event) -> String = _never(_)) -> executor.Executor
+    let open = _open(command, timeout-ms, model, thinking, mode, events, stop, _, _)
     executor.Executor(name, true, open)
 
-word _open(command: List<String>, timeout-ms: Int, model: String, thinking: String, mode: String, events: (executor.Event) -> Unit, session: String, folder: String) -> Result<executor.Talk, Error>
+word _open(command: List<String>, timeout-ms: Int, model: String, thinking: String, mode: String, events: (executor.Event) -> Unit, stop: (executor.Event) -> String, session: String, folder: String) -> Result<executor.Talk, Error>
     let client = acp.spawn(command, folder, "inherit", timeout-ms) try
     let id = _open-session(client, session, folder, model, thinking, mode) catch problem
         acp.close(client)
         return err(_named(problem, timeout-ms))
-    let say = _say(client, id, timeout-ms, events, _, _)
+    let say = _say(client, id, timeout-ms, events, stop, _, _)
     let close = _close(client, _)
     ok(executor.Talk(id, say, close))
 
-word _say(client: acp.Client, session: String, timeout-ms: Int, events: (executor.Event) -> Unit, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+word _say(client: acp.Client, session: String, timeout-ms: Int, events: (executor.Event) -> Unit, stop: (executor.Event) -> String, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
     let titles: Map<String, String> = {}
-    let watch = _Watch(client, instant.now(), timeout-ms, buffer.new(), [], events, titles)
+    let watch = _Watch(client, instant.now(), timeout-ms, buffer.new(), [], events, titles, stop, [""])
     let on-update = _on-update(watch, _)
     let on-permission = _on-permission(watch, answer, _)
     let refuse = acp.reject-reverse(_)
     let result = acp.prompt(client, session, acp.text-prompt(words), on-update, on-permission, refuse) catch problem
         return err(_named(problem, timeout-ms))
+    if watch.stopped[0] != ""
+        return err(error.new("limit-reached", watch.stopped[0]))
     if _overdue(watch)
         return err(_timeout("ran longer than", timeout-ms))
     if result.stop-reason == "cancelled" and list.length(watch.refused) > 0
@@ -257,9 +271,107 @@ word _on-update(watch: _Watch, update: acp.SessionUpdate) -> Unit
         events(executor.Event.CommandStarted(title))
     elif kind == "tool_call_update"
         _on-tool-update(watch, update.update, events)
+    elif kind == "usage_update"
+        _on-usage-update(watch, update, events)
     if _overdue(watch)
         acp.cancel(watch.client, update.session-id) catch problem
             console.err(error.message(problem))
+
+word _on-usage-update(watch: _Watch, update: acp.SessionUpdate, events: (executor.Event) -> Unit) -> Unit
+    let body = update.update
+    let used = json.int(body, "used") catch 0
+    let elapsed = duration.to-milliseconds(duration.between(watch.started, instant.now()))
+    let amount = match _cost-amount(body)
+        case Option.Some(shown)
+            shown
+        case Option.None
+            ""
+    let usage = executor.Event.Usage(used, used, amount, elapsed)
+    events(usage)
+    _stop-watch(watch, usage, update.session-id)
+    match _plan-of(body)
+        case Option.Some(plan)
+            let reported = executor.Event.Plan(plan.text, plan.share)
+            events(reported)
+            _stop-watch(watch, reported, update.session-id)
+        case Option.None
+            pass
+
+word _stop-watch(watch: _Watch, event: executor.Event, session: String) -> Unit
+    let decide = watch.decide
+    let why = decide(event)
+    if why != "" and watch.stopped[0] == ""
+        watch.stopped[0] = why
+        acp.cancel(watch.client, session) catch problem
+            console.err(error.message(problem))
+
+word _cost-amount(body: Json) -> Option<String>
+    match json.field(body, "cost")
+        case Option.Some(value)
+            match json.field(value, "amount")
+                case Option.Some(amount)
+                    _number-text(amount)
+                case Option.None
+                    Option.None
+        case Option.None
+            Option.None
+
+word _number-text(value: Json) -> Option<String>
+    match value
+        case Json.Number(literal)
+            Option.Some(literal)
+        case Json.Text(shown)
+            Option.Some(shown)
+        case _
+            Option.None
+
+word _plan-of(body: Json) -> Option<_Plan>
+    let meta = match json.field(body, "_meta")
+        case Option.Some(value)
+            value
+        case Option.None
+            return Option.None
+    let limit = match json.field(meta, "_claude/rateLimit")
+        case Option.Some(value)
+            value
+        case Option.None
+            return Option.None
+    let windows = match json.field(limit, "unifiedWindows")
+        case Option.Some(value)
+            value
+        case Option.None
+            return Option.None
+    let parts: List<String> = []
+    let highest: List<Int> = [-1]
+    _add-window(windows, "five_hour", "5h", parts, highest)
+    _add-window(windows, "seven_day", "7d", parts, highest)
+    if list.length(parts) == 0
+        return Option.None
+    let share = if highest[0] < 0
+        0
+    else
+        highest[0]
+    Option.Some(_Plan(text.join(parts, ", "), share))
+
+word _add-window(windows: Json, key: String, label: String, parts: List<String>, highest: List<Int>) -> Unit
+    match json.field(windows, key)
+        case Option.Some(entry)
+            match json.field(entry, "utilization")
+                case Option.Some(value)
+                    match _number-text(value)
+                        case Option.Some(raw)
+                            let hundredths = harness.cost(raw) / 100_000
+                            let shown = (hundredths + 50) / 100
+                            let floor-percent = hundredths / 100
+                            list.append(parts, label + " " + shown + "%")
+                            if floor-percent > highest[0]
+                                highest[0] = floor-percent
+                        case Option.None
+                            pass
+                case Option.None
+                    pass
+        case Option.None
+            pass
 
 word _content-list(body: Json) -> List<Json>
     match json.field(body, "content")

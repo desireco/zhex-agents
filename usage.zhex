@@ -1,0 +1,317 @@
+# What the runner counts for one task: the limits it set, what the agent has
+# spent, and what the present turn has heard. It also keeps the usage file and
+# prints the report of what each agent used.
+
+use executor
+use harness
+use known
+use task
+
+## The limits a task sets, in whole billionths of a dollar and whole percent.
+## 0 is no limit.
+type Limits = record
+    max-cost: Int = 0
+    max-plan: Int = 0
+
+## What this run has heard from the agent: the dollars over all runs, the last
+## cost the agent reported for its session, and the last plan it gave. `share`
+## is the highest plan share heard this run; a plan saved in the task never
+## holds a new run back.
+type Session = record
+    total: Int = 0
+    last: Int = -1
+    have-cost: Bool = false
+    plan: String = "not reported"
+    share: Int = 0
+    have-plan: Bool = false
+
+## What the present turn has heard, and why a limit stopped it, or "".
+type Turn = record
+    cost: Int = 0
+    saw-cost: Bool = false
+    saw-plan: Bool = false
+    over: String = ""
+
+## The counter for one run. A list of one is used as a cell that the event
+## word can change as reports arrive.
+type Track = record
+    limits: Limits
+    session: Session
+    turn: Turn
+
+word _dollars(raw: String) -> Int
+    let shown = text.trim(raw)
+    if shown == "" or shown == "not reported"
+        return 0
+    if text.starts-with(shown, "$")
+        return harness.cost(text.slice(shown, 1))
+    harness.cost(shown)
+
+word _last-cost(raw: String) -> Int
+    let shown = text.trim(raw)
+    if shown == "" or shown == "not reported"
+        return -1
+    _dollars(shown)
+
+## The counter for the task's run.
+word start(job: task.Task) -> Track
+    let have-cost = job.cost != "" and job.cost != "not reported"
+    let have-plan = job.plan != "" and job.plan != "not reported"
+    let total = if have-cost
+        _dollars(job.cost)
+    else
+        0
+    let plan = if have-plan
+        job.plan
+    else
+        "not reported"
+    let max-cost = if job.max-cost == ""
+        0
+    else
+        harness.cost(job.max-cost)
+    let max-plan = if job.max-plan == ""
+        0
+    else
+        text.to-int(job.max-plan) catch 0
+    Track(Limits(max-cost, max-plan), Session(total: total, last: _last-cost(job.session-cost), have-cost: have-cost, plan: plan), Turn())
+
+## Forget what the last turn heard, so the next one counts alone.
+word begin(track: List<Track>) -> Unit
+    let t = track[0]
+    track[0] = Track(t.limits, t.session, Turn())
+
+## Why a limit refuses to start another turn, or "".
+word before-turn(track: List<Track>) -> String
+    let t = track[0]
+    if t.limits.max-cost > 0 and t.session.total >= t.limits.max-cost
+        return "cost limit " + harness.format-cost(t.limits.max-cost)
+    if t.limits.max-plan > 0 and t.session.share >= t.limits.max-plan
+        return "plan limit " + t.limits.max-plan + "%"
+    ""
+
+## Why a limit stopped the present turn, or "" to go on. Given as `stop` to a
+## live agent, it cancels the turn as soon as a report crosses a limit.
+word stop-reason(track: List<Track>, event: executor.Event) -> String
+    track[0].turn.over
+
+## Take one report from the agent while it works.
+word on-event(track: List<Track>, event: executor.Event) -> Unit
+    match event
+        case executor.Event.Usage(context, tokens, cost, elapsed-ms)
+            if cost != ""
+                _on-cost(track, cost)
+        case executor.Event.Plan(plan, share)
+            _on-plan(track, plan, share)
+        case _
+            pass
+
+word _on-cost(track: List<Track>, cost: String) -> Unit
+    let t = track[0]
+    let raw = _dollars(cost)
+    let delta = if t.session.last < 0
+        raw
+    elif raw < t.session.last
+        raw
+    else
+        raw - t.session.last
+    var next = Track(t.limits,
+        Session(total: t.session.total + delta, last: raw, have-cost: true, plan: t.session.plan, share: t.session.share, have-plan: t.session.have-plan),
+        Turn(cost: t.turn.cost + delta, saw-cost: true, saw-plan: t.turn.saw-plan, over: t.turn.over))
+    if next.limits.max-cost > 0 and next.session.total >= next.limits.max-cost and next.turn.over == ""
+        next = _stopped(next, "cost limit " + harness.format-cost(next.limits.max-cost))
+    track[0] = next
+
+word _on-plan(track: List<Track>, plan: String, share: Int) -> Unit
+    let t = track[0]
+    var next = Track(t.limits,
+        Session(total: t.session.total, last: t.session.last, have-cost: t.session.have-cost, plan: plan, share: share, have-plan: true),
+        Turn(cost: t.turn.cost, saw-cost: t.turn.saw-cost, saw-plan: true, over: t.turn.over))
+    if next.limits.max-plan > 0 and share >= next.limits.max-plan and next.turn.over == ""
+        next = _stopped(next, "plan limit " + next.limits.max-plan + "%")
+    track[0] = next
+
+word _stopped(t: Track, why: String) -> Track
+    Track(t.limits, t.session, Turn(cost: t.turn.cost, saw-cost: t.turn.saw-cost, saw-plan: t.turn.saw-plan, over: why))
+
+## Take the cost a reply carried, for an agent that reports only at its end.
+word after-reply(track: List<Track>, reply: executor.Reply) -> Unit
+    if not track[0].turn.saw-cost and reply.cost != ""
+        _on-cost(track, reply.cost)
+
+## The task fields a finished turn changes.
+word changes(track: List<Track>) -> Map<String, String>
+    let t = track[0]
+    let cost = if t.session.have-cost
+        harness.dollars(t.session.total)
+    else
+        "not reported"
+    var out: Map<String, String> = {"cost": cost, "plan": t.session.plan}
+    if t.session.last >= 0
+        out = map.put(out, "session-cost", harness.dollars(t.session.last))
+    out
+
+word _agent-label(agent: String) -> String
+    if agent == "zhex" or list.contains(known.names(), agent)
+        return agent
+    let words = [part for part in text.split(agent, " ") if part != ""]
+    if list.length(words) == 0
+        return "command"
+    if list.length(words) >= 3 and file.base(words[0]) == "zhex" and words[1] == "run"
+        let name = file.base(words[2])
+        if text.ends-with(name, ".zhex")
+            return text.slice(name, 0, text.length(name) - 5)
+        return name
+    file.base(words[0])
+
+word _dir() -> Result<String, Error>
+    match env.get("ZHEX_USAGE_DIR")
+        case Option.Some(value)
+            if text.trim(value) != ""
+                return ok(text.trim(value))
+        case Option.None
+            pass
+    match env.get("HOME")
+        case Option.Some(home)
+            if home != ""
+                return ok(file.join(home, ".zhex-agents"))
+        case Option.None
+            pass
+    err(error.new("usage-home", "set HOME or ZHEX_USAGE_DIR for usage records"))
+
+## The file where the runner appends one usage line per turn.
+word path() -> Result<String, Error>
+    let dir = _dir() try
+    ok(file.join(dir, "usage.jsonl"))
+
+word _append(job: task.Task, track: List<Track>) -> Result<Unit, Error>
+    let path = path() try
+    file.make-folder-private(file.directory-of(path), true) try
+    let t = track[0]
+    let cost = if t.turn.saw-cost
+        harness.dollars(t.turn.cost)
+    else
+        "not reported"
+    let doc = Json.Object({
+        "time": Json.Text(instant.to-string(instant.now())),
+        "agent": Json.Text(_agent-label(job.agent)),
+        "model": Json.Text(job.model),
+        "cost": Json.Text(cost),
+        "plan": Json.Text(t.session.plan)
+    })
+    file.write(json.encode(doc) try + "\n", path, true) try
+    file.set-mode(path, 0o600) catch problem
+        pass
+    ok()
+
+## Append one line for the turn that just ended. Every turn that began gets
+## one, a turn that failed or timed out too. A failure to write is noted on
+## stderr and does not stop the run.
+word log(job: task.Task, track: List<Track>) -> Unit
+    _append(job, track) catch problem
+        console.err("note: " + error.message(problem))
+
+type _Line = record
+    agent: String
+    age: Int
+    cost: Int
+    have-cost: Bool
+    plan: String
+
+# One line of the usage file. `agent` is "" when the line cannot be read, and
+# `age` is how long ago the turn ended.
+word _read-line(line: String, now: Instant) -> _Line
+    let doc = json.parse(line) catch problem
+        return _Line("", 0, 0, false, "")
+    let when = instant.parse(json.text(doc, "time") catch "") catch problem
+        return _Line("", 0, 0, false, "")
+    let raw-cost = json.text(doc, "cost") catch ""
+    let have-cost = raw-cost != "" and raw-cost != "not reported"
+    let plan = json.text(doc, "plan") catch ""
+    let shown-plan = if plan == "not reported"
+        ""
+    else
+        plan
+    let found = json.text(doc, "agent") catch ""
+    let agent = if found == ""
+        "unknown"
+    else
+        found
+    let cost = if have-cost
+        _dollars(raw-cost)
+    else
+        0
+    _Line(agent, duration.to-milliseconds(duration.between(when, now)), cost, have-cost, shown-plan)
+
+word _turns(count: Int) -> String
+    if count == 1
+        return "1 turn"
+    count + " turns"
+
+word _money(sum: Int, have-cost: Bool) -> String
+    if not have-cost
+        return "cost not reported"
+    # A hundredth of a cent is enough to read; the file keeps every digit.
+    let shown = harness.format-cost(sum + 50_000)
+    text.slice(shown, 0, text.length(shown) - 5)
+
+word _plan-shown(plan: String) -> String
+    if plan == ""
+        return "not reported"
+    plan
+
+word _print-agent(name: String, lines: List<_Line>) -> Unit
+    var day-turns = 0
+    var day-cost = 0
+    var day-have = false
+    var five-turns = 0
+    var five-cost = 0
+    var five-have = false
+    var plan = ""
+    for line in lines
+        day-turns = day-turns + 1
+        day-cost = day-cost + line.cost
+        day-have = day-have or line.have-cost
+        if line.age <= 18_000_000
+            five-turns = five-turns + 1
+            five-cost = five-cost + line.cost
+            five-have = five-have or line.have-cost
+        if line.plan != ""
+            plan = line.plan
+    print(name + ": last 24 hours " + _turns(day-turns) + ", " + _money(day-cost, day-have) + ", last 5 hours " + _turns(five-turns) + ", " + _money(five-cost, five-have) + ", last plan " + _plan-shown(plan))
+
+## Print what each agent used in the last 24 hours and the last 5 hours, from
+## the usage file: the turns, the dollars or "cost not reported", and the last
+## plan the agent gave.
+word report() -> Result<Unit, Error>
+    let file-path = path() try
+    if not file.exists(file-path)
+        print("no usage in the last 24 hours")
+        return ok()
+    let raw = file.read(file-path) try
+    let now = instant.now()
+    var names: List<String> = []
+    var by-agent: Map<String, List<_Line>> = {}
+    for line in text.split(raw, "\n")
+        let trimmed = text.trim(line)
+        if trimmed == ""
+            continue
+        let read = _read-line(trimmed, now)
+        if read.agent == "" or read.age < 0 or read.age > 86_400_000
+            continue
+        if not list.contains(names, read.agent)
+            list.append(names, read.agent)
+        match by-agent[read.agent]
+            case Option.Some(kept)
+                list.append(kept, read)
+            case Option.None
+                map.put(by-agent, read.agent, [read])
+    if list.length(names) == 0
+        print("no usage in the last 24 hours")
+        return ok()
+    for name in list.sort(names)
+        match by-agent[name]
+            case Option.Some(lines)
+                _print-agent(name, lines)
+            case Option.None
+                pass
+    ok()

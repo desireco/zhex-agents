@@ -7,6 +7,32 @@ use remote
 use std/process
 use task
 
+word usage-dir() -> String
+    "/tmp/opencode/zhex-usage-remote-test"
+
+word use-usage(root: String) -> Unit
+    match env.get("ZHEX_USAGE_DIR")
+        case Option.Some(value)
+            if value != ""
+                return
+        case Option.None
+            pass
+    file.write("ZHEX_USAGE_DIR=" + usage-dir() + "\n", root + "/usage.env") catch problem
+        console.err(error.message(problem))
+    env.load(root + "/usage.env") catch problem
+        console.err(error.message(problem))
+
+word clean-usage() -> Unit
+    file.delete-tree(usage-dir()) catch problem
+        pass
+    match env.get("ZHEX_USAGE_DIR")
+        case Option.Some(value)
+            if value != ""
+                file.delete-tree(value) catch problem
+                    pass
+        case Option.None
+            pass
+
 word zhex() -> String
     match env.get("ZHEX")
         case Option.Some(path)
@@ -25,11 +51,14 @@ word repo() -> String
 
 word scratch() -> String
     let raw = sh(["mktemp", "-d"], ".") try
-    sh(["realpath", raw], ".") try
+    let root = sh(["realpath", raw], ".") try
+    use-usage(root)
+    root
 
 word clean(root: String) -> Unit
     file.delete-tree(root) catch problem
         console.err(error.message(problem))
+    clean-usage()
 
 word pause(ms: Int) -> Unit
     duration.sleep(duration.from-milliseconds(ms)) catch problem
@@ -226,7 +255,7 @@ word test-a-task-on-a-machine-goes-to-review()
     let _ssh = write-standin(root, remote-home) try
     make-worktree(root) try
     copy-agent(root) try
-    let path = write-task(root + "/task.md", root, "done") try
+    let path = write-task(root + "/task.md", root, "usage cost=0.25;5h=5;7d=46;say=done") try
     let ran = run-task(root, path, {"ZHEX_TEST_SECRET_LEAK": "secret-value-298"}) try
     check.equal(ran.exit-code, 0, ran.stderr)
     check.equal(field(path, "status"), "review")
@@ -234,12 +263,14 @@ word test-a-task-on-a-machine-goes-to-review()
     check.equal(field(path, "attempts"), "1")
     check.equal(field(path, "machine"), "sidian")
     check.equal(field(path, "reply"), "\"done\"")
+    check.equal(field(path, "cost"), "0.250000000")
+    check.equal(field(path, "plan"), "5h 5%, 7d 46%")
     let files = [name for name in file.list(remote-home + "/.zhex-agents/remote") try if text.ends-with(name, ".md")]
     check.equal(list.length(files), 1)
     let copy = remote-home + "/.zhex-agents/remote/" + files[0]
     let sent = file.read(copy) try
     check.false(text.index-of(sent, "machine:") >= 0, "the remote copy has no machine field")
-    check.true(text.index-of(sent, "script: done") >= 0, sent)
+    check.true(text.index-of(sent, "script: usage") >= 0, sent)
     check.equal(sh(["stat", "-c", "%a", copy], ".") try, "600")
     let args = file.read(root + "/ssh-args.log") try
     for wanted in ["-T", "BatchMode=yes", "ConnectTimeout=10", "StrictHostKeyChecking=yes", "sidian"]

@@ -343,8 +343,8 @@ const _probe = "use executor\nuse live\n\nword main()\n    let root = console.ar
 word probe(root: String, command: List<String>, model: String, thinking: String) -> process.ProcessResult
     let repo = sh(["pwd"], ".") try
     file.write(text.join(command, "\n"), root + "/command") try
-    file.write(file.read(repo + "/executor.zhex") try, root + "/executor.zhex") try
-    file.write(file.read(repo + "/live.zhex") try, root + "/live.zhex") try
+    for name in ["executor.zhex", "live.zhex", "harness.zhex", "endpoint.zhex", "prompt.zhex", "sandbox.zhex"]
+        file.write(file.read(repo + "/" + name) try, root + "/" + name) try
     file.write(_probe, root + "/probe.zhex") try
     process.run([zhex(), "run", root + "/probe.zhex", root, "10000", model, thinking], process.ProcessOptions(workdir: root)) try
 
@@ -383,3 +383,50 @@ word test-served-busy()
         message = error.message(problem)
         executor.Reply("")
     check.true(text.index-of(message, "session is already running") >= 0, message)
+
+word _note-event(seen: List<String>, event: executor.Event) -> Unit
+    match event
+        case executor.Event.Usage(context, tokens, cost, elapsed-ms)
+            if cost != ""
+                list.append(seen, "cost:" + cost)
+        case executor.Event.Plan(plan, share)
+            list.append(seen, "plan:" + plan + ":" + share)
+        case _
+            pass
+
+word test-usage-update-reports-cost-and-plan()
+    let root = scratch() try
+    defer clean(root)
+    let seen: List<String> = []
+    let sink = _note-event(seen, _)
+    let argv = scripted-argv() try
+    let who = live.new("scripted", argv, 10_000, "", "", sink)
+    let talk = executor.open(who, "", root) try
+    defer executor.close(talk)
+    let reply = executor.say(talk, "script: usage cost=0.25;5h=5;7d=46;say=done", executor.choose("allow_once", _)) try
+    check.equal(reply.words, "done")
+    check.true(list.contains(seen, "cost:0.25"), text.join(seen, ","))
+    check.true(list.contains(seen, "plan:5h 5%, 7d 46%:46"), text.join(seen, ","))
+
+word _stop-at-eighty(event: executor.Event) -> String
+    match event
+        case executor.Event.Plan(plan, share)
+            if share >= 80
+                "plan limit 80%"
+            else
+                ""
+        case _
+            ""
+
+word test-usage-update-cancels-at-the-limit()
+    let root = scratch() try
+    defer clean(root)
+    let argv = scripted-argv() try
+    let who = live.new("scripted", argv, 10_000, "", "", executor.ignore(_), "", _stop-at-eighty(_))
+    let talk = executor.open(who, "", root) try
+    defer executor.close(talk)
+    var code = ""
+    executor.say(talk, "script: usage cost=0.10;5h=85;7d=10;ask", executor.choose("allow_once", _)) catch problem
+        code = error.code(problem)
+        executor.Reply("")
+    check.equal(code, "limit-reached")
