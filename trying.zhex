@@ -5,6 +5,7 @@
 use basics
 use checkout
 use executor
+use git
 use sandbox
 use std/process
 use task
@@ -251,15 +252,6 @@ word findings(reply: String) -> Result<List<Finding>, Error>
         return err(error.new("try-words", "the answer lists no finding and does not say `nothing found`"))
     ok(found)
 
-# A fresh copy of the worktree, never through a link the trier left behind.
-word _fresh(source: String, target: String) -> Unit
-    file.delete-tree(target) catch problem
-        pass
-    file.make-folder-private(file.directory-of(target), true) try
-    let ran = process.run(["rsync", "-rlpc", "--delete", "--exclude=/.git", "--", source + "/", target + "/"]) try
-    if ran.exit-code != 0
-        return err(error.new("try", "cannot copy the worktree: " + text.trim(ran.stderr)))
-
 # The box one finding's commands run in: its fresh copy, the try's home and
 # its tmp may be written; nothing else, with no network and no secrets.
 word _box(home: String, copy: String) -> sandbox.Box
@@ -305,7 +297,7 @@ word repeat(found: List<Finding>, folder: String, home: String) -> List<Finding>
             list.append(out, f)
             continue
         let again = home + "/again/" + int.to-string(f.number)
-        _fresh(folder, again) try
+        git.fresh(folder, again) try
         let box = _box(home, again) try
         var same = true
         for line in f.commands
@@ -396,7 +388,7 @@ word run(who: executor.Executor, job: task.Task, track: List<usage.Track>, home:
         reply = file.read(answer) try
     else
         let copy = home + "/place/files"
-        _fresh(folder, copy) try
+        git.fresh(folder, copy) try
         let change = _diff(folder, range) try
         let words = instruction(copy, home + "/place/home", home + "/place/tmp", try-list, ticket, change)
         # It works in the folder that holds all three, so that an agent whose

@@ -209,7 +209,7 @@ The pool starts `zhex run runner.zhex` from the current folder, or the command i
 
 ## A reviewer
 
-`reviewer.zhex` is a small agent that reviews a change in a git repository, uncommitted work included. It changes nothing: when the agent it thinks with does, the files are put back and the review counts as void.
+`reviewer.zhex` is a small agent that reviews a change in a git repository, uncommitted work included. It changes nothing: the agent it thinks with works in a copy that is thrown away.
 
 ```bash
 zhex run reviewer.zhex tell "/path/to/repository main..my-branch"

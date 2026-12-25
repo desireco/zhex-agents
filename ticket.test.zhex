@@ -209,21 +209,20 @@ word test-verdict()
     check.false(file.exists(root + "/review.loads"))
     check.true(text.contains(items[1].result, "verdict"))
 
-## A review that changes files or commits is void, even if it approves.
-word test-void()
+## A reviewer works in a copy: what it writes there changes nothing.
+word test-reviewer-writes()
     let root = _sh(["mktemp", "-d"]) try
     defer _clean(root)
-    _setup(root, "build\nbuild", "spoil\napprove\nspoil\nspoil") try
-    let items = _run(root, ["13", "14"]) try
-    check.equal([item.status for item in items], ["done", "blocked"], items[0].result)
-    for item in items
-        check.true(text.contains(item.result, "void"), item.result)
-        let tree = root + "/trees/ticket-" + item.words
-        check.equal(file.read(tree + "/source") try, "original\n")
-        check.equal(file.read(tree + "/cache") try, "prepared\n")
-        check.false(file.exists(tree + "/new"))
-        check.equal(_sh(["git", "status", "--porcelain"], tree) try, "")
-        check.equal(_sh(["git", "rev-list", "--count", "main..HEAD"], tree) try, "1")
+    _setup(root, "build", "spoil") try
+    let items = _run(root, ["13"]) try
+    check.equal(items[0].status, "done", items[0].result)
+    let tree = root + "/trees/ticket-13"
+    check.equal(file.read(tree + "/source") try, "original\n")
+    check.equal(file.read(tree + "/cache") try, "prepared\n")
+    check.false(file.exists(tree + "/new"))
+    check.equal(_sh(["git", "status", "--porcelain"], tree) try, "")
+    check.equal(_sh(["git", "rev-list", "--count", "main..HEAD"], tree) try, "1")
+    check.false(file.exists(root + "/home/tickets/1/review-1/files"))
 
 ## Existing branches and even empty worktree paths belong to someone else.
 word test-foreign()
@@ -249,7 +248,7 @@ word _kill(root: String, marker: String) -> Unit
         duration.sleep(duration.from-milliseconds(10)) try
     check.fail("never reached " + marker)
 
-## Kill during checks, then in a dirty review after a send-back.
+## Kill during checks, then in a review after a send-back.
 word test-interrupted()
     let root = _sh(["mktemp", "-d"]) try
     defer _clean(root)
@@ -261,7 +260,7 @@ word test-interrupted()
     _kill(root, "checking") try
     _kill(root, "review.waiting") try
     let tree = root + "/trees/ticket-33"
-    check.equal(file.read(tree + "/source") try, "spoiled")
+    check.equal(file.read(tree + "/source") try, "original\n")
     _call(root, ["run"]) try
     let item = (_items(root) try)[0]
     check.equal(item.status, "done", item.result)
@@ -276,7 +275,7 @@ word test-interrupted()
 word test-standalone()
     let root = _sh(["mktemp", "-d"]) try
     defer _clean(root)
-    _setup(root, "", "spoil\napprove") try
+    _setup(root, "", "spoil") try
     let repo = root + "/repo"
     file.write("staged\n", repo + "/source") try
     _sh(["git", "add", "source"], repo) try
@@ -288,7 +287,7 @@ word test-standalone()
     for args in [["tell", repo + " HEAD"], ["run"]]
         let ran = process.run(list.append-all([_zhex(), "run", "reviewer.zhex", "-home", root + "/home"], args), process.ProcessOptions(env: {"REVIEWER": worker})) try
         check.equal(ran.exit-code, 0, ran.stderr)
-    let sent = file.read(root + "/review.1") try
+    let sent = file.read(root + "/review.0") try
     for part in ["+mine", "+untracked", "truncated"]
         check.true(text.contains(sent, part), part)
     check.true(text.length(sent) < 150_000)
@@ -1205,31 +1204,20 @@ word test-done-empties-cache()
     check.equal(file.read(session + "/context/transcript.json") try, "turns")
     check.equal(file.read(session + "/meter.json") try, "cost")
 
-## A stopped review's copy of the worktree goes when the review is taken up
-## again or answered.
+## A stopped review's copy of the worktree goes when the review is answered.
 word test-review-copy()
     let root = _sh(["mktemp", "-d"]) try
     defer _clean(root)
     _setup(root, "build", "wait\napprove") try
     _call(root, ["tell", "92"]) try
     _kill(root, "review.waiting") try
-    let copy = root + "/home/tickets/1/review-1/1/files"
+    let copy = root + "/home/tickets/1/review-1/files"
     check.true(file.exists(copy), "a stopped review holds no copy")
     _call(root, ["run"]) try
     let item = (_items(root) try)[0]
     check.equal(item.status, "done", item.result)
     check.false(file.exists(copy))
     check.equal(_sh(["git", "rev-list", "--count", "main..HEAD"], root + "/trees/ticket-92") try, "1")
-    # An answered review loses a copy a stop left behind, too.
-    file.make-folder(copy, true) try
-    file.write("kept", copy + "/source") try
-    let progress = root + "/home/tickets/1/progress.json"
-    file.write(text.replace(file.read(progress) try, "\"phase\":\"done\"", "\"phase\":\"review\""), progress) try
-    let state = root + "/home/state.json"
-    file.write(text.replace(file.read(state) try, "\"status\":\"done\"", "\"status\":\"next\""), state) try
-    _call(root, ["run"]) try
-    check.equal((_items(root) try)[0].status, "done")
-    check.false(file.exists(copy))
 
 ## Without a home folder nothing counts as a session, so nothing is emptied.
 word test-clean-without-home()
@@ -1302,7 +1290,7 @@ word test-clean()
     file.write("keep me", fake + "/file") try
     _name-session(root, 4, fake) try
     file.make-folder(root + "/home/tickets/1/review-1/1", true) try
-    _sh(["ln", "-s", out + "/precious", root + "/home/tickets/1/review-1/1/files"]) try
+    _sh(["ln", "-s", out + "/precious", root + "/home/tickets/1/review-1/files"]) try
     # Nothing changes without --yes.
     let listed = _call(root, ["clean"]) try
     for part in ["cache", "review copy", "worktree", "not ours", "s-604", "--yes"]
@@ -1329,7 +1317,7 @@ word test-clean()
     check.equal(file.read(own + "/meter.json") try, "cost")
     check.false(file.exists(linked + "/tmp"), removed)
     check.equal(file.read(out + "/cache/blob") try, "keep me")
-    check.false(file.exists(root + "/home/tickets/1/review-1/1/files"))
+    check.false(file.exists(root + "/home/tickets/1/review-1/files"))
     check.equal(file.read(out + "/precious/file") try, "keep me")
     check.equal(file.read(fake + "/file") try, "keep me")
     let again = _call(root, ["clean"]) try

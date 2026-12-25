@@ -158,12 +158,10 @@ word command(p: project.Project, home: String, args: List<String>) -> Unit
             for name in rounds
                 # A stopped review's copy of the worktree.
                 if text.starts-with(name, "review-")
-                    for attempt in ["1", "2"]
-                        for part in ["files", "displaced"]
-                            let copy = file.join(ticket, name + "/" + attempt + "/" + part)
-                            if file.exists(copy) and not list.contains(seen, copy) and _holds(copy)
-                                list.append(seen, copy)
-                                list.append(claims, _Claim("review copy", copy, _size(copy)))
+                    let copy = file.join(ticket, name + "/files")
+                    if file.exists(copy) and not list.contains(seen, copy) and _holds(copy)
+                        list.append(seen, copy)
+                        list.append(claims, _Claim("review copy", copy, _size(copy)))
                 # The trier's copies of the worktree.
                 if text.starts-with(name, "try-")
                     for part in ["place", "again"]

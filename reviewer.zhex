@@ -31,12 +31,12 @@ word _manual() -> guide.Guide
         purpose: "Review a repository and Git range with a coding agent without changing anything.",
         when-not: "Not for building or fixing; use ticket or runner.",
         owner: "The owner chooses the reviewer agent, model and thinking through REVIEWER, REVIEWER_MODEL and REVIEWER_THINKING, and decides what to do with findings.",
-        never: "It never edits, commits, merges, pushes, or writes to an issue or board; a reviewer that changes files is voided.",
+        never: "It never edits, commits, merges, pushes, or writes to an issue or board; the agent works in a copy that is thrown away.",
         reads: [],
         commands: commands(),
         settings: environment(),
         documents: [guide.Doc("reviews/<id>/result.json", "none", "reads and writes", "verdict, words")],
-        files: [guide.Place("~/.zhex-agents/{name}/reviews/<id>/", "review result.json and any stopped review copies", "program only")],
+        files: [guide.Place("~/.zhex-agents/{name}/reviews/<id>/", "result.json, and the copy of a review that was stopped", "program only")],
         example: "zhex run reviewer.zhex tell \"/work/app main..fix\"\nzhex run reviewer.zhex run\nzhex run reviewer.zhex status")
 
 word _review(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
@@ -50,7 +50,7 @@ word _review(context: agent.Context, state: agent.State, item: agent.Item) -> Re
         if error.code(problem) == "range"
             return ok(agent.Step(state, error.message(problem), "blocked"))
         return err(problem)
-    if reply.verdict == "void" or reply.verdict == "blocked"
+    if reply.verdict == "blocked"
         return ok(agent.Step(state, reply.words, "blocked"))
     ok(agent.Step(state, reply.words))
 

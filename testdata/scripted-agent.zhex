@@ -395,9 +395,6 @@ word _ticket(turn: acp.Turn, path: String, words: String) -> String
         read-line("") try
     if order == "spoil"
         file.write("spoiled", "source") try
-        let ran = process.run(["git", "-c", "core.hooksPath=/dev/null", "commit", "-qam", "spoiled"]) try
-        if ran.exit-code != 0
-            return err(error.new("script", ran.stderr))
         file.write("spoiled", "new") try
         file.write("spoiled", "cache") try
     if order == "slow"

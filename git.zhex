@@ -21,6 +21,17 @@ word copy(repository: String, commit: String, folder: String) -> Unit
             return err(error.new("git", "git " + args[0] + " failed in " + repository + ": " + text.trim(ran.stderr)))
     file.delete(index) try
 
+## A copy of a worktree as it is now, uncommitted files too, without its
+## repository. What was in the target before is gone; a link there is removed
+## itself, never followed.
+word fresh(source: String, target: String) -> Unit
+    file.delete-tree(target) catch
+        pass
+    file.make-folder-private(file.directory-of(target), true) try
+    let ran = process.run(["rsync", "-rlpc", "--delete", "--exclude=/.git", "--", source + "/", target + "/"]) try
+    if ran.exit-code != 0
+        return err(error.new("copy", "cannot copy the worktree: " + text.trim(ran.stderr)))
+
 ## The top folder of the linked git worktree that holds folder. A main checkout
 ## and a folder outside git are refused, so an agent never starts in either.
 word worktree(folder: String) -> String
