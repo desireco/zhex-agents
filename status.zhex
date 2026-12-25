@@ -1,9 +1,8 @@
 use money
 use frontmatter
 use agent
-use choose
-use inbox
 use land
+use saved
 use std/math
 use std/process
 
@@ -29,12 +28,6 @@ type Place = record
     repository: String
     base: String
 
-type _At = record
-    phase: String = "create"
-    round: Int = 1
-    since: String = ""
-    reason: String = ""
-
 type _Job = record
     status: String = ""
     checks: String = ""
@@ -55,17 +48,12 @@ word _field(fields: Map<String, String>, key: String, fallback: String) -> Strin
         case Option.None
             fallback
 
-word _read-at(path: String) -> Option<_At>
-    if not file.exists(path)
+word _progress(ticket: String) -> Option<saved.Progress>
+    if not saved.begun(ticket)
         return Option.None
-    let raw = file.read(path) catch ""
-    let doc = json.parse(raw) catch problem
+    let at = saved.progress(ticket) catch
         return Option.None
-    let phase = json.text(doc, "phase") catch "create"
-    let round = json.int(doc, "round") catch 1
-    let since = json.text(doc, "since") catch ""
-    let reason = json.text(doc, "reason") catch ""
-    Option.Some(_At(phase, round, since, reason))
+    Option.Some(at)
 
 word _read-job(home: String, id: Int) -> Option<_Job>
     let path = file.join(home, "jobs/" + int.to-string(id) + "-build.md")
@@ -87,12 +75,12 @@ word _held(home: String) -> Bool
     file.unlock(lock)
     false
 
-word _describe(home: String, item: agent.Item, at-opt: Option<_At>, job-opt: Option<_Job>, held: Bool) -> _Desc
+word _describe(home: String, item: agent.Item, at-opt: Option<saved.Progress>, job-opt: Option<_Job>, held: Bool) -> _Desc
     let at = match at-opt
         case Option.Some(value)
             value
         case Option.None
-            _At()
+            saved.Progress()
     let landing = land.read(home, item.id) catch (Option.None)
     match landing
         case Option.Some(done)
@@ -277,20 +265,14 @@ word _cost(home: String, id: Int) -> String
         return ""
     _money(sum)
 
-word _issue-title(home: String, item: agent.Item) -> String
-    let path = file.join(home, "tickets/" + int.to-string(item.id) + "/issue.json")
-    if not file.exists(path)
-        return ""
-    let raw = file.read(path) catch ""
-    let doc = json.parse(raw) catch problem
-        return ""
-    json.text(doc, "title") catch ""
+word _issue(home: String, item: agent.Item) -> saved.Issue
+    saved.issue(saved.folder(home, item.id)) catch saved.Issue()
 
 word _title(home: String, item: agent.Item) -> String
-    let known = _issue-title(home, item)
+    let known = _issue(home, item).title
     if known != ""
         return known
-    if item.words == "" or choose.number(item.words) == item.words
+    if item.words == "" or saved.number(item.words) == item.words
         return ""
     if not file.exists(item.words)
         return ""
@@ -300,40 +282,27 @@ word _title(home: String, item: agent.Item) -> String
         return text.slice(first, 2)
     first
 
-word _issue-number(home: String, item: agent.Item) -> String
-    let path = file.join(home, "tickets/" + int.to-string(item.id) + "/issue.json")
-    if not file.exists(path)
-        return ""
-    let doc = json.parse(file.read(path) catch "") catch problem
-        return ""
-    json.text(doc, "number") catch ""
-
 word _number-of(home: String, item: agent.Item) -> String
-    let known = _issue-number(home, item)
+    let known = _issue(home, item).number
     if known != ""
         return known
-    var number = choose.number(item.words)
+    var number = saved.number(item.words)
     if number == ""
-        number = choose.number(file.base(item.words))
+        number = saved.number(file.base(item.words))
     if number == ""
         number = int.to-string(item.id)
     number
 
 ## The ticket rows of one project, newest first.
 word rows-at(home: String, name: String, all: Bool) -> List<Row>
-    let state = inbox.read-state(home) catch agent.State()
-    let items: List<agent.Item> = []
-    for item in state.items
-        list.append(items, item)
-    for item in inbox.pending(home, state)
-        list.append(items, item)
+    let items = saved.every(home) catch []
     let held = _held(home)
     let now = _now-secs()
     let out: List<Row> = []
     for item in items
-        let ticket = file.join(home, "tickets/" + int.to-string(item.id))
+        let ticket = saved.folder(home, item.id)
         let progress = ticket + "/progress.json"
-        let at-opt = _read-at(progress)
+        let at-opt = _progress(ticket)
         let job-opt = _read-job(home, item.id)
         let desc = _describe(home, item, at-opt, job-opt, held)
         let since = match at-opt

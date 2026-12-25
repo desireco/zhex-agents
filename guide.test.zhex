@@ -2,12 +2,12 @@ use agent
 use chat
 use example
 use guide
+use manual
 use project
 use reviewer
 use runner
 use serve
 use task
-use ticket
 use std/process
 
 use test-support
@@ -269,10 +269,10 @@ word test-tables-on-pages()
     let ticket-config = _cli("ticket.zhex", ["llm", "config"], vars) try
     check.equal(ticket-config.exit-code, 0, ticket-config.stderr)
     _has-fields(ticket-config.stdout, project.fields())
-    _has-fields(ticket-config.stdout, ticket.environment())
-    _has-fields(ticket-config.stdout, ticket.options())
+    _has-fields(ticket-config.stdout, manual.environment())
+    _has-fields(ticket-config.stdout, manual.options())
     let ticket-first = _cli("ticket.zhex", ["llm"], vars) try
-    _has-commands(ticket-first.stdout, "ticket", ticket.commands())
+    _has-commands(ticket-first.stdout, "ticket", manual.commands())
     let ticket-serve = _cli("ticket.zhex", ["llm", "serve"], vars) try
     check.true(text.contains(ticket-serve.stdout, "does not serve"), ticket-serve.stdout)
     for m in serve.methods()

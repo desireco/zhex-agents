@@ -37,7 +37,7 @@ Modules are siblings in one folder.
 - `guide.zhex` — the `--llm` pages: the order, the character limits, and pages written from tables.
 - `chat.zhex` — the terminal chat command and its worker.
 - `screen.zhex` — the pure words that decide what the chat screen draws.
-- `ticket.zhex` — the ticket agent. `project.zhex` reads its project file, `choose.zhex` picks a named project, `inbox.zhex` holds tickets told during a run, `status.zhex` makes the status lines, `checkout.zhex` makes its branches and worktrees, `land.zhex` takes an approved ticket to the base branch, `review.zhex` holds a review, and `trying.zhex` holds a try: an agent that did not build the ticket uses the finished change in a copy of the worktree.
+- `ticket.zhex` — the command line of the ticket agent. `building.zhex` holds its steps, from the worktree to the review; `answers.zhex` what the owner says about a built ticket; `land.zhex` takes an approved one to the base branch; `clean.zhex` frees the disk; `status.zhex` makes the status lines; `manual.zhex` the `--llm` pages. They share `saved.zhex`, the one place that reads and writes a ticket's files. `project.zhex` reads the project file, `choose.zhex` picks a named project, `checkout.zhex` makes branches and worktrees, `review.zhex` holds a review, and `trying.zhex` a try: an agent that did not build the ticket uses the finished change in a copy of the worktree. The queue, and what is told during a run, are the framework's.
 - `install.sh` — compiles `ticket.zhex` and `lead.zhex` and moves them into `~/.local/bin` or the folder given.
 - `lead.zhex` — from a goal to finished work, with `ticket` as a program.
 - `reviewer.zhex` — the reviewer by itself.

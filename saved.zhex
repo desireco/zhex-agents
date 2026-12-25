@@ -1,0 +1,158 @@
+# What a project's home keeps: its queue in state.json, and for each ticket a
+# folder tickets/<id>/ with what was asked, where it is built and how far it
+# is. Every command reads and writes these files here.
+
+use agent
+use basics
+use checkout
+use mail
+
+## A ticket as it was when it was taken up.
+type Issue = record
+    number: String = ""
+    title: String = ""
+    body: String = ""
+
+## How far a ticket is. `start` is the commit of the last round, `previous` the
+## one before it. `instructions` and `checks` are the project's, as they were
+## when the ticket began.
+type Progress = record
+    phase: String = "create"
+    round: Int = 1
+    start: String = ""
+    findings: String = ""
+    revision: String = ""
+    notes: String = ""
+    previous: String = ""
+    since: String = ""
+    failed: String = ""
+    files: String = ""
+    instructions: String = ""
+    checks: List<String> = []
+    reason: String = ""
+
+word _read(path: String) -> String
+    file.read(path) catch problem
+        return err(error.new("saved", path + ": " + error.message(problem)))
+
+word _damaged(path: String, problem: Error) -> Error
+    error.new("state-invalid", path + ": " + error.message(problem))
+
+## The queue of a home, or an empty one when it has none.
+word state(home: String) -> agent.State
+    let path = home + "/state.json"
+    if not file.exists(path)
+        return agent.State()
+    json.decode(_read(path) try, agent.State()) catch problem
+        return err(_damaged(path, problem))
+
+## Save the queue whole.
+word save-state(home: String, now: agent.State) -> Unit
+    basics.replace(home + "/state.json", json.encode(now) try) try
+
+## Give one item of the queue its status and result.
+word set-item(now: agent.State, id: Int, status: String, result: String) -> Unit
+    for at in range(0, list.length(now.items))
+        if now.items[at].id == id
+            now.items[at] = agent.Item(id, now.items[at].words, status, result)
+
+## The folder of one ticket.
+word folder(home: String, id: Int) -> String
+    file.join(home, "tickets/" + id)
+
+## The folder of a round's review or of the owner's answer to it.
+word review-folder(ticket: String, at: Progress) -> String
+    ticket + "/review-" + at.round
+
+## True when a ticket has begun.
+word begun(ticket: String) -> Bool
+    file.exists(ticket + "/progress.json")
+
+## How far the ticket in this folder is.
+word progress(ticket: String) -> Progress
+    let path = ticket + "/progress.json"
+    json.decode(_read(path) try, Progress()) catch problem
+        return err(_damaged(path, problem))
+
+## Save how far a ticket is.
+word save-progress(ticket: String, at: Progress) -> Unit
+    basics.replace(ticket + "/progress.json", json.encode(at) try) try
+
+## The branch and worktree of a ticket.
+word tree(ticket: String) -> checkout.Tree
+    let path = ticket + "/tree.json"
+    json.decode(_read(path) try, checkout.Tree("", "", "", "", "")) catch problem
+        return err(_damaged(path, problem))
+
+## Save the branch and worktree of a ticket.
+word save-tree(ticket: String, at: checkout.Tree) -> Unit
+    basics.replace(ticket + "/tree.json", json.encode(at) try) try
+
+## What was asked. It is empty when the ticket was never read.
+word issue(ticket: String) -> Issue
+    let path = ticket + "/issue.json"
+    if not file.exists(path)
+        return Issue()
+    json.decode(_read(path) try, Issue()) catch problem
+        return err(_damaged(path, problem))
+
+## The digits a text begins with.
+word number(raw: String) -> String
+    var n = 0
+    while n < text.length(raw) and text.code-at(raw, n) >= 48 and text.code-at(raw, n) <= 57
+        n = n + 1
+    text.slice(raw, 0, n)
+
+## True when a ticket answers to key: its words, its file name or its number.
+word same(item: agent.Item, key: String) -> Bool
+    if item.words == key
+        return true
+    if number(item.words) == item.words
+        return false
+    let base = file.base(item.words)
+    if base == key
+        return true
+    if number(key) != key
+        return false
+    var own = number(base)
+    if own == ""
+        own = int.to-string(item.id)
+    own == key
+
+## The one ticket a key names. Refused when none or several match.
+word one(items: List<agent.Item>, key: String) -> agent.Item
+    let found = [item for item in items if same(item, key)]
+    if list.length(found) == 0
+        let waits = [item.words for item in items if item.status == "waiting"]
+        let names = if list.length(waits) == 0
+            "none"
+        else
+            text.join(waits, ", ")
+        return err(error.new("ticket", "unknown ticket " + key + "; waiting: " + names))
+    if list.length(found) > 1
+        return err(error.new("ticket", "several tickets are named " + key + ": " + text.join([item.words for item in found], ", ")))
+    found[0]
+
+## Tickets told while a run was going, that it has not taken up yet. Their
+## numbers are the ones they will get.
+word waiting(home: String, now: agent.State) -> List<agent.Item>
+    var id = 1
+    for item in now.items
+        if item.id >= id
+            id = item.id + 1
+    let out: List<agent.Item> = []
+    let names = mail.waiting(home) catch []
+    for name in names
+        let letter = mail.open(home, name) catch (mail.Letter(item: -1))
+        if letter.item == 0 and not list.contains(now.taken, name)
+            list.append(out, agent.Item(id, letter.words))
+            id = id + 1
+    out
+
+## Every ticket of a home, also those not taken up yet.
+word every(home: String) -> List<agent.Item>
+    let now = state(home) try
+    let out: List<agent.Item> = []
+    for item in now.items
+        list.append(out, item)
+    list.append-all(out, waiting(home, now))

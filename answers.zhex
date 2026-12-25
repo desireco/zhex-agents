@@ -1,0 +1,325 @@
+# What the owner says about a built ticket: show it, approve it, send it back,
+# or have it tried.
+
+use agent
+use basics
+use building
+use checkout
+use checks
+use clean
+use frontmatter
+use job
+use land
+use project
+use review
+use saved
+use status
+use task
+use trying
+
+word _check-head(tree: checkout.Tree, at: saved.Progress) -> Unit
+    checkout.verify(tree, true) try
+    let head = checkout.git-output(tree.folder, ["rev-parse", "HEAD"]) try
+    let ref = checkout.git-output(tree.repository, ["rev-parse", "refs/heads/" + tree.branch]) try
+    if head != at.start or ref != at.start
+        return err(error.new("ticket", "branch " + tree.branch + " changed since the build; expected " + at.start + ", found " + ref))
+
+## Show a ticket: where it is, what was found, and how to look at it.
+word show(p: project.Project, home: String, args: List<String>) -> Unit
+    let whole = list.length(args) == 2 and (args[1] == "--diff" or args[1] == "-diff")
+    if list.length(args) != 1 and not whole
+        return err(error.new("usage", "expected show <ticket> [--diff]"))
+    # A reader takes no lock: state.json and progress.json are replaced whole.
+    let state = saved.state(home) try
+    let item = saved.one(state.items, args[0]) try
+    let ticket = saved.folder(home, item.id)
+    let tree = saved.tree(ticket) try
+    let at = saved.progress(ticket) try
+    let note = building.changed-line(p, item, at)
+    if note != ""
+        print(note)
+    for line in land.lines(home, item.id) try
+        print(line)
+    print("branch: " + tree.branch)
+    print("worktree: " + tree.folder)
+    print("round: " + at.round)
+    if at.phase == "waiting"
+        print("waiting since " + at.since)
+    if at.findings == ""
+        print("findings: none")
+    else
+        print("findings:\n" + at.findings)
+    if at.phase == "waiting" or item.status == "done"
+        print("checks, all passed:")
+    else
+        print("checks:")
+    for command in at.checks
+        print("- " + command)
+    for line in trying.lines(ticket, at.round) try
+        print(line)
+    for row in status.rows-at(home, "", true)
+        if row.id == item.id and row.cost != ""
+            print("cost: " + row.cost)
+    if at.files != ""
+        print("files:")
+        for one in text.split(at.files, "\n")
+            print("- " + one)
+    let where = "cd '" + text.replace(tree.folder, "'", "'\\''") + "'"
+    print(where)
+    let range = tree.base + ".." + tree.branch
+    print("git log --oneline " + range)
+    print("git diff " + range)
+    if at.round > 1 and at.previous != ""
+        print("since last review:")
+        print("git diff " + at.previous + ".." + tree.branch)
+    if whole
+        let change = checkout.run(tree.folder, ["diff", "--no-ext-diff", "--no-textconv", "--no-color", range]) try
+        if change.exit-code != 0
+            return err(error.new("git", "git diff failed: " + text.trim(change.stderr)))
+        print("\n" + change.stdout)
+        if change.truncated
+            print("[the change is longer; read the rest in the worktree]")
+
+word _status-entries(folder: String) -> List<String>
+    let raw = checkout.status(folder) try
+    let nul = text.from-code-points([0])
+    [one for one in text.split(raw, nul) if one != ""]
+
+word _tracked-changes(folder: String) -> List<String>
+    let entries = _status-entries(folder) try
+    [text.slice(entry, 3) for entry in entries if not text.starts-with(entry, "??")]
+
+# Hold a lock the owner's command needs, or say what to do.
+word _hold(path: String, busy: String) -> Lock
+    file.lock(path, false, false) catch problem
+        if _busy(problem)
+            return err(error.new("ticket", busy))
+        return err(problem)
+
+# Why landing stopped, or "" when it did not.
+word _landing(home: String, item: agent.Item) -> String
+    match land.read(home, item.id) try
+        case Option.Some(found)
+            if land.stopped(found)
+                return land.why(found)
+        case Option.None
+            pass
+    ""
+
+# The owner may answer a ticket that waits, is blocked, or whose landing
+# stopped. One that was approved just before a stop can be approved again.
+word _answerable(home: String, item: agent.Item, at: saved.Progress) -> Unit
+    let over = "round " + at.round + " of " + item.words + " has passed"
+    if item.status == "done"
+        if _landing(home, item) try == ""
+            return err(error.new("ticket", over))
+    elif not list.contains(["waiting", "blocked", "done"], at.phase) or item.status == "next"
+        return err(error.new("ticket", item.words + " is at " + at.phase + ", not waiting or blocked"))
+
+# The owner's own changes have to be committed: they are not the builder's.
+word _clean-tree(tree: checkout.Tree, item: agent.Item) -> Unit
+    checkout.verify(tree) try
+    let tracked = _tracked-changes(tree.folder) try
+    if list.length(tracked) > 0
+        return err(error.new("ticket", item.words + ": tracked file has a change; commit it or take it back: " + text.join(tracked, ", ")))
+
+# During a run only the answer is saved, for the round that waits; the run
+# takes it up.
+word _answer-later(p: project.Project, ticket: String, item: agent.Item, at: saved.Progress, verdict: String, words: String) -> Unit
+    if at.phase != "waiting"
+        return err(error.new("ticket", item.words + " is " + at.phase + " and a run is going; send the words again when the run has ended"))
+    let tree = saved.tree(ticket) try
+    _clean-tree(tree, item) try
+    _check-head(tree, at) try
+    review.answer(saved.review-folder(ticket, at), verdict, words) try
+    print("the answer to " + item.words + " is saved; the next run takes it up")
+
+word _busy(problem: Error) -> Bool
+    error.code(problem) == "file-lock" and error.detail(problem, "reason") == "busy"
+
+# Approve or send back. `answer` has the locks held while it works.
+word _owner(p: project.Project, home: String, key: String, verdict: String, words: String, answer: (String, agent.State, agent.Item, saved.Progress) -> Result<Unit, Error>) -> Unit
+    let state = saved.state(home) try
+    let item = saved.one(state.items, key) try
+    let ticket = saved.folder(home, item.id)
+    if not saved.begun(ticket)
+        return err(error.new("ticket", item.words + " has not started yet"))
+    let at = saved.progress(ticket) try
+    _answerable(home, item, at) try
+    if at.phase == "waiting" and building.answered(ticket, at)
+        return err(error.new("ticket", "round " + at.round + " of " + item.words + " was already answered"))
+    let lock = file.lock(home + "/state.lock", false, false) catch problem
+        if not _busy(problem)
+            return err(problem)
+        _answer-later(p, ticket, item, at, verdict, words) try
+        return
+    defer file.unlock(lock)
+    let landing = _hold(ticket + "/land.lock", "a land is going for " + item.words) try
+    defer file.unlock(landing)
+    let working = _hold(ticket + "/lock", item.words + " is being worked on; try again when that has ended") try
+    defer file.unlock(working)
+    # Read again: a run may have ended between the first look and the lock.
+    let fresh = saved.state(home) try
+    let found = saved.one(fresh.items, key) try
+    let now = saved.progress(ticket) try
+    _answerable(home, found, now) try
+    answer(ticket, fresh, found, now) try
+
+# The checks the owner's own commit has to pass. Files they leave behind are
+# remembered, as after a build.
+word _owner-checks(p: project.Project, home: String, ticket: String, item: agent.Item, at: saved.Progress, tree: checkout.Tree) -> Unit
+    let path = home + "/jobs/" + int.to-string(item.id) + "-build.md"
+    if not file.exists(path)
+        let work = building.work(p, ticket, item, at) try
+        job.prepare(agent.Context(building.nobody(), "", home), item, work.build) try
+    let build = task.parse(file.read(path) try) try
+    let dirty = checkout.status(tree.folder) try
+    let before = checkout.made(tree.folder, build.check-files) try
+    let verdict = checks.run(at.checks, tree.folder, build.check-timeout-ms, task.check-rules(build) try) try
+    let made = checkout.made-after(tree.folder, dirty, build.check-files, before) try
+    basics.replace(path, frontmatter.with-fields(file.read(path) try, {"check-files": frontmatter.quoted(made) try}) try) try
+    if not verdict.passed
+        return err(error.new("ticket", "cannot approve " + item.words + ": checks failed\n" + verdict.summary))
+
+# Approving says: the commit the branch is at now is good. When that is not the
+# one that was built and checked, the checks run first.
+word _approve(p: project.Project, home: String, ticket: String, state: agent.State, item: agent.Item, at: saved.Progress) -> Result<Unit, Error>
+    let planned = saved.tree(ticket) try
+    _clean-tree(planned, item) try
+    let base = building.on-its-base(p, ticket, planned) try
+    let tree = saved.tree(ticket) try
+    let head = checkout.git-output(tree.folder, ["rev-parse", "HEAD"]) try
+    if at.phase == "blocked" and head == base
+        return err(error.new("ticket", "cannot approve " + item.words + ": no commit on " + tree.branch))
+    if head != at.start or at.phase == "blocked"
+        _owner-checks(p, home, ticket, item, at, tree) try
+        _clean-tree(tree, item) try
+        if checkout.git-output(tree.folder, ["rev-parse", "HEAD"]) try != head
+            return err(error.new("ticket", "cannot approve " + item.words + ": the branch changed while its checks ran"))
+    let words = "Approved by owner.\nverdict: approve"
+    if at.phase == "waiting"
+        review.answer(saved.review-folder(ticket, at), "approve", words) try
+    let done = saved.Progress(phase: "done", round: at.round, start: head, findings: words, notes: at.notes, previous: base, since: at.since, files: building.changed(tree, base) try, instructions: at.instructions, checks: at.checks)
+    let report = building.report(tree, done)
+    saved.save-progress(ticket, done) try
+    saved.set-item(state, item.id, "done", report)
+    saved.save-state(home, state) try
+    # The landing starts again, from the commit that was approved.
+    if item.status == "done"
+        land.reset(home, item.id) try
+    clean.finish(home, item) catch problem
+        console.err("note: " + error.message(problem))
+    print("approved " + item.words + " at " + head + "\n" + report)
+    ok()
+
+## Approve a ticket: the commit on its branch is good.
+word approve(p: project.Project, home: String, args: List<String>) -> Unit
+    if list.length(args) != 1
+        return err(error.new("usage", "expected approve <ticket>"))
+    _owner(p, home, args[0], "approve", "Approved by owner.\nverdict: approve", _approve(p, home, _, _, _, _)) try
+
+## Try a built ticket: the trier named in the project file uses the change in a
+## copy of the worktree and keeps what it saw. The ticket stays waiting, the
+## branch holds nothing new, and the findings are shown again by `ticket show`.
+word try-it(p: project.Project, home: String, args: List<String>) -> Unit
+    if list.length(args) != 1
+        return err(error.new("usage", "expected try <ticket>"))
+    let state = saved.state(home) try
+    let item = saved.one(state.items, args[0]) try
+    let ticket = saved.folder(home, item.id)
+    if not saved.begun(ticket)
+        return err(error.new("ticket", item.words + " has not started yet"))
+    let at = saved.progress(ticket) try
+    if at.phase != "waiting"
+        return err(error.new("ticket", "round " + at.round + " of " + item.words + " is " + at.phase + ", not waiting"))
+    let held = _hold(ticket + "/lock", item.words + " is being worked on; try it when the run has ended") try
+    defer file.unlock(held)
+    let tree = saved.tree(ticket) try
+    _check-head(tree, at) try
+    let work = building.work(p, ticket, item, at) try
+    let next = building.try-it(agent.Context(building.nobody(), "", home), p, item, work, at) try
+    if next.reason != at.reason
+        saved.save-progress(ticket, next) try
+    for line in trying.lines(ticket, at.round) try
+        print(line)
+    if text.starts-with(next.reason, "the try failed")
+        return err(error.new("try", next.reason))
+
+# Send the words to the builder, as the next round. A ticket that failed
+# before its first build goes on at the step that failed.
+word _send-back(p: project.Project, home: String, words: String, instructions: Bool, ticket: String, state: agent.State, item: agent.Item, before: saved.Progress) -> Result<Unit, Error>
+    var at = before
+    if instructions
+        at = saved.Progress(phase: at.phase, round: at.round, start: at.start, findings: at.findings, revision: at.revision, notes: at.notes, previous: at.previous, since: at.since, failed: at.failed, files: at.files, instructions: p.instructions, checks: p.checks, reason: at.reason)
+        saved.save-progress(ticket, at) try
+        let work = building.work(p, ticket, item, at) try
+        job.reinstruct(agent.Context(building.nobody(), "", home), item, work.build) try
+    let context = agent.Context(building.nobody(), "", home)
+    let landing = _landing(home, item) try
+    let findings = if landing == ""
+        words
+    else
+        landing + "\n\n" + words
+    if at.failed == "create" or at.failed == "prepare"
+        _go-on(home, ticket, state, item, saved.Progress(phase: at.failed, findings: findings, notes: at.notes, instructions: at.instructions, checks: at.checks)) try
+        return ok()
+    let planned = saved.tree(ticket) try
+    _clean-tree(planned, item) try
+    let base = building.on-its-base(p, ticket, planned) try
+    let tree = saved.tree(ticket) try
+    if at.phase == "waiting"
+        review.answer(saved.review-folder(ticket, at), "changes needed", findings) try
+    let work = building.work(p, ticket, item, at) try
+    let revision = job.revision(context, item, work.build) try
+    _go-on(home, ticket, state, item, building.again(at, findings, building.head(work) try, revision, base, building.changed(tree, base) try)) try
+    ok()
+
+# The progress goes first. Stopped after it, the item is still the owner's, and
+# they can send the words again or run.
+word _go-on(home: String, ticket: String, state: agent.State, item: agent.Item, next: saved.Progress) -> Unit
+    saved.save-progress(ticket, next) try
+    if item.status == "done"
+        land.reset(home, item.id) try
+    saved.set-item(state, item.id, "next", "")
+    saved.save-state(home, state) try
+    print("sent back " + item.words + " for round " + next.round)
+
+## Send a ticket back to its builder with the owner's words.
+word change(p: project.Project, home: String, args: List<String>) -> Unit
+    if list.length(args) < 2
+        return err(error.new("usage", "expected change <ticket> <words> or --file <path> or --findings [<numbers>]"))
+    let kind = args[1]
+    let words = if kind == "--new-instructions"
+        let said = text.trim(text.join(args[2:], " "))
+        if said == ""
+            "The instructions and checks have changed."
+        else
+            said
+    elif kind == "--findings"
+        _findings(home, args) try
+    elif kind == "--file"
+        if list.length(args) != 3
+            return err(error.new("usage", "expected change <ticket> --file <path>"))
+        text.trim(file.read(args[2]) try)
+    else
+        text.trim(text.join(args[1:], " "))
+    if words == ""
+        return err(error.new("ticket", "expected words to send back"))
+    let findings = words + "\nverdict: changes needed"
+    _owner(p, home, args[0], "changes needed", findings, _send-back(p, home, findings, kind == "--new-instructions", _, _, _, _)) try
+
+# What the trier found: all of it, or the numbers the owner named.
+word _findings(home: String, args: List<String>) -> String
+    if list.length(args) > 3
+        return err(error.new("usage", "expected change <ticket> --findings [<numbers>]"))
+    let wanted: List<Int> = []
+    if list.length(args) == 3
+        for part in text.split(args[2], ",")
+            let n = text.to-int(text.trim(part)) catch 0
+            if n < 1
+                return err(error.new("usage", "expected change <ticket> --findings [<numbers>], such as 1,3"))
+            list.append(wanted, n)
+    let item = saved.one((saved.state(home) try).items, args[0]) try
+    let ticket = saved.folder(home, item.id)
+    let at = saved.progress(ticket) try
+    trying.chosen(trying.saved(ticket, at.round) try, wanted) try

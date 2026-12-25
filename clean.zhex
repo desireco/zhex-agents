@@ -1,0 +1,247 @@
+# What finished work still holds on the disk, and how it is given back.
+
+use agent
+use checkout
+use harness
+use project
+use saved
+use std/process
+use task
+
+## The sessions folder used by the harness.
+## Without one, nothing may be taken for a session, so this fails.
+word _sessions() -> String
+    project.absolute(harness.sessions-root(harness.Settings()) try) try
+
+## True when path, resolved, is the folder itself or inside it, so a link
+## that leads out is refused.
+word _inside(path: String, folder: String) -> Bool
+    if folder == "" or folder == "/"
+        return false
+    let real = project.absolute(path) catch ""
+    real != "" and (real == folder or text.starts-with(real, folder + "/"))
+
+## Empty a folder. A link is removed itself, never followed.
+word _empty(folder: String) -> Unit
+    if not file.exists(folder)
+        return
+    let real = project.absolute(folder) try
+    if real != folder
+        file.delete-tree(folder) try
+        return
+    let names: List<String> = file.list(folder) catch []
+    for name in names
+        if name != "." and name != ".."
+            file.delete-tree(file.join(folder, name)) try
+
+## Empty the caches of a finished item's zhex sessions. Only a session this
+## program made, under its own sessions folder, is touched.
+word finish(home: String, item: agent.Item) -> Unit
+    let root = project.absolute(home) try
+    let jobs = file.join(root, "jobs")
+    if not file.exists(jobs)
+        return
+    let names: List<String> = file.list(jobs) catch []
+    for name in names
+        if text.starts-with(name, int.to-string(item.id) + "-") and text.ends-with(name, ".md")
+            let saved = task.parse(file.read(file.join(jobs, name)) try) try
+            let session = saved.session
+            if session == "" or not text.starts-with(session, "/")
+                continue
+            let real = project.absolute(session) try
+            if not _inside(real, _sessions() try)
+                continue
+            if not file.exists(real + "/meter.json") or not file.exists(real + "/context/transcript.json")
+                continue
+            _empty(real + "/tmp") try
+
+## The bytes a path holds, from du, which does not follow links.
+word _size(path: String) -> Int
+    if not file.exists(path)
+        return 0
+    let ran = process.run(["du", "-s", "-B1", "--", path]) catch problem
+        return 0
+    if ran.exit-code != 0 or ran.truncated
+        return 0
+    text.to-int(text.split(text.trim(ran.stdout), "\t")[0]) catch 0
+
+# True when a path is a link or a folder with something in it.
+word _holds(path: String) -> Bool
+    if not file.exists(path)
+        return false
+    let real = project.absolute(path) catch ""
+    if real != path
+        return true
+    let names: List<String> = file.list(path) catch []
+    for name in names
+        if name != "." and name != ".."
+            return true
+    false
+
+# A size, in the unit a person reads.
+word _shown(size: Int) -> String
+    if size >= 1_000_000_000
+        return _share(size, 1_000_000_000) + " GB"
+    if size >= 1_000_000
+        return _share(size, 1_000_000) + " MB"
+    if size >= 1000
+        return _share(size, 1000) + " KB"
+    int.to-string(size) + " B"
+
+word _share(size: Int, unit: Int) -> String
+    let whole = size / unit
+    let part = size % unit * 10 / unit
+    if part == 0
+        return int.to-string(whole)
+    int.to-string(whole) + "." + int.to-string(part)
+
+## A branch is merged when its commit is in the project's base, or its whole
+## change is there already, as after a squash. When in doubt it is not.
+word _merged(tree: checkout.Tree, base: String) -> Bool
+    let head = checkout.git-output(tree.repository, ["rev-parse", "--verify", "refs/heads/" + tree.branch]) try
+    let inside = checkout.run(tree.repository, ["merge-base", "--is-ancestor", head, base]) try
+    if inside.exit-code == 0
+        return true
+    if inside.exit-code != 1
+        return err(error.new("git", "cannot tell whether " + tree.branch + " is merged: " + text.trim(inside.stderr)))
+    let cherry = checkout.git-output(tree.repository, ["cherry", base, head]) try
+    var applied = true
+    for line in text.split(cherry, "\n")
+        if text.starts-with(line, "+")
+            applied = false
+    if applied
+        return true
+    let same = checkout.run(tree.repository, ["diff", "--quiet", "--no-ext-diff", base, head]) try
+    if same.exit-code == 0
+        return true
+    if same.exit-code != 1
+        return err(error.new("git", "cannot tell whether " + tree.branch + " is merged: " + text.trim(same.stderr)))
+    false
+
+## What finished work still holds, ready to remove.
+type _Claim = record
+    what: String
+    path: String
+    size: Int
+
+## Free the disk of finished work: the caches of done tickets, their review
+## copies, and their worktrees whose branch is merged and holds no change of
+## its own. Nothing changes without --yes, and work that waits or runs, a
+## branch that is not merged, and a folder this program did not make are left
+## alone.
+word command(p: project.Project, home: String, args: List<String>) -> Unit
+    for part in args
+        if part != "--yes"
+            return err(error.new("usage", "expected clean [--yes]"))
+    let root = project.absolute(home) try
+    let lock = file.lock(root + "/state.lock", false, false) catch problem
+        if error.code(problem) == "file-lock" and error.detail(problem, "reason") == "busy"
+            print("a run is going; clean when it has ended")
+            return
+        return err(problem)
+    defer file.unlock(lock)
+    if not file.exists(root + "/state.json")
+        print("nothing to clean")
+        return
+    let state = saved.state(root) try
+    let claims: List<_Claim> = []
+    let seen: List<String> = []
+    let others: List<String> = []
+    let base = checkout.git-output(p.repository, ["rev-parse", "--verify", "--end-of-options", p.base + "^{commit}"]) try
+    for item in state.items
+        if item.status != "done"
+            continue
+        let ticket = saved.folder(root, item.id)
+        # A stopped review's copy of the worktree.
+        if file.exists(ticket)
+            let rounds: List<String> = file.list(ticket) catch []
+            for name in rounds
+                # A stopped review's copy of the worktree.
+                if text.starts-with(name, "review-")
+                    for attempt in ["1", "2"]
+                        for part in ["files", "displaced"]
+                            let copy = file.join(ticket, name + "/" + attempt + "/" + part)
+                            if file.exists(copy) and not list.contains(seen, copy) and _holds(copy)
+                                list.append(seen, copy)
+                                list.append(claims, _Claim("review copy", copy, _size(copy)))
+                # The trier's copies of the worktree.
+                if text.starts-with(name, "try-")
+                    for part in ["place", "again"]
+                        let copy = file.join(ticket, name + "/" + part)
+                        if file.exists(copy) and not list.contains(seen, copy) and _holds(copy)
+                            list.append(seen, copy)
+                            list.append(claims, _Claim("try copy", copy, _size(copy)))
+        # The cache of the zhex session its job named.
+        let jobs = file.join(root, "jobs")
+        if file.exists(jobs)
+            let files: List<String> = file.list(jobs) catch []
+            for name in files
+                if not text.starts-with(name, int.to-string(item.id) + "-") or not text.ends-with(name, ".md")
+                    continue
+                let saved = task.parse(file.read(file.join(jobs, name)) try) try
+                let session = saved.session
+                if session == "" or list.contains(seen, session)
+                    continue
+                list.append(seen, session)
+                if not text.starts-with(session, "/")
+                    continue
+                let real = project.absolute(session) try
+                if not _inside(real, _sessions() try) or not file.exists(real + "/meter.json") or not file.exists(real + "/context/transcript.json")
+                    list.append(others, session + " (not ours)")
+                    continue
+                let cache = real + "/tmp"
+                if file.exists(cache) and not list.contains(seen, cache) and _holds(cache)
+                    list.append(seen, cache)
+                    list.append(claims, _Claim("cache", cache, _size(cache)))
+        # Its worktree, when the branch is merged and nothing changed after.
+        if not file.exists(ticket + "/tree.json")
+            continue
+        let tree = saved.tree(ticket) catch checkout.Tree("", "", "", "", "")
+        if tree.folder == "" or not _inside(tree.folder, p.worktrees)
+            continue
+        var ours = true
+        checkout.verify(tree, true) catch problem
+            ours = false
+        if not ours
+            list.append(others, tree.folder + " (not ours)")
+            continue
+        let merged = _merged(tree, base) catch false
+        if not merged
+            list.append(others, tree.folder + " (its branch is not merged)")
+            continue
+        let left = checkout.changed-paths(tree.folder) try
+        if list.length(left) > 0
+            list.append(others, tree.folder + " (not committed: " + text.join(left, ", ") + ")")
+            continue
+        if not list.contains(seen, tree.folder)
+            list.append(seen, tree.folder)
+            list.append(claims, _Claim("worktree", tree.folder, _size(tree.folder)))
+    for path in others
+        print("left alone: " + path)
+    if list.length(claims) == 0
+        print("nothing to clean")
+        return
+    var total = 0
+    for claim in claims
+        print(claim.what + ": " + claim.path + " (" + _shown(claim.size) + ")")
+        total = total + claim.size
+    if not list.contains(args, "--yes")
+        print("clean would remove " + _shown(total) + " with --yes")
+        return
+    var freed = 0
+    for claim in claims
+        if claim.what == "review copy" or claim.what == "try copy"
+            file.delete-tree(claim.path) try
+            freed = freed + claim.size
+        elif claim.what == "cache"
+            _empty(claim.path) try
+            freed = freed + claim.size
+        else
+            # Git looks once more for changes at the moment it removes.
+            let gone = checkout.run(p.repository, ["worktree", "remove", "--", claim.path]) try
+            if gone.exit-code == 0
+                freed = freed + claim.size
+            else
+                print("could not remove " + claim.path + ": " + text.trim(gone.stderr))
+    if freed > 0
+        print("removed " + _shown(freed))

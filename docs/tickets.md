@@ -107,7 +107,7 @@ What happens now is `waiting to start`, `preparing`, `building`, `checking`, `in
 
 `ticket --llm` prints one page for another agent, and `ticket --llm config`, `serve`, `json` and `files` print one longer page at a time. It needs no project or state and changes nothing; under `zhex run`, write `ticket ... llm`.
 
-`ticket run` runs every project that has work, one after the other; `ticket run zhex` runs just that project. A ticket told while a run is going goes to `inbox/<id>.json` in the project's home, written whole and moved into place. The run takes the inbox up before it looks for its next ticket, and every later run does too. `status` shows such a ticket as `waiting to start`. Nothing is lost or taken twice when a run is stopped in between.
+`ticket run` runs every project that has work, one after the other; `ticket run zhex` runs just that project. A ticket told while a run is going goes to `mail/` in the project's home, and the run takes it up before it looks for its next ticket, and every later run does too. `status` shows such a ticket as `waiting to start`. Nothing is lost or taken twice when a run is stopped in between.
 
 A turn of the builder may take 30 minutes, or what `builder-timeout` says. When it takes longer, `run` goes on in the same conversation, up to three times in a row; then it stops, and the next `run` goes on. Cost and plan limits hold over all of it.
 
@@ -206,7 +206,7 @@ When landing stops, at a conflict, a red check or a file a check changed, you ca
 
 | Path | What it holds |
 | --- | --- |
-| `~/.zhex-agents/ticket/` | Home of the ticket agent when no named project is used: `state.json`, `state.lock`, `jobs/`, `tickets/`, `inbox/`, `sessions/`. |
+| `~/.zhex-agents/ticket/` | Home of the ticket agent when no named project is used: `state.json`, `state.lock`, `jobs/`, `tickets/`, `mail/`, `sessions/`. |
 | `~/.zhex-agents/projects/<name>.md` | Copy of a named project file. |
 | `~/.zhex-agents/projects/<name>/` | Home of a named project, with the same layout as `~/.zhex-agents/ticket/`. |
 | `~/.zhex-agents/<agent>/` | Home of an agent program, such as `~/.zhex-agents/clerk/state.json`; served sessions are under `sessions/<id>/`. |
@@ -216,7 +216,7 @@ When landing stops, at a conflict, a red check or a file a check changed, you ca
 | `~/.zhex-agents/remote/<id>.md` | Copy of a task on the machine it runs on. |
 | `~/.zhex-agents/bin/runner` | The compiled runner on another machine. |
 
-Inside a ticket home, `jobs/<item id>-<name>.md` holds each job, `tickets/<id>/` holds `issue.json`, `tree.json`, `progress.json`, `land.json`, `review-<round>/` and `try-<round>/`, and `inbox/<id>.json` holds a ticket told during a run. A `try-<round>/` folder holds `place/`, where the trier works, with its copy of the worktree (`files/`), its `home/` and its `tmp/`; `again/`, the fresh copies its commands ran in once more; and its `answer` and `findings.json`.
+Inside a ticket home, `jobs/<item id>-<name>.md` holds each job, `tickets/<id>/` holds `issue.json`, `tree.json`, `progress.json`, `land.json`, `review-<round>/` and `try-<round>/`, and `mail/` holds what was told during a run. A `try-<round>/` folder holds `place/`, where the trier works, with its copy of the worktree (`files/`), its `home/` and its `tmp/`; `again/`, the fresh copies its commands ran in once more; and its `answer` and `findings.json`.
 
 Each `zhex` session keeps its own build cache under its `tmp/` folder, in `~/.zhex-agents/zhex-sessions/<id>/tmp`; the conversation, the notes and the meter stay beside it. The cache is not shared: one session could then change what another one builds from. When a ticket is `done`, approved, the runner empties its sessions' `tmp/` folders; the conversation, the notes and the meter stay, so the session can still be continued. A ticket that waits or is blocked keeps everything, because it can still be continued.
 

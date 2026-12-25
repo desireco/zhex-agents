@@ -2,6 +2,7 @@ use frontmatter
 use agent
 use checkout
 use checks
+use mail
 use review
 use std/process
 use task
@@ -1226,7 +1227,6 @@ word test-review-copy()
     file.write(text.replace(file.read(progress) try, "\"phase\":\"done\"", "\"phase\":\"review\""), progress) try
     let state = root + "/home/state.json"
     file.write(text.replace(file.read(state) try, "\"status\":\"done\"", "\"status\":\"next\""), state) try
-    file.delete(root + "/home/tickets/1/result.json") try
     _call(root, ["run"]) try
     check.equal((_items(root) try)[0].status, "done")
     check.false(file.exists(copy))
@@ -1442,7 +1442,7 @@ word test-named-project()
     let after = _ncall(root, ["status"]) try
     check.true(text.contains(after, "done"), after)
 
-## A ticket told while a run is going waits in the inbox and is taken up.
+## A ticket told while a run is going waits in the mail and is taken up.
 word test-tell-during-run()
     let root = _sh(["mktemp", "-d"]) try
     defer _clean(root)
@@ -1454,7 +1454,7 @@ word test-tell-during-run()
     file.make-folder(root + "/notes", true) try
     file.write("# Added during run\nDo nothing.", root + "/notes/472.md") try
     _call(root, ["tell", "notes/472.md"]) try
-    check.true(file.exists(root + "/home/inbox/2.json"))
+    check.equal(list.length(file.list(root + "/home/mail") try), 1)
     let status-now = _call(root, ["status"]) try
     for part in ["building", "waiting to start", "Added during run"]
         check.true(text.contains(status-now, part), status-now)
@@ -1463,7 +1463,7 @@ word test-tell-during-run()
     let items = _items(root) try
     check.equal(list.length(items), 2)
     check.equal([item.status for item in items], ["waiting", "waiting"])
-    check.false(file.exists(root + "/home/inbox/2.json"))
+    check.equal(list.length(file.list(root + "/home/mail") try), 0)
 
 ## Two tells at once during a run are both kept, once each.
 word test-two-tells-at-once()
@@ -1487,18 +1487,17 @@ word test-two-tells-at-once()
     check.true(list.contains(words, "82"), text.join(words, ", "))
     check.equal([item.status for item in items], ["waiting", "waiting", "waiting"])
 
-## Killed after taking up an inbox file, the next run keeps one copy.
-word test-inbox-killed-after-take()
+## Killed after taking up a letter, the next run keeps one copy.
+word test-letter-killed-after-take()
     let root = _sh(["mktemp", "-d"]) try
     defer _clean(root)
     _setup-me(root, "slow\nbuild") try
-    file.make-folder(root + "/home/inbox", true) try
-    file.write(json.encode(agent.Item(1, "61")) try, root + "/home/inbox/1.json") try
+    mail.send(root + "/home", mail.Letter(words: "61")) try
     let child = proc.spawn(list.append(_command(root) try, "run"), root, true, _env(root), "inherit") try
     defer proc.kill(child)
     _until(root, "build.slow")
     check.equal(list.length(_items(root) try), 1)
-    check.false(file.exists(root + "/home/inbox/1.json"))
+    check.equal(list.length(file.list(root + "/home/mail") try), 0)
     proc.kill(child)
     proc.wait(child) catch 0
     file.write("go", root + "/build.go") try
@@ -1509,8 +1508,8 @@ word test-inbox-killed-after-take()
     check.equal(items[0].status, "waiting", items[0].result)
     check.equal(file.read(root + "/build.taken") try, "xx")
 
-## Killed before taking up an inbox file, the next run takes it up once.
-word test-inbox-killed-before-take()
+## Killed before taking up a letter, the next run takes it up once.
+word test-letter-killed-before-take()
     let root = _sh(["mktemp", "-d"]) try
     defer _clean(root)
     _setup-me(root, "slow\nbuild\nbuild") try
@@ -1519,17 +1518,17 @@ word test-inbox-killed-before-take()
     defer proc.kill(child)
     _until(root, "build.slow")
     _call(root, ["tell", "82"]) try
-    check.true(file.exists(root + "/home/inbox/2.json"))
+    check.equal(list.length(file.list(root + "/home/mail") try), 1)
     proc.kill(child)
     proc.wait(child) catch 0
-    check.true(file.exists(root + "/home/inbox/2.json"))
+    check.equal(list.length(file.list(root + "/home/mail") try), 1)
     file.write("go", root + "/build.go") try
     duration.sleep(duration.from-milliseconds(150)) try
     _call(root, ["run"]) try
     let items = _items(root) try
     check.equal(list.length(items), 2)
     check.equal([item.status for item in items], ["waiting", "waiting"])
-    check.false(file.exists(root + "/home/inbox/2.json"))
+    check.equal(list.length(file.list(root + "/home/mail") try), 0)
     check.equal(file.read(root + "/reads") try, "81\n82\n")
 
 ## An open ticket keeps the instructions and checks it began with; change
@@ -1905,7 +1904,6 @@ word test-try-interrupted()
     _kill(root, "try.slow") try
     let progress = file.read(root + "/home/tickets/1/progress.json") try
     check.true(text.contains(progress, "\"phase\":\"try\""), progress)
-    check.true(text.contains(progress, "\"after\":\"waiting\""), progress)
     check.equal(file.read(root + "/build.taken") try, "x")
     file.write("go", root + "/try.go") try
     _call(root, ["run"]) try

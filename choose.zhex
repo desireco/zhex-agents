@@ -1,7 +1,6 @@
 use basics
-use agent
-use inbox
 use project
+use saved
 
 word _bad(message: String) -> Error
     error.new("project", message)
@@ -74,43 +73,13 @@ word add-at(root: String, name: String, source: String) -> Unit
     file.make-folder-private(root, true) try
     basics.replace(target, contents) try
 
-word number(raw: String) -> String
-    var n = 0
-    while n < text.length(raw) and text.code-at(raw, n) >= 48 and text.code-at(raw, n) <= 57
-        n = n + 1
-    text.slice(raw, 0, n)
-
-## True when a ticket item answers to key by its words, file name or number.
-word same(item: agent.Item, key: String) -> Bool
-    if item.words == key
-        return true
-    if number(item.words) == item.words
-        return false
-    let base = file.base(item.words)
-    if base == key
-        return true
-    if number(key) != key
-        return false
-    var num = number(base)
-    if num == ""
-        num = int.to-string(item.id)
-    num == key
-
-word _items(home: String) -> List<agent.Item>
-    let state = inbox.read-state(home) catch agent.State()
-    let all: List<agent.Item> = []
-    for item in state.items
-        list.append(all, item)
-    for item in inbox.pending(home, state)
-        list.append(all, item)
-    all
-
 ## Names of the projects whose tickets answer to key.
 word with-ticket-at(root: String, key: String) -> List<String>
     let out: List<String> = []
     for name in names-at(root)
-        for item in _items(home-at(root, name))
-            if same(item, key)
+        let items = saved.every(home-at(root, name)) catch []
+        for item in items
+            if saved.same(item, key)
                 list.append(out, name)
                 break
     out

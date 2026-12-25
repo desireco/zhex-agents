@@ -1,4 +1,5 @@
 use agent
+use mail
 use status
 use std/process
 
@@ -32,7 +33,7 @@ word _only(home: String, all: Bool = true) -> status.Row
     check.equal(list.length(rows), 1)
     rows[0]
 
-## Waiting to start is an item not yet begun, and an inbox ticket too.
+## Waiting to start is an item not yet begun, and one told during a run too.
 word test-waiting-to-start()
     let root = test-support.sh(["mktemp", "-d"]) try
     defer test-support.clean(root)
@@ -44,10 +45,9 @@ word test-waiting-to-start()
     check.equal(row.state, "waiting to start")
     check.equal(row.number, "470")
     check.equal(row.title, "Wait here")
-    let inbox-home = root + "/inbox-home"
-    file.make-folder(inbox-home + "/inbox", true) try
-    file.write(json.encode(agent.Item(3, "475")) try, inbox-home + "/inbox/3.json") try
-    let waiting = _only(inbox-home)
+    let told = root + "/told"
+    mail.send(told, mail.Letter(words: "475")) try
+    let waiting = _only(told)
     check.equal(waiting.state, "waiting to start")
     check.equal(waiting.number, "475")
 

@@ -1,8 +1,15 @@
+use agent
 use choose
-use inbox
+use saved
 use std/process
 
 use test-support
+
+word _tell(home: String, words: String) -> Unit
+    file.make-folder(home, true) try
+    let now = saved.state(home) try
+    list.append(now.items, agent.Item(list.length(now.items) + 1, words))
+    saved.save-state(home, now) try
 
 word _project(repo: String, trees: String) -> String
     "---\nrepository: " + repo + "\nbase: main\nworktrees: " + trees + "\nbuilder: codex\nreviewer: opencode\n---\nKeep this.\n\n## Done when\n- true\n"
@@ -48,16 +55,16 @@ word test-pick-rules()
     defer test-support.clean(root)
     _two(root) try
     let projects = root + "/projects"
-    inbox.tell(projects + "/alpha", "11") try
-    inbox.tell(projects + "/beta", "12") try
+    _tell(projects + "/alpha", "11") try
+    _tell(projects + "/beta", "12") try
     check.equal(choose.pick-ticket-at(projects, "show", "11", root) try, "alpha")
     check.equal(choose.pick-ticket-at(projects, "show", "12", root) try, "beta")
     # The folder holds one project even when no ticket names one.
     file.make-folder(root + "/b/trees/ticket-1", true) try
     check.equal(choose.pick-ticket-at(projects, "tell", "99", root + "/b/trees/ticket-1") try, "beta")
     # Two projects with the ticket: the present folder chooses.
-    inbox.tell(projects + "/alpha", "99") try
-    inbox.tell(projects + "/beta", "99") try
+    _tell(projects + "/alpha", "99") try
+    _tell(projects + "/beta", "99") try
     file.make-folder(root + "/a/repo/sub", true) try
     check.equal(choose.pick-ticket-at(projects, "show", "99", root + "/a/repo/sub") try, "alpha")
     # The only project there is, even without a ticket or a folder.
@@ -75,8 +82,8 @@ word test-pick-open()
     let missing = choose.pick-ticket-at(projects, "show", "88", root) catch problem
         error.message(problem)
     check.true(text.contains(missing, "no project has a ticket 88"), missing)
-    inbox.tell(projects + "/alpha", "88") try
-    inbox.tell(projects + "/beta", "88") try
+    _tell(projects + "/alpha", "88") try
+    _tell(projects + "/beta", "88") try
     let said = choose.pick-ticket-at(projects, "show", "88", root) catch problem
         error.message(problem)
     for part in ["alpha", "beta", "ticket alpha show 88", "ticket beta show 88"]
