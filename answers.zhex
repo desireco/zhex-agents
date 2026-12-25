@@ -25,6 +25,10 @@ word _check-head(tree: checkout.Tree, at: saved.Progress) -> Unit
     if head != at.start or ref != at.start
         return err(error.new("ticket", "branch " + tree.branch + " changed since the build; expected " + at.start + ", found " + ref))
 
+# Much of what is shown was written by an agent or by others.
+word _print(words: String) -> Unit
+    print(basics.plain(words))
+
 ## Show a ticket: where it is, what was found, and how to look at it.
 word show(p: project.Project, home: String, args: List<String>) -> Unit
     let whole = list.length(args) == 2 and (args[1] == "--diff" or args[1] == "-diff")
@@ -36,56 +40,58 @@ word show(p: project.Project, home: String, args: List<String>) -> Unit
     let ticket = saved.folder(home, item.id)
     if not file.exists(ticket + "/tree.json")
         # Its text could not be read, or its branch not planned.
-        print(item.words + " has no branch yet: " + item.status + " " + item.result)
+        _print(item.words + " has no branch yet: " + item.status + " " + item.result)
         return
     let tree = saved.tree(ticket) try
     let at = saved.progress(ticket) try
     let note = building.changed-line(p, item, at)
     if note != ""
-        print(note)
+        _print(note)
     for line in land.lines(home, item.id) try
-        print(line)
+        _print(line)
     if board.unsaid(p, home, item)
-        print("not said on the ticket yet; the next run does it")
-    print("branch: " + tree.branch)
-    print("worktree: " + tree.folder)
-    print("round: " + at.round)
+        _print("not said on the ticket yet; the next run does it")
+    _print("branch: " + tree.branch)
+    _print("worktree: " + tree.folder)
+    _print("round: " + at.round)
     if at.phase == "waiting"
-        print("waiting since " + at.since)
+        _print("waiting since " + at.since)
+    if at.reason != ""
+        _print("why: " + at.reason)
     if at.findings == ""
-        print("findings: none")
+        _print("findings: none")
     else
-        print("findings:\n" + at.findings)
+        _print("findings:\n" + at.findings)
     if at.phase == "waiting" or item.status == "done"
-        print("checks, all passed:")
+        _print("checks, all passed:")
     else
-        print("checks:")
+        _print("checks:")
     for command in at.checks
-        print("- " + command)
+        _print("- " + command)
     for line in trying.lines(ticket, at.round) try
-        print(line)
+        _print(line)
     for row in status.rows-at(home, "", true)
         if row.id == item.id and row.cost != ""
-            print("cost: " + row.cost)
+            _print("cost: " + row.cost)
     if at.files != ""
-        print("files:")
+        _print("files:")
         for one in text.split(at.files, "\n")
-            print("- " + one)
+            _print("- " + one)
     let where = "cd '" + text.replace(tree.folder, "'", "'\\''") + "'"
-    print(where)
+    _print(where)
     let range = tree.base + ".." + tree.branch
-    print("git log --oneline " + range)
-    print("git diff " + range)
+    _print("git log --oneline " + range)
+    _print("git diff " + range)
     if at.round > 1 and at.previous != ""
-        print("since last review:")
-        print("git diff " + at.previous + ".." + tree.branch)
+        _print("since last review:")
+        _print("git diff " + at.previous + ".." + tree.branch)
     if whole
         let change = checkout.run(tree.folder, ["diff", "--no-ext-diff", "--no-textconv", "--no-color", range]) try
         if change.exit-code != 0
             return err(error.new("git", "git diff failed: " + text.trim(change.stderr)))
-        print("\n" + change.stdout)
+        _print("\n" + change.stdout)
         if change.truncated
-            print("[the change is longer; read the rest in the worktree]")
+            _print("[the change is longer; read the rest in the worktree]")
 
 word _status-entries(folder: String) -> List<String>
     let raw = checkout.status(folder) try
@@ -248,7 +254,7 @@ word try-it(p: project.Project, home: String, args: List<String>) -> Unit
     if next.reason != at.reason
         saved.save-progress(ticket, next) try
     for line in trying.lines(ticket, at.round) try
-        print(line)
+        _print(line)
     if text.starts-with(next.reason, "the try failed")
         return err(error.new("try", next.reason))
 

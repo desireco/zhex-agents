@@ -3,6 +3,7 @@
 # each topic. It moves and changes nothing in the folder.
 
 use agent
+use basics
 use budget
 use decide
 use executor
@@ -73,7 +74,12 @@ word _step(context: agent.Context, state: agent.State, item: agent.Item) -> Resu
         return ok(agent.next(state, "read", json.encode(Desk(desk.read, left[0])) try))
     let name = desk.now
     let done = json.encode(Desk(list.append(desk.read, name))) try
-    let words = file.read(folder + "/" + name) catch
+    # A link could bring in any file of the owner's.
+    let real = basics.absolute(folder + "/" + name) try
+    if real != basics.absolute(folder) try + "/" + name
+        agent.log(context, name + " is a link, and is left alone") try
+        return ok(agent.next(state, "look", done))
+    let words = file.read(real) catch
         return ok(agent.next(state, "look", done))
     if context.answer != ""
         _file(context.home, context.answer, name, "the owner chose this topic") try

@@ -129,3 +129,21 @@ word absolute(path: String) -> String
     if result.exit-code != 0 or result.truncated
         return err(error.new("path", "cannot resolve " + path + ": " + text.trim(result.stderr)))
     text.trim(result.stdout)
+
+## Words of others for the terminal: control characters, which could change the
+## screen or the clipboard, are shown and not sent. Lines and tabs stay.
+## > plain("a\x1b[2Jb")
+## a^[[2Jb
+word plain(words: String) -> String
+    let out = buffer.new()
+    for i in range(0, text.length(words))
+        let code = text.code-at(words, i)
+        if code == 127
+            buffer.append(out, "^?")
+        elif code < 32 and code != 10 and code != 9
+            buffer.append(out, "^" + text.from-code-points([code + 64]))
+        elif code >= 128 and code <= 159
+            buffer.append(out, "?")
+        else
+            buffer.append(out, text.slice(words, i, i + 1))
+    buffer.to-text-lossy(out)

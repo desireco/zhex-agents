@@ -286,14 +286,10 @@ word _apply-state(path: String, doc: Json, first: Bool) -> Result<Unit, Error>
         let updated = frontmatter.with-fields(contents, fields) try
         if updated == contents
             return ok()
-        let beside = path + ".next"
-        file.write(updated, beside) try
-        let again = file.read(path) try
-        if again != contents
-            file.delete(beside) catch problem
-                pass
-            continue
-        file.move(beside, path, true) try
+        basics.replace(path, updated, contents) catch problem
+            if error.code(problem) == "file-changed"
+                continue
+            return err(problem)
         return ok()
     return err(error.new("taken-back", "the task kept changing while the runner wrote it"))
 

@@ -16,7 +16,7 @@ word test-defaults()
 
 ## Bad project settings name the field before a ticket starts.
 word test-invalid()
-    for field in ["rounds: 0", "rounds: 1.5", "reviewer-permissions: allow-once", "builder-permissions: yes", "base: other", "round: 1"]
+    for field in ["rounds: 0", "rounds: 1.5", "builder-permissions: yes", "base: other", "round: 1"]
         let raw = text.replace(_sample, "base: main", "base: main\n" + field)
         project.parse(raw) catch problem
             check.true(text.contains(error.message(problem), text.split(field, ":")[0]), error.message(problem))
@@ -38,7 +38,7 @@ word test-reviewer-me()
     let p = project.parse(raw) try
     check.equal(p.reviewer.name, "me")
     check.equal(p.reviewer.model, "")
-    for field in ["reviewer-model: a/b", "reviewer-thinking: high", "reviewer-permissions: refuse", "reviewer-max-cost: 1.00", "reviewer-max-plan: 50"]
+    for field in ["reviewer-model: a/b", "reviewer-thinking: high", "reviewer-max-cost: 1.00", "reviewer-max-plan: 50"]
         project.parse(text.replace(raw, "reviewer: me", "reviewer: me\n" + field)) catch problem
             check.true(text.contains(error.message(problem), text.split(field, ":")[0]), error.message(problem))
             continue

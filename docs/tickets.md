@@ -47,7 +47,7 @@ ticket add zhex project.md
 ticket projects
 ```
 
-`ticket add <name> <file>` checks the file and copies it to `~/.zhex-agents/projects/<name>.md`. Its home is `~/.zhex-agents/projects/<name>/`. A name is letters, digits, `-` and `_`. Then hand it tickets, by number or as a Markdown file:
+`ticket add <name> <file>` checks the file, which needs whole paths for `repository` and `worktrees`, and copies it to `~/.zhex-agents/projects/<name>.md`. Its home is `~/.zhex-agents/projects/<name>/`. A name is letters, digits, `-` and `_`. Then hand it tickets, by number or as a Markdown file:
 
 ```bash
 ticket tell zhex 12
@@ -55,7 +55,17 @@ ticket tell notes/idea.md
 ticket run
 ```
 
-The text is given to the builder for every ticket. The checks come only from `## Done when` in the project file. A check is one command, split at its spaces and run without a shell, so quotes and pipes count as text; put anything longer in a script. A `## Before landing` list in the project file runs after those, only when landing; a list like that in a ticket is part of its text and runs nothing.
+A ticket file is plain Markdown without settings on top. Its first line is the title, and all of it goes to the builder. The digits its name begins with are its number:
+
+```markdown
+# Greet people by name
+
+The app says "Hello". It should say "Hello, Ana" when it knows the name.
+
+The name is in `~/.app/name`. Without that file it says "Hello" as today.
+```
+
+The text of the project file is given to the builder for every ticket. The checks come only from `## Done when` in the project file. A check is one command, split at its spaces and run without a shell, so quotes and pipes count as text; put anything longer in a script. A `## Before landing` list in the project file runs after those, only when landing; a list like that in a ticket is part of its text and runs nothing.
 
 | Field | Written by | Default | Meaning | Example |
 | --- | --- | --- | --- | --- |
@@ -73,7 +83,6 @@ The text is given to the builder for every ticket. The checks come only from `##
 | reviewer | owner | required | A known agent, zhex, a whole command, or me. | me |
 | reviewer-model | owner | the agent's own | Model for the reviewer; not with reviewer: me. | gpt-6.2-astra |
 | reviewer-thinking | owner | the agent's own | Thinking level for the reviewer; not with reviewer: me. | medium |
-| reviewer-permissions | owner | refuse | Must be refuse; the reviewer is always refused. | refuse |
 | reviewer-max-cost | owner | none | Most dollars for the reviews of a ticket; not with reviewer: me. | 0.50 |
 | reviewer-max-plan | owner | none | Share of the plan at which the reviewer stops; not with reviewer: me. | 80 |
 | trier | owner | none | A known agent, zhex, or a whole command that tries a finished change as its user would; no default. | codex |
@@ -176,7 +185,7 @@ The commit holds what the builder left and nothing else. Before the checks run, 
 
 ## Review it yourself
 
-Set `reviewer: me` to review each change yourself. No reviewer agent is started and no account is used. `reviewer: me` takes no `reviewer-model`, `reviewer-thinking`, `reviewer-permissions`, `reviewer-max-cost` or `reviewer-max-plan`; any of them is an error.
+Set `reviewer: me` to review each change yourself. No reviewer agent is started and no account is used. `reviewer: me` takes no `reviewer-model`, `reviewer-thinking`, `reviewer-max-cost` or `reviewer-max-plan`; any of them is an error.
 
 After the build is committed and its checks pass, the item is `waiting` and the run goes on with the next ticket. A run with only waiting items prints each with its `show` command and exits 0. `status` says which items wait and since when.
 

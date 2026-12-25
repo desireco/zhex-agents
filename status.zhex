@@ -1,6 +1,7 @@
 use money
 use frontmatter
 use agent
+use basics
 use land
 use saved
 use std/math
@@ -20,7 +21,6 @@ type Row = record
     reason: String = ""
     since: String = ""
     order: Int = 0
-    age-ms: Int = -1
 
 ## A project a caller can hand tickets to, and where its code is.
 type Place = record
@@ -340,8 +340,7 @@ word rows-at(home: String, name: String, all: Bool) -> List<Row>
             words: item.words,
             reason: desc.reason,
             since: since,
-            order: newest,
-            age-ms: age)
+            order: newest)
         if all or desc.state != "done" or age < 0 or age <= 172_800_000
             list.append(out, row)
     list.sort-with(out, _compare(_, _))
@@ -417,10 +416,10 @@ word show-rows(rows: List<Row>) -> Unit
     for row in rows
         let left = text.pad-right(row.project, projects) + "  " + text.pad-left(row.number, numbers) + "  "
         let line = left + text.pad-right(_details(row), details) + "  " + row.title
-        print(_cut-end(line, width))
+        print(_cut-end(basics.plain(line), width))
         let named = row.state == "blocked" or row.state == "stopped at a limit" or row.state == "waiting for you" or row.state == "stopped" or text.starts-with(row.state, "land")
         if named and text.trim(row.reason) != ""
-            print(text.repeat(" ", text.length(left)) + _cut(row.reason, width - text.length(left)))
+            print(text.repeat(" ", text.length(left)) + _cut(basics.plain(row.reason), width - text.length(left)))
 
 ## Print one project's tickets.
 word show(home: String, name: String, all: Bool) -> Unit

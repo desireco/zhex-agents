@@ -48,6 +48,11 @@ word _damaged(path: String, problem: Error) -> Error
 
 ## The queue of a home, or an empty one when it has none.
 word state(home: String) -> agent.State
+    # Without its queue a new ticket would take the number and the folder of an
+    # old one, and be done before it began.
+    let tickets = file.list(home + "/tickets") catch []
+    if not file.exists(home + "/state.json") and list.length(tickets) > 0
+        return err(error.new("state-missing", home + "/state.json is missing, but there are tickets beside it. Put the file back, or move the whole folder away to begin anew"))
     agent.read-state(home) try
 
 ## Save the queue whole.

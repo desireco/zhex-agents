@@ -162,8 +162,8 @@ word test-not-approved()
     let said = ran.stdout + ran.stderr
     check.true(text.contains(said, "approved") or text.contains(said, "done") or text.contains(said, "waiting"), said)
     check.false(file.exists(root + "/closed"))
-    let doc = _land-doc(root) try
-    check.equal(json.text(doc, "step") try, "ready")
+    # It never began, so nothing says later that it stopped.
+    check.false(file.exists(root + "/home/tickets/1/land.json"))
 
 ## A branch that changed after approval is refused at ready.
 word test-branch-changed()
@@ -737,7 +737,24 @@ word test-check-files-land()
     check.false(file.exists(root + "/trees/ticket-12"))
     check.true(text.contains(json.encode(doc) try, "stray.log"))
     check.true(text.contains(json.encode(doc) try, "landed.log"))
+    # Nobody can tell whose a file is that came during the landing.
+    check.equal(file.list(root + "/home/tickets/1/left") try, ["landed.log"])
     check.true(file.exists(root + "/closed"))
+
+## A commit made while the issue is being closed has not landed: it stays.
+word test-commit-after-landing()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    _setup(root) try
+    let head = _approved(root) try
+    let tree = root + "/trees/ticket-12"
+    let fake = file.read(root + "/fake") try
+    _exec(root + "/fake", text.replace(fake, "#!/bin/sh\n", "#!/bin/sh\ncase \"$*\" in *close*) git -C " + tree + " -c core.hooksPath=/dev/null commit --allow-empty -qm mine;; esac\n"))
+    let out = _call(root, ["land", "12"]) try
+    check.true(text.contains(out, "left alone: ticket-12"), out)
+    check.equal(_remote-head(root) try, head)
+    check.not-equal(_branch-head(root, "ticket-12") try, head)
+    check.true(file.exists(tree))
 
 ## A tracked change stops step 1.
 word test-dirty-tracked()

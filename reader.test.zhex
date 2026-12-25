@@ -22,6 +22,8 @@ word test-a-folder()
     file.write("Meeting", folder + "/b.md") try
     file.write("", folder + "/c.txt") try
     file.write("no text", folder + "/picture.png") try
+    file.write("the owner's key", root + "/key") try
+    test-support.sh(["ln", "-s", root + "/key", folder + "/z.txt"]) try
     _run(root, "", ["tell", folder]) try
     let asked = _run(root, "Sure! rm done.\n" + _garden + "\n" + _ask, ["run"]) try
     check.true(text.contains(asked, "b.md: Work or home?"), asked)
@@ -33,10 +35,10 @@ word test-a-folder()
     file.write("More water", folder + "/d.txt") try
     _run(root, _garden, ["run"]) try
     check.equal(_run(root, "", ["topics", "garden"]) try, "garden\n- a.txt: Water the tomatoes.\n- d.txt: Water the tomatoes.\n")
-    check.equal(file.list(folder) try, ["a.txt", "b.md", "c.txt", "d.txt", "picture.png"])
-    check.equal(file.list(root) try, ["home", "in"])
+    check.equal(file.list(folder) try, ["a.txt", "b.md", "c.txt", "d.txt", "picture.png", "z.txt"])
+    check.equal(file.list(root) try, ["home", "in", "key"])
     let journal = file.read(root + "/home/journal.md") try
-    for part in ["decided file: plants", "asks: b.md: Work or home?", "answered: Office work", "decided leave: empty"]
+    for part in ["decided file: plants", "asks: b.md: Work or home?", "answered: Office work", "decided leave: empty", "z.txt is a link"]
         check.true(text.contains(journal, part), part)
 
 ## What the owner answered is in the next question.

@@ -196,7 +196,7 @@ word command(p: project.Project, home: String, args: List<String>) -> Unit
         if not file.exists(ticket + "/tree.json")
             continue
         let tree = saved.tree(ticket) catch checkout.Tree("", "", "", "", "")
-        if tree.folder == "" or not _inside(tree.folder, p.worktrees)
+        if not file.exists(tree.folder) or not _inside(tree.folder, p.worktrees)
             continue
         var ours = true
         checkout.verify(tree, true) catch problem

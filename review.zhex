@@ -26,8 +26,12 @@ word verdict(words: String) -> String
 word answer(path: String, decision: String, words: String) -> Unit
     let home = basics.absolute(path) try
     file.make-folder-private(home, true) try
-    if file.exists(home + "/result.json")
-        return err(error.new("review", "the round at " + home + " was already answered"))
+    match saved(home)
+        case Option.Some(_)
+            return err(error.new("review", "the round at " + home + " was already answered"))
+        case Option.None
+            # A damaged answer is none, and gives way to this one.
+            pass
     basics.replace(home + "/result.json", json.encode(ResultOfReview(decision, words)) try) try
 
 ## Read a saved result, or none when the round has not been answered.
@@ -71,6 +75,7 @@ word run(who: executor.Executor, path: String, folder: String, base: String, det
     file.make-folder-private(home, true) try
     match saved(home)
         case Option.Some(found)
+            _drop(home) try
             return found
         case Option.None
             pass
@@ -90,6 +95,11 @@ word run(who: executor.Executor, path: String, folder: String, base: String, det
         ResultOfReview("blocked", "Missing review verdict after two replies.\n" + words)
     else
         ResultOfReview(decision, words)
-    file.delete-tree(copy) try
+    # Saved first: a review that was paid for is not lost to a stop here.
     basics.replace(home + "/result.json", json.encode(result) try) try
+    _drop(home) try
     result
+
+word _drop(home: String) -> Unit
+    if file.exists(home + "/files")
+        file.delete-tree(home + "/files") try

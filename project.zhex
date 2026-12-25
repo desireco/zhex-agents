@@ -60,7 +60,6 @@ word fields() -> List<guide.Field>
         guide.Field(name: "reviewer", default: "required", meaning: "A known agent, zhex, a whole command, or me.", writer: "owner", example: "me", where: "project file"),
         guide.Field(name: "reviewer-model", default: "the agent's own", meaning: "Model for the reviewer; not with reviewer: me.", writer: "owner", example: "gpt-6.2-astra", where: "project file"),
         guide.Field(name: "reviewer-thinking", default: "the agent's own", meaning: "Thinking level for the reviewer; not with reviewer: me.", writer: "owner", example: "medium", where: "project file"),
-        guide.Field(name: "reviewer-permissions", default: "refuse", meaning: "Must be refuse; the reviewer is always refused.", writer: "owner", example: "refuse", where: "project file"),
         guide.Field(name: "reviewer-max-cost", default: "none", meaning: "Most dollars for the reviews of a ticket; not with reviewer: me.", writer: "owner", example: "0.50", where: "project file"),
         guide.Field(name: "reviewer-max-plan", default: "none", meaning: "Share of the plan at which the reviewer stops; not with reviewer: me.", writer: "owner", example: "80", where: "project file"),
         guide.Field(name: "trier", default: "none", meaning: "A known agent, zhex, or a whole command that tries a finished change as its user would; no default.", writer: "owner", example: "codex", where: "project file"),
@@ -104,7 +103,7 @@ word _required(parts: frontmatter.Parts, key: String) -> String
 word _role(parts: frontmatter.Parts, key: String) -> Role
     let name = _required(parts, key) try
     if key == "reviewer" and name == "me"
-        for field in ["reviewer-model", "reviewer-thinking", "reviewer-permissions", "reviewer-max-cost", "reviewer-max-plan"]
+        for field in ["reviewer-model", "reviewer-thinking", "reviewer-max-cost", "reviewer-max-plan"]
             if map.contains(parts.fields, field)
                 return err(_bad("reviewer: me takes no " + field))
         return Role(name, "", "", "")
@@ -113,8 +112,6 @@ word _role(parts: frontmatter.Parts, key: String) -> Role
     let thinking = _field(parts, key + "-thinking")
     let max-cost = _limit-cost(_field(parts, key + "-max-cost"), key + "-max-cost") try
     let max-plan = _limit-plan(_field(parts, key + "-max-plan"), key + "-max-plan") try
-    if key == "reviewer" and permissions != "refuse"
-        return err(_bad("reviewer-permissions must be refuse"))
     if not list.contains(["refuse", "allow-once"], permissions)
         return err(_bad(key + "-permissions must be refuse or allow-once"))
     if name == "zhex"

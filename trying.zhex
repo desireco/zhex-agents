@@ -80,9 +80,6 @@ word _block(f: Finding, whole: Bool = true) -> List<String>
         list.append(out, "   " + f.repeated)
     out
 
-word _path-of(folder: String, round: Int) -> String
-    file.join(folder, "try-" + int.to-string(round) + "/findings.json")
-
 word _load(path: String) -> Report
     # A field that is new since the file was written gets its default.
     json.decode(file.read(path) try, Report()) try
@@ -292,6 +289,10 @@ word repeat(found: List<Finding>, folder: String, home: String) -> List<Finding>
                 list.append(out, f)
         return out
     let vars = _environment(home)
+    for part in ["home", "tmp"]
+        # The trier could write here, and a link would lead the box out.
+        if basics.absolute(home + "/place/" + part) try != basics.absolute(home) try + "/place/" + part
+            return err(error.new("try", "the trier put a link in place of its " + part + " folder"))
     for f in found
         if f.sure != "seen" or list.length(f.commands) == 0
             list.append(out, f)

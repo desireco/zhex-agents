@@ -2094,3 +2094,70 @@ word test-try-auto-cannot-start()
     check.true(text.contains(listed, "the try failed: "), listed)
     _call(root, ["change", "505", "go on"]) try
     check.equal((_items(root) try)[0].status, "next")
+
+## Without its queue a home with tickets is refused: a new ticket would get the
+## number and the folder of an old one.
+word test-queue-missing()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    _call(root, ["tell", "71"]) try
+    _call(root, ["run"]) try
+    file.delete(root + "/home/state.json") try
+    for args in [["tell", "72"], ["run"]]
+        let ran = process.run(list.append-all(_command(root) try, args), process.ProcessOptions(workdir: root, env: _env(root))) try
+        check.not-equal(ran.exit-code, 0)
+        check.true(text.contains(ran.stderr, "state.json is missing"), ran.stderr)
+    check.false(file.exists(root + "/home/state.json"))
+
+## Stopped between the owner's words and the queue, the next run goes on.
+word test-change-stopped-halfway()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "blocked\nbuild") try
+    _call(root, ["tell", "71"]) try
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "blocked")
+    let shown = _call(root, ["show", "71"]) try
+    check.true(text.contains(shown, "why: "), shown)
+    let queue = file.read(root + "/home/state.json") try
+    _call(root, ["change", "71", "go on"]) try
+    file.write(queue, root + "/home/state.json") try
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+
+## A damaged answer is none: the owner can answer again.
+word test-damaged-answer()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    _call(root, ["tell", "71"]) try
+    _call(root, ["run"]) try
+    file.make-folder(root + "/home/tickets/1/review-1", true) try
+    file.write("{\"verd", root + "/home/tickets/1/review-1/result.json") try
+    _call(root, ["approve", "71"]) try
+    check.equal((_items(root) try)[0].status, "done")
+
+## A title with terminal codes is shown, not obeyed.
+word test-odd-words()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    file.write("# Red \x1b[31m\x1b]52;c;eA==\x07\nDo it.\n", root + "/9.md") try
+    _call(root, ["tell", "9.md"]) try
+    let listed = _call(root, ["status"]) try
+    check.true(text.contains(listed, "Red ^["), listed)
+    check.false(text.contains(listed, "\x1b"), listed)
+
+## An unknown project is named, and a project needs whole paths.
+word test-unknown-project()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    _ncall(root, ["add", "agents", root + "/project.md"]) try
+    let ran = _ntry(root, ["tell", "agnets", "12"]) try
+    check.true(text.contains(ran.stderr, "no project named agnets; projects: agents"), ran.stderr)
+    let path = root + "/near.md"
+    file.write(text.replace(file.read(root + "/project.md") try, "repository: " + root + "/repo", "repository: repo"), path) try
+    let refused = _ntry(root, ["add", "near", path]) try
+    check.true(text.contains(refused.stderr, "need the whole path"), refused.stderr)

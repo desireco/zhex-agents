@@ -65,8 +65,12 @@ word add-at(root: String, name: String, source: String) -> Unit
         return err(_bad("a project name has letters, digits, - and _"))
     let contents = file.read(source) catch problem
         return err(_bad("cannot read " + source + ": " + error.message(problem)))
-    project.parse(contents) catch problem
+    let p = project.parse(contents) catch problem
         return err(_bad(source + " is not a valid project: " + error.message(problem)))
+    # It is used from any folder.
+    for path in [p.repository, p.worktrees]
+        if not text.starts-with(path, "/")
+            return err(_bad("repository and worktrees need the whole path, beginning with /, found \"" + path + "\""))
     let target = path-at(root, name)
     if file.exists(target)
         return err(_bad("project " + name + " already exists at " + target))

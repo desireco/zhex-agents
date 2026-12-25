@@ -725,10 +725,10 @@ word test-run-orphan-board-file()
     defer test-support.clean(root)
     _flow-setup(root, "1") try
     _flow-add(root, "11") try
+    _call(root, ["tell", "12"]) try
     let ticket = root + "/home/tickets/1"
     file.make-folder(ticket, true) try
     file.write("{\"id\":\"card-11\",\"column\":\"Ready\"}", ticket + "/board.json") try
-    _call(root, ["tell", "12"]) try
     let ran = _run(root, ["run"]) try
     check.equal(ran.exit-code, 0, ran.stderr)
     let items = _items(root) try
@@ -902,11 +902,11 @@ word test-board-comment-orphan()
     defer test-support.clean(root)
     _flow-setup(root, "1") try
     _flow-add(root, "11") try
+    _call(root, ["tell", "12"]) try
     let ticket = root + "/home/tickets/1"
     file.make-folder(ticket, true) try
     let orphan = "{\"id\":\"card-11\",\"column\":\"Ready\"}"
     file.write(orphan, ticket + "/board.json") try
-    _call(root, ["tell", "12"]) try
     let ran = _run(root, ["run"]) try
     check.equal(ran.exit-code, 0, ran.stderr)
     check.equal(list.length(_flow-comments(root) try), 0)

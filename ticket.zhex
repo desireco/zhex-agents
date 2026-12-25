@@ -53,7 +53,7 @@ word _parse-args() -> _Args
 # An answer that was saved during a run, or a stop halfway through one, leaves
 # a ticket waiting that can go on.
 word _recover(home: String) -> Unit
-    if not file.exists(home + "/state.json")
+    if list.length((saved.state(home) try).items) == 0
         return
     let lock = file.lock(home + "/state.lock", false, true) try
     defer file.unlock(lock)
@@ -63,13 +63,16 @@ word _recover(home: String) -> Unit
         saved.set-item(state, id, "next", "")
     saved.save-state(home, state) try
 
-# True when a ticket in the queue waits for nobody any more.
+# True when a ticket waits for nobody any more: it was answered during a run,
+# or a stop came after the owner's words were saved and before the queue was.
 word _goes-on(home: String, item: agent.Item) -> Bool
     let ticket = saved.folder(home, item.id)
-    if item.status != "waiting" or not saved.begun(ticket)
+    if item.status == "next" or not saved.begun(ticket)
         return false
     let at = saved.progress(ticket) try
-    at.phase != "waiting" or building.answered(ticket, at)
+    if at.phase == "waiting"
+        return building.answered(ticket, at)
+    not list.contains(["blocked", "done"], at.phase)
 
 word _rest(state: agent.State) -> Result<agent.State, Error>
     for item in state.items
@@ -104,6 +107,7 @@ word _no-step(context: agent.Context, state: agent.State, item: agent.Item) -> R
 # A run may start in another folder, so a ticket's file is kept with its whole
 # path. What is neither a number nor a file is refused while the owner looks.
 word _tell(home: String, words: String) -> Unit
+    saved.state(home) try
     let key = if saved.number(words) == words
         words
     elif file.exists(words)
@@ -235,6 +239,8 @@ word _tell-command(root: String, home: String, name: String, args: List<String>)
     if root == ""
         _tell(home, said) try
         return
+    if here == "" and list.length(words) == 2 and choose.valid-name(words[0]) and not file.exists(said)
+        return err(error.new("project", "no project named " + words[0] + "; projects: " + text.join(choose.names-at(root), ", ")))
     if here == ""
         here = choose.pick-ticket-at(root, "tell", words[0], basics.absolute(".") try) try
     _tell(choose.home-at(root, here), said) try
