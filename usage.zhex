@@ -221,7 +221,7 @@ word _append(job: task.Task, track: List<Track>) -> Result<Unit, Error>
 ## stderr and does not stop the run.
 word log(job: task.Task, track: List<Track>) -> Unit
     _append(job, track) catch problem
-        console.err("note: " + error.message(problem))
+        console.err("note: the usage of this turn was not written down, the work itself is not touched by that: " + error.message(problem))
 
 word _watched-open(who: executor.Executor, job: task.Task, track: List<Track>, session: String, folder: String) -> Result<executor.Talk, Error>
     let inner = executor.open(who, session, folder) try

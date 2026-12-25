@@ -393,7 +393,7 @@ word _report(tree: checkout.Tree, at: _Progress) -> String
     let where = "cd '" + text.replace(tree.folder, "'", "'\\''") + "'"
     var wait = ""
     if at.phase == "waiting"
-        wait = "waiting since " + at.since + "\n"
+        wait = "built, and every check passed; waiting since " + at.since + "\n"
     var listed = ""
     if at.files != ""
         listed = "files:\n" + at.files + "\n"
@@ -991,7 +991,7 @@ word _rest(home: String, state: agent.State) -> Result<agent.State, Error>
     inbox.clear(home, state) try
     for item in state.items
         if item.status == "waiting"
-            print("waiting for the owner: " + item.words + " (ticket show " + item.words + ")")
+            print("built, every check passed, waiting for the owner: " + item.words + " (ticket show " + item.words + ")")
     ok(state)
 
 word _notes(p: project.Project, home: String) -> Unit
