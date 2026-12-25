@@ -6,6 +6,7 @@ use executor
 use loop
 use std/process
 use task
+use usage-for-tests
 
 word zhex() -> String
     match env.get("ZHEX")
@@ -20,21 +21,6 @@ word sh(argv: List<String>, folder: String) -> String
         return err(error.new("setup", argv[0] + " failed: " + result.stderr))
     text.trim(result.stdout)
 
-word usage-dir() -> String
-    "/tmp/opencode/zhex-usage-loop-test"
-
-word use-usage(root: String) -> Unit
-    match env.get("ZHEX_USAGE_DIR")
-        case Option.Some(value)
-            if value != ""
-                return
-        case Option.None
-            pass
-    file.write("ZHEX_USAGE_DIR=" + usage-dir() + "\n", root + "/usage.env") catch problem
-        console.err(error.message(problem))
-    env.load(root + "/usage.env") catch problem
-        console.err(error.message(problem))
-
 # A new folder holding a repository in main/ and a linked worktree in work/.
 word scratch() -> String
     let root = sh(["mktemp", "-d"], ".") try
@@ -42,21 +28,12 @@ word scratch() -> String
     sh(["git", "init", "-q"], root + "/main") try
     sh(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "start"], root + "/main") try
     sh(["git", "worktree", "add", "-q", "../work"], root + "/main") try
-    use-usage(root)
+    usage-for-tests.keep-in(root) try
     root
 
 word clean(root: String) -> Unit
     file.delete-tree(root) catch problem
         console.err(error.message(problem))
-    file.delete-tree(usage-dir()) catch problem
-        pass
-    match env.get("ZHEX_USAGE_DIR")
-        case Option.Some(value)
-            if value != ""
-                file.delete-tree(value) catch problem
-                    pass
-        case Option.None
-            pass
 
 # Write a task whose agent follows script, and return the path of its file.
 word given(root: String, script: String, more: String = "", status: String = "next", ends: String = "\n## Done when\n\n- true\n") -> String
@@ -293,11 +270,27 @@ word test-permissions()
 word test-refused-agent-that-stops-is-blocked()
     let root = scratch() try
     defer clean(root)
-    let path = given(root, "ask-or-stop, done") try
+    let path = given(root, "ask-or-stop, ask-or-stop, ask-or-stop, done") try
     let outcome = loop.run(path) try
     check.equal(outcome.status, "blocked")
+    check.equal(file.read(root + "/work/taken") try, "xxx")
     check.equal(outcome.reason, "the agent asked for a permission and was refused: write a file")
     check.equal(field(path, "session") try, "scripted-1")
+
+## An agent whose turn ends at a refusal is told, and may find another way.
+word test-refused-agent-goes-on()
+    let root = scratch() try
+    defer clean(root)
+    let path = given(root, "ask-or-stop, done") try
+    let outcome = loop.run(path) try
+    check.equal(outcome.status, "review")
+    let told = file.read(root + "/work/told") try
+    check.true(text.contains(told, "was refused: write a file"), told)
+    check.true(text.contains(told, "Do not try to get the same thing by another route"), told)
+    let other = scratch() try
+    defer clean(other)
+    let last = given(other, "ask-or-stop, done", "step-limit: 1\n") try
+    check.equal((loop.run(last) try).reason, "the agent asked for a permission and was refused: write a file")
 
 word test-long-reply-keeps-its-end()
     let root = scratch() try
@@ -572,12 +565,17 @@ word test-session-cost-starts-again-from-zero()
     check.equal(field(path, "cost") try, "0.250000000")
     check.equal(field(path, "session") try, "scripted-1")
 
+word run-with-usage(path: String, folder: String) -> process.ProcessResult
+    process.run([zhex(), "run", "runner.zhex", path], process.ProcessOptions(env: {"ZHEX_USAGE_DIR": folder})) try
+
 word test-usage-record-and-report()
     let root = scratch() try
     defer clean(root)
     let path = given(root, "usage cost=0.10;5h=5;7d=46;say=working, usage cost=0.30;5h=5;7d=46;say=done", "max-cost: 1.00\nmodel: local/tiny\n") try
-    check.equal((loop.run(path) try).status, "review")
-    let usage-path = usage-dir() + "/usage.jsonl"
+    let usage-dir = root + "/own-usage"
+    let first = run-with-usage(path, usage-dir) try
+    check.equal(first.exit-code, 0, first.stderr)
+    let usage-path = usage-dir + "/usage.jsonl"
     let raw = file.read(usage-path) try
     let lines = text.split(text.trim(raw), "\n")
     check.equal(list.length(lines), 2)
@@ -598,7 +596,7 @@ word test-usage-record-and-report()
         "plan": Json.Text("not reported")
     })) try
     file.write(old + "\n", usage-path, true) try
-    let ran = process.run([zhex(), "run", "runner.zhex", "usage"], process.ProcessOptions(env: {"ZHEX_USAGE_DIR": usage-dir()})) try
+    let ran = process.run([zhex(), "run", "runner.zhex", "usage"], process.ProcessOptions(env: {"ZHEX_USAGE_DIR": usage-dir})) try
     check.equal(ran.exit-code, 0, ran.stderr)
     check.true(text.index-of(ran.stdout, "last 24 hours") >= 0, ran.stdout)
     check.true(text.index-of(ran.stdout, "last 5 hours") >= 0, ran.stdout)
@@ -614,18 +612,20 @@ word test-usage-lists-turns-without-cost()
     let root = scratch() try
     defer clean(root)
     let path = given(root, "done") try
-    check.equal((loop.run(path) try).status, "review")
-    let lines = text.split(text.trim(file.read(usage-dir() + "/usage.jsonl") try), "\n")
+    let usage-dir = root + "/own-usage"
+    check.equal((run-with-usage(path, usage-dir) try).exit-code, 0)
+    let lines = text.split(text.trim(file.read(usage-dir + "/usage.jsonl") try), "\n")
     check.equal(list.length(lines), 1)
     let doc = json.parse(lines[0]) try
     check.equal(json.text(doc, "cost") try, "not reported")
     check.equal(json.text(doc, "plan") try, "not reported")
     let second = scratch() try
     defer clean(second)
-    check.equal(code-of(given(second, "silent", "timeout-ms: 1000\n") try), "turn-timeout")
-    let after = text.split(text.trim(file.read(usage-dir() + "/usage.jsonl") try), "\n")
+    let late = run-with-usage(given(second, "silent", "timeout-ms: 1000\n") try, usage-dir) try
+    check.true(text.contains(late.stderr, "turn-timeout"), late.stderr)
+    let after = text.split(text.trim(file.read(usage-dir + "/usage.jsonl") try), "\n")
     check.equal(list.length(after), 2)
-    let ran = process.run([zhex(), "run", "runner.zhex", "usage"], process.ProcessOptions(env: {"ZHEX_USAGE_DIR": usage-dir()})) try
+    let ran = process.run([zhex(), "run", "runner.zhex", "usage"], process.ProcessOptions(env: {"ZHEX_USAGE_DIR": usage-dir})) try
     check.equal(ran.exit-code, 0, ran.stderr)
     check.true(text.index-of(ran.stdout, "2 turns") >= 0, ran.stdout)
     check.true(text.index-of(ran.stdout, "cost not reported") >= 0, ran.stdout)

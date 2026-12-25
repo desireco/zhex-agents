@@ -110,8 +110,14 @@ word _steps(path: String, job: task.Task, folder: String, talk: executor.Talk, t
     let reply-to = executor.choose(kind, _)
     var words = first
     var failed = ""
+    var refusals = 0
     for step in range(1, job.step-limit + 1)
         let done = _step(path, job, talk, track, reply-to, words + "\n\n" + _report, job.attempts + step, on-write) try
+        if done.refused
+            refusals = refusals + 1
+            if refusals < _refusals and step < job.step-limit
+                words = _refused(done.said.reason)
+                continue
         if done.said.status == "blocked"
             return _finish(path, done.said, on-write) try
         words = _go-on
@@ -129,6 +135,13 @@ word _steps(path: String, job: task.Task, folder: String, talk: executor.Talk, t
     else
         "step limit: " + failed
     _finish(path, Outcome("blocked", reason), on-write) try
+
+# Some agents end their turn at a refusal. The agent may find another way, so
+# it is told and goes on; the third refusal in a run is the owner's to look at.
+const _refusals = 3
+
+word _refused(reason: String) -> String
+    "Your last turn was stopped: " + text.slice(reason, 0, 600) + "\n\nThat permission is not given. Go on without it, in a way that stays inside your work folder. Do not try to get the same thing by another route. If the task cannot be done without it, stop and report `blocked:` with what you need and why."
 
 const _checking = "running"
 
@@ -188,6 +201,7 @@ word _feedback(body: String, verdict: checks.Verdict) -> String
 
 type _Step = record
     said: Outcome
+    refused: Bool = false
 
 ## The kind of choice a task's `permissions` setting stands for.
 word answer-kind(setting: String) -> String
@@ -212,7 +226,7 @@ word _step(path: String, job: task.Task, talk: executor.Talk, track: List<usage.
             _write(path, changes, on-write) catch write-problem
                 console.err("note: " + error.message(write-problem))
         if error.code(problem) == "permission-refused"
-            return _Step(Outcome("blocked", error.message(problem)))
+            return _Step(Outcome("blocked", error.message(problem)), true)
         return err(problem)
     usage.after-reply(track, reply)
     if track[0].turn.over != ""

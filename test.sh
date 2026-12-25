@@ -8,6 +8,9 @@ ZHEX=${ZHEX:-zhex}
 export ZHEX
 logs=$(mktemp -d) || exit 1
 trap 'rm -r "$logs"' EXIT
+# What the tests use is not the owner's: keep it out of the usage file.
+ZHEX_USAGE_DIR=$logs/usage
+export ZHEX_USAGE_DIR
 failed=0
 
 "$ZHEX" fmt --check . || failed=1

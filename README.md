@@ -409,7 +409,7 @@ The prompt is FreeHand's, changed only where this harness differs. FreeHand's co
 
 ### Permissions
 
-The task's `permissions` becomes the `answer` word passed to the executor. With `permissions: refuse`, it picks the choice whose kind is `reject_once`, so an agent that asks to do something outside its rules is told no. If the agent stops there, the task is `blocked` and `reason` says what it wanted. With `allow-once`, it picks `allow_once`, so every request is granted, one at a time.
+The task's `permissions` becomes the `answer` word passed to the executor. With `permissions: refuse`, it picks the choice whose kind is `reject_once`, so an agent that asks to do something outside its rules is told no. OpenCode ends its turn at a refusal: then the runner tells it what was refused and lets it go on another way, and the third refusal in a run makes the task `blocked`, with what it wanted in `reason`. With `allow-once`, it picks `allow_once`, so every request is granted, one at a time.
 
 - **OpenCode** is started so that it asks before touching files outside the worktree. Its own scratch folder, `/tmp/opencode`, is allowed. It does not ask for shell commands that write elsewhere in a way it cannot see.
 - **Codex** is started with its own sandbox, which allows writing in the worktree and in temporary folders, and asks for the rest. A git commit in a linked worktree writes to the main repository, so Codex needs `allow-once` to commit.

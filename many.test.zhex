@@ -3,32 +3,7 @@
 # variable.
 
 use std/process
-
-word usage-dir() -> String
-    "/tmp/opencode/zhex-usage-many-test"
-
-word use-usage(root: String) -> Unit
-    match env.get("ZHEX_USAGE_DIR")
-        case Option.Some(value)
-            if value != ""
-                return
-        case Option.None
-            pass
-    file.write("ZHEX_USAGE_DIR=" + usage-dir() + "\n", root + "/usage.env") catch problem
-        console.err(error.message(problem))
-    env.load(root + "/usage.env") catch problem
-        console.err(error.message(problem))
-
-word clean-usage() -> Unit
-    file.delete-tree(usage-dir()) catch problem
-        pass
-    match env.get("ZHEX_USAGE_DIR")
-        case Option.Some(value)
-            if value != ""
-                file.delete-tree(value) catch problem
-                    pass
-        case Option.None
-            pass
+use usage-for-tests
 
 word zhex() -> String
     match env.get("ZHEX")
@@ -54,13 +29,12 @@ word scratch(count: Int) -> String
     for i in range(1, count + 1)
         sh(["git", "worktree", "add", "-q", "../work" + i], root + "/main") try
     file.make-folder(root + "/tasks") try
-    use-usage(root)
+    usage-for-tests.keep-in(root) try
     root
 
 word clean(root: String) -> Unit
     file.delete-tree(root) catch problem
         console.err(error.message(problem))
-    clean-usage()
 
 word pause(ms: Int) -> Unit
     duration.sleep(duration.from-milliseconds(ms)) catch problem

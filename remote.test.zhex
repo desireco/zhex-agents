@@ -6,32 +6,7 @@
 use remote
 use std/process
 use task
-
-word usage-dir() -> String
-    "/tmp/opencode/zhex-usage-remote-test"
-
-word use-usage(root: String) -> Unit
-    match env.get("ZHEX_USAGE_DIR")
-        case Option.Some(value)
-            if value != ""
-                return
-        case Option.None
-            pass
-    file.write("ZHEX_USAGE_DIR=" + usage-dir() + "\n", root + "/usage.env") catch problem
-        console.err(error.message(problem))
-    env.load(root + "/usage.env") catch problem
-        console.err(error.message(problem))
-
-word clean-usage() -> Unit
-    file.delete-tree(usage-dir()) catch problem
-        pass
-    match env.get("ZHEX_USAGE_DIR")
-        case Option.Some(value)
-            if value != ""
-                file.delete-tree(value) catch problem
-                    pass
-        case Option.None
-            pass
+use usage-for-tests
 
 word zhex() -> String
     match env.get("ZHEX")
@@ -52,13 +27,12 @@ word repo() -> String
 word scratch() -> String
     let raw = sh(["mktemp", "-d"], ".") try
     let root = sh(["realpath", raw], ".") try
-    use-usage(root)
+    usage-for-tests.keep-in(root) try
     root
 
 word clean(root: String) -> Unit
     file.delete-tree(root) catch problem
         console.err(error.message(problem))
-    clean-usage()
 
 word pause(ms: Int) -> Unit
     duration.sleep(duration.from-milliseconds(ms)) catch problem
