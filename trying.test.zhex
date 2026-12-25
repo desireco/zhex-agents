@@ -1,0 +1,16 @@
+use trying
+
+## A command between backquotes keeps all its lines, whatever they say.
+word test-long-command()
+    let reply = "finding\nexpected: a\nhappened: b\nsure: seen\ncommands:\n- exit 0: `sh -c '\nset -eu\n  finding\nexpected: no\ntrue\n'`\n- exit 3: `exit 3`\n- exit 1: false\n\nfinding\nexpected: c\nhappened: d\nsure: read"
+    let found = trying.findings(reply) try
+    check.equal(list.length(found), 2)
+    check.equal(found[0].commands, ["exit 0: sh -c '\nset -eu\n  finding\nexpected: no\ntrue\n'", "exit 3: exit 3", "exit 1: false"])
+    check.equal(found[1].happened, "d")
+
+word test-command-without-end()
+    let reply = "finding\nexpected: a\nhappened: b\nsure: seen\ncommands:\n- exit 0: `sh -c '\ntrue"
+    trying.findings(reply) catch problem
+        check.true(text.contains(error.message(problem), "does not end"))
+        return
+    check.fail("an open command was taken")

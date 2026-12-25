@@ -30,7 +30,7 @@ const _rules = "Use the program in the copy as its user would, and write down wh
 
 const _look = "Look for: what the program deletes or writes, and where, in its tests too; paths that lead out of the copy, through .. and links; a stop at every step, and whether the next run goes on; limits that do not hold; what is said when something fails; whether the guide (--llm) says what the program does."
 
-const _format = "End with what you found, one block for each finding:\n\nfinding\nexpected: what you expected\nhappened: what happened instead\nsure: seen or read\ncommands:\n- exit <end status>: <one command, run in the copy, that shows it>\n\nsure: seen is for something you ran; sure: read is for something you only read in the code. In a finding, write each command without the env part; it is run again with those set. A finding is something that is wrong: leave out what works, and what your own sandbox kept you from doing. When you find nothing, end with a line that says `nothing found` and lists what you tried and what you could not try."
+const _format = "End with what you found, one block for each finding:\n\nfinding\nexpected: what you expected\nhappened: what happened instead\nsure: seen or read\ncommands:\n- exit <end status>: <one command, run in the copy, that shows it>\n\nsure: seen is for something you ran; sure: read is for something you only read in the code. In a finding, write each command without the env part; it is run again with those set; one that takes several lines goes between backquotes. A finding is something that is wrong: leave out what works, and what your own sandbox kept you from doing. When you find nothing, end with a line that says `nothing found` and lists what you tried and what you could not try."
 
 const _timeout-ms = 120_000
 
@@ -51,7 +51,14 @@ word instruction(copy: String, home: String, tmp: String, try-list: List<String>
         out = out + "\n\nThe change:\n" + change
     text.trim(out)
 
-word _block(f: Finding) -> List<String>
+# A command as one line; the rest of a longer one is in the findings file.
+word _short(command: String) -> String
+    let rows = text.split(command, "\n")
+    if list.length(rows) == 1
+        return command
+    rows[0] + " … (" + list.length(rows) + " lines)"
+
+word _block(f: Finding, whole: Bool = true) -> List<String>
     let out = [
         int.to-string(f.number) + ". expected: " + f.expected,
         "   happened: " + f.happened,
@@ -60,7 +67,10 @@ word _block(f: Finding) -> List<String>
     if list.length(f.commands) > 0
         list.append(out, "   commands:")
         for command in f.commands
-            list.append(out, "   - " + command)
+            if whole
+                list.append(out, "   - " + command)
+            else
+                list.append(out, "   - " + _short(command))
     if f.repeated != ""
         list.append(out, "   " + f.repeated)
     out
@@ -107,7 +117,7 @@ word lines(folder: String, round: Int) -> List<String>
     elif list.length(report.findings) == 0
         list.append(out, "nothing found")
     for f in report.findings
-        list.append-all(out, _block(f))
+        list.append-all(out, _block(f, false))
     if list.length(report.findings) == 0
         let answer = try-folder + "/answer"
         if file.exists(answer)
@@ -169,6 +179,14 @@ word _add(found: List<Finding>, expected: String, happened: String, sure: String
     list.append(found, Finding(list.length(found) + 1, expected, happened, sure, commands, ""))
     ok()
 
+# A command line without the backquotes around its command.
+word _unquoted(line: String) -> String
+    let one = _command-and-status(line) try
+    let command = one.command
+    if text.length(command) > 2 and text.starts-with(command, "`") and text.ends-with(command, "`")
+        return "exit " + one.status + ": " + text.trim(text.slice(command, 1, text.length(command) - 1))
+    line
+
 ## The findings in the trier's reply, numbered from one in order. A reply that
 ## neither holds a finding nor says `nothing found` cannot be read.
 word findings(reply: String) -> Result<List<Finding>, Error>
@@ -181,10 +199,17 @@ word findings(reply: String) -> Result<List<Finding>, Error>
     var happened = ""
     var sure = ""
     var commands: List<String> = []
+    # A command between backquotes may go on over several lines.
+    var open: List<String> = []
     for raw in rows
         let line = text.trim(raw)
         let lower = text.lower(line)
-        if lower == "finding"
+        if list.length(open) > 0
+            list.append(open, raw)
+            if text.ends-with(line, "`")
+                list.append(commands, _unquoted(text.join(open, "\n")) try)
+                open = []
+        elif lower == "finding"
             if inside
                 _add(found, expected, happened, sure, commands) try
             inside = true
@@ -204,9 +229,14 @@ word findings(reply: String) -> Result<List<Finding>, Error>
         elif inside and listing and text.starts-with(line, "- ")
             let command = text.trim(text.slice(line, 2))
             let _checked = _command-and-status(command) try
-            list.append(commands, command)
+            if text.contains(command, ": `") and not text.ends-with(command, "`")
+                open = [command]
+            else
+                list.append(commands, _unquoted(command) try)
         elif text.starts-with(lower, "nothing found")
             nothing = true
+    if list.length(open) > 0
+        return err(error.new("try-words", "a command between backquotes does not end"))
     if inside
         _add(found, expected, happened, sure, commands) try
     if list.length(found) == 0
