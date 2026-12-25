@@ -310,31 +310,7 @@ word load(path: String) -> Project
         return err(_bad(path + ": " + error.message(problem)))
     let repo = basics.absolute(p.repository) try
     let trees = basics.absolute(p.worktrees) try
-    Project(
-        repository: repo,
-        base: p.base,
-        worktrees: trees,
-        prepare: p.prepare,
-        builder: p.builder,
-        reviewer: p.reviewer,
-        rounds: p.rounds,
-        subject: p.subject,
-        instructions: p.instructions,
-        checks: p.checks,
-        land: p.land,
-        land-close: p.land-close,
-        before-landing: p.before-landing,
-        trier: p.trier,
-        trier-auto: p.trier-auto,
-        try-list: p.try-list,
-        builder-timeout: p.builder-timeout,
-        board: p.board,
-        tickets: p.tickets,
-        board-label: p.board-label,
-        board-from: p.board-from,
-        board-working: p.board-working,
-        board-done: p.board-done,
-        board-open: p.board-open)
+    p.with(repository: repo, worktrees: trees)
 
 ## Read PROJECT or project.md in the current directory.
 word read() -> Project

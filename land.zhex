@@ -106,18 +106,18 @@ word _contains(p: project.Project, remote: _Remote, commit: String) -> Bool
 
 # The next phase, with nothing to complain about.
 word _to(at: Land, phase: String) -> Land
-    Land(phase: phase, commit: at.commit, onto: at.onto, landed: at.landed, moves: at.moves, made: at.made)
+    at.with(phase: phase, step: "", reason: "")
 
 # The same place, for another commit.
 word _for(at: Land, commit: String, onto: String) -> Land
-    Land(phase: at.phase, step: at.step, reason: at.reason, commit: commit, onto: onto, landed: at.landed, moves: at.moves, made: at.made)
+    at.with(commit: commit, onto: onto)
 
 # The same place, with what the checks made, and how often the base has moved.
 word _with(at: Land, made: List<String>, moves: Int) -> Land
-    Land(phase: at.phase, step: at.step, reason: at.reason, commit: at.commit, onto: at.onto, landed: at.landed, moves: moves, made: made)
+    at.with(moves: moves, made: made)
 
 word _stop(at: Land, step: String, reason: String) -> Land
-    Land(phase: at.phase, step: step, reason: reason, commit: at.commit, onto: at.onto, landed: at.landed, moves: at.moves, made: at.made)
+    at.with(step: step, reason: reason)
 
 word _entries(folder: String) -> List<String>
     let raw = checkout.status(folder) try
@@ -364,7 +364,7 @@ word _verify(p: project.Project, home: String, item: agent.Item, at: Land, tree:
     _fetch(p, remote) try
     if not _contains(p, remote, at.commit) try
         return _stop(at, "verify", "the remote branch " + p.base + " does not contain " + short(at.commit))
-    Land(phase: "ticket", commit: at.commit, onto: at.onto, landed: at.commit, moves: at.moves, made: at.made)
+    at.with(phase: "ticket", landed: at.commit, step: "", reason: "")
 
 word _is-number(raw: String) -> Bool
     raw != "" and saved.number(raw) == raw

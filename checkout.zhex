@@ -77,7 +77,7 @@ word made(folder: String, saved: String) -> String
     let out: List<Stray> = []
     for one in _strays(saved)
         if list.contains(there, one.path)
-            list.append(out, Stray(one.path, _hash(file.join(folder, one.path))))
+            list.append(out, one.with(sum: _hash(file.join(folder, one.path))))
     json.encode(out) try
 
 ## Add the untracked files that appeared while the checks ran to what earlier
@@ -101,7 +101,7 @@ word made-after(folder: String, dirty: String, saved: String, before: String) ->
         if now == prior
             list.append(out, one)
         else
-            list.append(out, Stray(one.path, now))
+            list.append(out, one.with(sum: now))
         list.append(seen, one.path)
     for path in untracked
         if list.contains(seen, path) or list.contains(built, path)

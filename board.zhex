@@ -360,7 +360,7 @@ word _say(p: project.Project, home: String, item: agent.Item) -> Unit
         on-issue(p, "comment", item.words, ["--body", due.body]) try
     let ticket = saved.folder(home, item.id)
     let card = saved.board(ticket) try
-    saved.save-board(ticket, saved.Board(id: card.id, column: card.column, number: card.number, said: due.mark)) try
+    saved.save-board(ticket, card.with(said: due.mark)) try
 
 # When a landed ticket's issue is closed, its card is finished with: moved to
 # board-done when it is still in board-working, and left where the owner has put
@@ -377,7 +377,7 @@ word _finish(p: project.Project, home: String, item: agent.Item) -> Unit
     for one in read.cards
         if one.id == card.id and one.column == p.board-working
             _move(p, read, one, p.board-done) try
-    saved.save-board(ticket, saved.Board(id: card.id, column: p.board-done, number: card.number, said: card.said)) try
+    saved.save-board(ticket, card.with(column: p.board-done)) try
 
 ## Say on each ticket that came from the board where it stands: ready, blocked
 ## or landed, and finish with the cards of those that landed. What fails is one

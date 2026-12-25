@@ -120,7 +120,7 @@ word _steps(folder: String) -> List<Step>
         var step = Step(number: number, title: decide.title(words), needs: _needs(words), path: path, print: _print(words))
         for row in rows
             if json.text(row, "words") try == path
-                step = Step(number: number, title: step.title, needs: step.needs, path: path, print: step.print, state: json.text(row, "state") try, reason: json.text(row, "reason") try, round: json.int(row, "round") try)
+                step = step.with(number: number, path: path, state: json.text(row, "state") try, reason: json.text(row, "reason") try, round: json.int(row, "round") try)
         list.append(out, step)
     out
 
@@ -192,7 +192,7 @@ word _good-plan(count: Int, found: decide.Decision) -> String
 word _answered(context: agent.Context, state: agent.State, folder: String, goal: Goal, mind: Mind) -> agent.Step
     let steps = _steps(folder) try
     if text.lower(text.trim(context.answer)) == "yes"
-        return agent.next(state, "work", _save(Mind(approved: [step.print for step in steps], judged: mind.judged, asks: mind.asks)) try)
+        return agent.next(state, "work", _save(mind.with(approved: [step.print for step in steps], news: "")) try)
     let kept = [step for step in steps if _begun(step) or list.contains(mind.approved, step.print)]
     let question = _known(context, folder, goal, steps, mind) try + "\n\nThe owner was asked about the steps after " + list.length(kept) + " and said: " + context.answer + "\n\nWrite those steps anew."
     let found = _decide(context, folder, goal, question, [decide.Way("plan", "the steps after " + list.length(kept), {"steps": _form})], _good-plan(list.length(kept), _)) try
@@ -223,14 +223,14 @@ word _judge(context: agent.Context, state: agent.State, folder: String, goal: Go
     if found.name == "ask"
         # Other steps go on first; the owner is asked when nothing else can be.
         let question = "Step " + step.number + ", " + step.title + ": " + decide.field(found, "question")
-        return agent.next(state, "work", _save(Mind(mind.approved, list.append(mind.judged, _key(step)), list.append(mind.asks, question))) try)
+        return agent.next(state, "work", _save(mind.with(judged: list.append(mind.judged, _key(step)), asks: list.append(mind.asks, question), news: "")) try)
     if found.name == "send-back"
         let path = folder + "/words.md"
         basics.replace(path, decide.field(found, "words")) try
         _ticket(["change", step.path, "--file", path]) try
-        return agent.next(state, "work", _save(Mind(mind.approved, mind.judged, mind.asks)) try)
+        return agent.next(state, "work", _save(mind.with(news: "")) try)
     agent.log(context, "step " + step.number + " is ready for the owner: " + decide.field(found, "checked")) try
-    agent.next(state, "work", _save(Mind(mind.approved, list.append(mind.judged, _key(step)), mind.asks)) try)
+    agent.next(state, "work", _save(mind.with(judged: list.append(mind.judged, _key(step)), news: "")) try)
 
 # Every step has landed: is that the goal?
 word _end(context: agent.Context, state: agent.State, folder: String, goal: Goal, steps: List<Step>, mind: Mind) -> agent.Step
@@ -308,7 +308,7 @@ word _step(context: agent.Context, state: agent.State, item: agent.Item) -> Resu
         # The step the question was about is judged again, with the answer.
         let about = text.split(text.slice(context.question, 5), ",")[0] + " "
         let judged = [one for one in mind.judged if not text.starts-with(one, about)]
-        return ok(agent.next(state, "work", _save(Mind(mind.approved, judged, mind.asks[1:], news)) try))
+        return ok(agent.next(state, "work", _save(mind.with(judged: judged, asks: mind.asks[1:], news: news)) try))
     ok(_work(context, state, item.words, folder, goal, mind) try)
 
 # A goal is told by its file, from wherever the owner is.

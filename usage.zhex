@@ -84,7 +84,7 @@ word start(job: task.Task) -> Track
 ## Forget what the last turn heard, so the next one counts alone.
 word begin(track: List<Track>) -> Unit
     let t = track[0]
-    track[0] = Track(t.limits, t.session, Turn())
+    track[0] = t.with(turn: Turn())
 
 ## Why a limit refuses to start another turn, or "".
 word before-turn(track: List<Track>) -> String
@@ -121,8 +121,8 @@ word _on-cost(track: List<Track>, cost: String) -> Unit
     else
         raw - t.session.last
     var next = Track(t.limits,
-        Session(total: t.session.total + delta, last: raw, have-cost: true, plan: t.session.plan, share: t.session.share, have-plan: t.session.have-plan, resets: t.session.resets, session: t.session.session),
-        Turn(cost: t.turn.cost + delta, saw-cost: true, saw-plan: t.turn.saw-plan, over: t.turn.over))
+        t.session.with(total: t.session.total + delta, last: raw, have-cost: true),
+        t.turn.with(cost: t.turn.cost + delta, saw-cost: true))
     if next.limits.max-cost > 0 and next.session.total >= next.limits.max-cost and next.turn.over == ""
         next = _stopped(next, "cost limit " + money.shown(next.limits.max-cost))
     track[0] = next
@@ -130,8 +130,8 @@ word _on-cost(track: List<Track>, cost: String) -> Unit
 word _on-plan(track: List<Track>, plan: String, share: Int, resets: String) -> Unit
     let t = track[0]
     var next = Track(t.limits,
-        Session(total: t.session.total, last: t.session.last, have-cost: t.session.have-cost, plan: plan, share: share, have-plan: true, resets: resets, session: t.session.session),
-        Turn(cost: t.turn.cost, saw-cost: t.turn.saw-cost, saw-plan: true, over: t.turn.over))
+        t.session.with(plan: plan, share: share, have-plan: true, resets: resets),
+        t.turn.with(saw-plan: true))
     if next.limits.max-plan > 0 and share >= next.limits.max-plan and next.turn.over == ""
         next = _stopped(next, "plan limit " + next.limits.max-plan + "%" + _resets-at(resets))
     track[0] = next
@@ -144,7 +144,7 @@ word _resets-at(resets: String) -> String
         ", resets " + resets
 
 word _stopped(t: Track, why: String) -> Track
-    Track(t.limits, t.session, Turn(cost: t.turn.cost, saw-cost: t.turn.saw-cost, saw-plan: t.turn.saw-plan, over: why))
+    t.with(turn: t.turn.with(over: why))
 
 ## Take the cost a reply carried, for an agent that reports only at its end: the
 ## total of its session, or what this turn alone cost.
@@ -239,10 +239,8 @@ word _watched-open(who: executor.Executor, job: task.Task, track: List<Track>, s
         # A conversation that is not the one the last cost came from starts
         # again from 0, so its first report counts whole.
         let t = track[0]
-        track[0] = Track(t.limits,
-            Session(total: t.session.total, last: -1, have-cost: t.session.have-cost, plan: t.session.plan, share: t.session.share, have-plan: t.session.have-plan, resets: t.session.resets, session: inner.session),
-            t.turn)
-    ok(executor.Talk(inner.session, _watched-say(job, inner, track, _, _), inner.close, inner.choices, inner.choose, inner.ask-plan))
+        track[0] = t.with(session: t.session.with(last: -1, session: inner.session))
+    ok(inner.with(say: _watched-say(job, inner, track, _, _)))
 
 word _watched-say(job: task.Task, inner: executor.Talk, track: List<Track>, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
     if track[0].limits.max-plan > 0
@@ -263,7 +261,7 @@ word _watched-say(job: task.Task, inner: executor.Talk, track: List<Track>, word
 ## reports its events to the word it was built with.
 word watching(who: executor.Executor, job: task.Task, track: List<Track>) -> executor.Executor
     let open = _watched-open(who, job, track, _, _)
-    executor.Executor(who.name, who.edits-files, open)
+    who.with(open: open)
 
 type _Line = record
     agent: String

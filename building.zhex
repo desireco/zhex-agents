@@ -90,19 +90,19 @@ word _builder-timeout-ms(p: project.Project) -> Int
 
 # The next phase, with what was found; the rest stays as it is.
 word _to(at: saved.Progress, phase: String, findings: String, reason: String = "", failed: String = "") -> saved.Progress
-    saved.Progress(phase: phase, round: at.round, start: at.start, findings: findings, notes: at.notes, previous: at.previous, since: at.since, failed: failed, files: at.files, instructions: at.instructions, checks: at.checks, reason: reason)
+    at.with(phase: phase, findings: findings, revision: "", failed: failed, reason: reason)
 
 word _blocked(at: saved.Progress, reason: String, failed: String = "") -> saved.Progress
-    let noted = saved.Progress(phase: at.phase, round: at.round, start: at.start, notes: at.notes + reason + "\n", previous: at.previous, since: at.since, files: at.files, instructions: at.instructions, checks: at.checks)
+    let noted = at.with(findings: "", revision: "", notes: at.notes + reason + "\n", failed: "", reason: "")
     _to(noted, "blocked", at.findings, reason, failed)
 
 # The same place, and why it stopped there.
 word _because(at: saved.Progress, reason: String) -> saved.Progress
-    saved.Progress(phase: at.phase, round: at.round, start: at.start, findings: at.findings, revision: at.revision, notes: at.notes, previous: at.previous, since: at.since, failed: at.failed, files: at.files, instructions: at.instructions, checks: at.checks, reason: reason)
+    at.with(reason: reason)
 
 ## The next round: the builder gets these findings.
 word again(at: saved.Progress, findings: String, start: String, revision: String, previous: String, files: String) -> saved.Progress
-    saved.Progress(phase: "build", round: at.round + 1, start: start, findings: findings, revision: revision, notes: at.notes, previous: previous, files: files, instructions: at.instructions, checks: at.checks)
+    at.with(phase: "build", round: at.round + 1, start: start, findings: findings, revision: revision, previous: previous, since: "", failed: "", files: files, reason: "")
 
 ## A line when the project's instructions or checks changed after the ticket
 ## began, or "".
@@ -324,7 +324,7 @@ word _commit(p: project.Project, context: agent.Context, item: agent.Item, work:
         _now()
     else
         ""
-    saved.Progress(phase: phase, round: at.round, start: made.head, findings: at.findings, notes: notes, previous: at.start, since: since, files: changed(tree, on-its-base(p, work.home, tree) try) try, instructions: at.instructions, checks: at.checks)
+    at.with(phase: phase, start: made.head, revision: "", notes: notes, previous: at.start, since: since, failed: "", files: changed(tree, on-its-base(p, work.home, tree) try) try, reason: "")
 
 word _real-base(p: project.Project, tree: checkout.Tree) -> String
     let result = checkout.run(p.repository, ["merge-base", p.base, "refs/heads/" + tree.branch]) try
@@ -339,7 +339,7 @@ word _real-base(p: project.Project, tree: checkout.Tree) -> String
 word on-its-base(p: project.Project, ticket: String, tree: checkout.Tree) -> String
     let base = _real-base(p, tree) try
     if base != tree.base
-        let next = checkout.Tree(tree.repository, tree.branch, tree.folder, base, tree.owner)
+        let next = tree.with(base: base)
         basics.replace(ticket + "/tree.json", json.encode(next) try) try
     base
 

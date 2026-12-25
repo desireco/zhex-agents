@@ -69,7 +69,7 @@ word _over(limits: Limits, used: Spent) -> String
 word over(who: executor.Executor, home: String, limits: Limits) -> executor.Executor
     if limits.max-cost != "" and money.cost(limits.max-cost) <= 0
         return err(error.new("budget", "max-cost must be dollars above 0, such as 0.50, found \"" + limits.max-cost + "\""))
-    executor.Executor(who.name, who.edits-files, _open(who, home, limits, _, _))
+    who.with(open: _open(who, home, limits, _, _))
 
 word _open(who: executor.Executor, home: String, limits: Limits, session: String, folder: String) -> Result<executor.Talk, Error>
     let why = _over(limits, spent(home) try)
@@ -79,13 +79,7 @@ word _open(who: executor.Executor, home: String, limits: Limits, session: String
 
 ## The same conversation, counted and stopped at the limits.
 word guard(talk: executor.Talk, home: String, limits: Limits) -> executor.Talk
-    executor.Talk(
-        session: talk.session,
-        say: _say(talk, home, limits, _, _),
-        close: talk.close,
-        choices: talk.choices,
-        choose: talk.choose,
-        ask-plan: talk.ask-plan)
+    talk.with(say: _say(talk, home, limits, _, _))
 
 word _say(talk: executor.Talk, home: String, limits: Limits, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
     let why = _over(limits, spent(home) try)

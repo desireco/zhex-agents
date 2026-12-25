@@ -85,7 +85,7 @@ word _ask(context: agent.Context, state: agent.State, folder: String, mind: Mind
     let found = [one for one in mind.found]
     for part in decide.parts(decide.field(answer, "findings"))
         list.append(found, Finding(title: decide.title(part), words: part, question: mind.asked))
-    _go(state, Mind(mind.repository, mind.commit, mind.questions, mind.asked + 1, found)) try
+    _go(state, mind.with(asked: mind.asked + 1, found: found)) try
 
 word _wrong(answer: decide.Decision) -> String
     if answer.name == "found" and list.length(decide.parts(decide.field(answer, "findings"))) == 0
@@ -105,12 +105,12 @@ word _check(context: agent.Context, state: agent.State, folder: String, mind: Mi
     ]
     let answer = _read(context, folder, mind, question, ways, _weighed(_)) try
     let read = if answer.name == "true"
-        Finding(one.title, one.words, one.question, "true", _weight(answer), decide.field(answer, "shows"))
+        one.with(state: "true", weight: _weight(answer), shows: decide.field(answer, "shows"))
     else
-        Finding(one.title, one.words, one.question, answer.name, 0, answer.why)
+        one.with(state: answer.name, weight: 0, shows: answer.why)
     let found = [each for each in mind.found]
     found[at] = read
-    _go(state, Mind(mind.repository, mind.commit, mind.questions, mind.asked, found)) try
+    _go(state, mind.with(found: found)) try
 
 word _weight(answer: decide.Decision) -> Int
     text.to-int(text.slice(text.trim(decide.field(answer, "weight")), 0, 1)) catch 0

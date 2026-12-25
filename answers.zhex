@@ -212,7 +212,7 @@ word _approve(p: project.Project, home: String, ticket: String, state: agent.Sta
     let words = "Approved by owner.\nverdict: approve"
     if at.phase == "waiting"
         review.answer(saved.review-folder(ticket, at), "approve", words) try
-    let done = saved.Progress(phase: "done", round: at.round, start: head, findings: words, notes: at.notes, previous: base, since: at.since, files: building.changed(tree, base) try, instructions: at.instructions, checks: at.checks)
+    let done = at.with(phase: "done", start: head, findings: words, revision: "", previous: base, failed: "", files: building.changed(tree, base) try, reason: "")
     let report = building.report(tree, done)
     saved.save-progress(ticket, done) try
     saved.set-item(state, item.id, "done", report)
@@ -263,7 +263,7 @@ word try-it(p: project.Project, home: String, args: List<String>) -> Unit
 word _send-back(p: project.Project, home: String, words: String, instructions: Bool, ticket: String, state: agent.State, item: agent.Item, before: saved.Progress) -> Result<Unit, Error>
     var at = before
     if instructions
-        at = saved.Progress(phase: at.phase, round: at.round, start: at.start, findings: at.findings, revision: at.revision, notes: at.notes, previous: at.previous, since: at.since, failed: at.failed, files: at.files, instructions: p.instructions, checks: p.checks, reason: at.reason)
+        at = at.with(instructions: p.instructions, checks: p.checks)
         saved.save-progress(ticket, at) try
         let work = building.work(p, ticket, item, at) try
         job.reinstruct(agent.Context(building.nobody(), "", home), item, work.build) try

@@ -68,7 +68,7 @@ word _step(context: agent.Context, state: agent.State, item: agent.Item) -> Resu
         let left = [name for name in file.list(folder) try if (text.ends-with(name, ".txt") or text.ends-with(name, ".md")) and not list.contains(desk.read, name)]
         if list.length(left) == 0
             return ok(agent.until(state, news) try)
-        return ok(agent.next(state, "read", json.encode(Desk(desk.read, left[0])) try))
+        return ok(agent.next(state, "read", json.encode(desk.with(now: left[0])) try))
     let name = desk.now
     let done = json.encode(Desk(list.append(desk.read, name))) try
     # A link could bring in any file of the owner's.

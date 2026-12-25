@@ -284,7 +284,7 @@ word repeat(found: List<Finding>, folder: String, home: String) -> List<Finding>
     if not sandbox.available()
         for f in found
             if f.sure == "seen" and list.length(f.commands) > 0
-                list.append(out, Finding(f.number, f.expected, f.happened, f.sure, f.commands, _no-bwrap))
+                list.append(out, f.with(repeated: _no-bwrap))
             else
                 list.append(out, f)
         return out
@@ -312,7 +312,7 @@ word repeat(found: List<Finding>, folder: String, home: String) -> List<Finding>
         var repeated = ""
         if not same
             repeated = "not repeated"
-        list.append(out, Finding(f.number, f.expected, f.happened, f.sure, f.commands, repeated))
+        list.append(out, f.with(repeated: repeated))
     out
 
 ## Keep a try that could not start or failed as a report with one line that

@@ -333,7 +333,7 @@ word _prompt(host: _Host, wire: acp.Turn, params: Json) -> acp.Reply
     if saved.note != ""
         _send(turn, "agent_message_chunk", saved.note) catch problem
             return _failure(problem)
-        _write-kept(host, id, _Kept(saved.session, saved.model, saved.thinking, "")) catch problem
+        _write-kept(host, id, saved.with(note: "")) catch problem
             return _failure(problem)
     let run = host.run
     let reply = run(file.join(host.root, id), turn, words) catch problem

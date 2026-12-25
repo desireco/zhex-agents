@@ -324,7 +324,7 @@ word _saved-turn(home: String, transcript: String, state: _Edit, meter: _Meter, 
     if not state.edited
         _save-last-good(home, state.messages) try
     _save-meter(home, meter) try
-    _Edit(state.messages, file.read(transcript) catch "", state.edited)
+    state.with(raw: file.read(transcript) catch "")
 
 word _say(kept: List<endpoint.Setup>, settings: Settings, home: String, work: String, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
     let setup = kept[0]
@@ -364,14 +364,14 @@ word _say(kept: List<endpoint.Setup>, settings: Settings, home: String, work: St
             cost: meter.cost + money.cost(reply.cost),
             elapsed-ms: meter.elapsed-ms)
         if list.length(reply.tool-calls) == 0
-            meter = _Meter(turn: meter.turn, tokens: meter.tokens, cost: meter.cost, elapsed-ms: base-ms + _elapsed(started))
+            meter = meter.with(elapsed-ms: base-ms + _elapsed(started))
             let finished = _finish-answer(home, state, reply, meter, cost-before) try
             events(executor.Event.Usage(reply.tokens, meter.tokens, money.shown(meter.cost), meter.elapsed-ms))
             return ok(finished)
         let results = _results(reply.tool-calls, setup, settings, home, work, meter.turn) try
         list.append-all(state.messages, results)
         state = _after-tools(home, transcript, state.raw, state.messages, results, state.edited)
-        meter = _Meter(turn: meter.turn, tokens: meter.tokens, cost: meter.cost, elapsed-ms: base-ms + _elapsed(started))
+        meter = meter.with(elapsed-ms: base-ms + _elapsed(started))
         events(executor.Event.Usage(reply.tokens, meter.tokens, money.shown(meter.cost), meter.elapsed-ms))
         state = _saved-turn(home, transcript, state, meter, reply.tokens) try
     return err(error.new("harness", "unreachable"))

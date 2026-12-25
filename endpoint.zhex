@@ -80,19 +80,7 @@ word choose(kept: List<Setup>, model: String, thinking: String) -> Result<execut
     if thinking != "" and not _offered(_efforts(), thinking)
         return err(error.new("thinking-unknown", "thinking \"" + thinking + "\" is not offered; closest: low, medium, high"))
     if thinking != ""
-        kept[0] = Setup(
-            name: setup.name,
-            address: setup.address,
-            model: setup.model,
-            key-name: setup.key-name,
-            folder: setup.folder,
-            timeout-ms: setup.timeout-ms,
-            max-tokens: setup.max-tokens,
-            run-tokens: setup.run-tokens,
-            retries: setup.retries,
-            retry-ms: setup.retry-ms,
-            thinking: thinking,
-            events: setup.events)
+        kept[0] = setup.with(thinking: thinking)
     ok(choices(kept))
 
 word _choosing(kept: List<Setup>, model: String, thinking: String) -> Result<executor.Choices, Error>

@@ -250,25 +250,7 @@ word _effective-guide(definition: Agent, home: String) -> guide.Guide
         g.exits
     let docs = list.append-all(g.documents, _guide-documents())
     let files = list.append-all(g.files, _guide-files(definition))
-    guide.Guide(
-        name: name,
-        purpose: g.purpose,
-        when-not: g.when-not,
-        wait: g.wait,
-        owner: g.owner,
-        never: g.never,
-        reads: g.reads,
-        commands: picks,
-        settings: all-settings,
-        exits: all-exits,
-        documents: docs,
-        files: files,
-        methods: serve.methods(),
-        session-options: serve.settings(),
-        example: g.example,
-        serves: true,
-        json: true,
-        state: _guide-state(definition, home, _))
+    g.with(name: name, commands: picks, settings: all-settings, exits: all-exits, documents: docs, files: files, methods: serve.methods(), session-options: serve.settings(), serves: true, json: true, state: _guide-state(definition, home, _))
 
 word _keep(state: State) -> Result<State, Error>
     ok(state)
@@ -348,7 +330,7 @@ word _converse(talk: executor.Talk, context: Context, state: State, item: Item, 
         else
             memory.recall(state.notes, answer.name)
         answer = _ask(talk, choose, state, extra) try
-    let after = State(version: state.version, items: state.items, notes: state.notes, session: talk.session, told: memory.fingerprint(state.notes) try, more: state.more, taken: state.taken)
+    let after = state.with(session: talk.session, told: memory.fingerprint(state.notes) try)
     Step(after, answer.result)
 
 word _ask(talk: executor.Talk, choose: (executor.Question) -> String, state: State, words: String) -> memory.Answer
@@ -469,7 +451,7 @@ word _finish(answer: Step, item: Item) -> Item
     let items = answer.state.items
     for at in range(0, list.length(items))
         if items[at].id == item.id
-            let finished = Item(item.id, item.words, status, answer.result)
+            let finished = item.with(status: status, result: answer.result)
             items[at] = finished
             let key = int.to-string(item.id)
             if list.contains(["asking", "watching", "next"], answer.status)
@@ -506,7 +488,7 @@ word _wake-item(state: State, id: Int, kept: More) -> Unit
     for at in range(0, list.length(state.items))
         let item = state.items[at]
         if item.id == id
-            state.items[at] = Item(item.id, item.words, "next", item.result)
+            state.items[at] = item.with(status: "next")
             map.put(state.more, int.to-string(id), kept)
             return
     return err(error.new("answer", "there is no item " + id))
@@ -544,7 +526,7 @@ word _take-mail(definition: Agent, home: String, state: State) -> State
             else
                 journal.add(_kept-in(definition, home), "answer to item " + letter.item + " not taken: " + why) try
         list.append(taken, name)
-    now = State(version: now.version, items: now.items, notes: now.notes, session: now.session, told: now.told, more: now.more, taken: taken)
+    now = now.with(taken: taken)
     _save(home, now) try
     for name in taken
         mail.drop(home, name) try
@@ -574,7 +556,7 @@ word _kept-in(definition: Agent, home: String) -> String
 # The agent as it is served: each conversation has its own home, and the
 # journal and the limits are those of the agent.
 word _served(d: Agent, home: String) -> Agent
-    Agent(name: d.name, executor: d.executor, instructions: d.instructions, init: d.init, receive: d.receive, wake: d.wake, step: d.step, failed: d.failed, rest: d.rest, note-limit: d.note-limit, skills: d.skills, runner: d.runner, choose-model: d.choose-model, guide: d.guide, limits: d.limits, commands: d.commands, books: home)
+    d.with(books: home)
 
 # Look at everything that is waited for, and wake what has news.
 word _look(definition: Agent, home: String, state: State) -> Unit
