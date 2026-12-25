@@ -82,8 +82,8 @@ word _path-of(folder: String, round: Int) -> String
     file.join(folder, "try-" + int.to-string(round) + "/findings.json")
 
 word _load(path: String) -> Report
-    let one: List<Report> = []
-    (json.decode("[" + file.read(path) try + "]", one) try)[0]
+    # A field that is new since the file was written gets its default.
+    json.decode(file.read(path) try, Report()) try
 
 ## The try folder of the last round at or before round that had a try, or none.
 word folder-of(ticket: String, round: Int) -> Option<String>

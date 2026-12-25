@@ -1,3 +1,4 @@
+use test-support
 use trying
 
 ## A command between backquotes keeps all its lines, whatever they say.
@@ -14,3 +15,11 @@ word test-command-without-end()
         check.true(text.contains(error.message(problem), "does not end"))
         return
     check.fail("an open command was taken")
+
+## A report from before a field was added is still read.
+word test-old-report()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    file.make-folder(root + "/try-1") try
+    file.write("{\"note\":\"the try failed: x\",\"findings\":[]}", root + "/try-1/findings.json") try
+    check.equal((trying.saved(root, 1) try).note, "the try failed: x")
