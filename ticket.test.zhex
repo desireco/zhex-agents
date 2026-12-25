@@ -1,4 +1,5 @@
 use agent
+use checkout
 use checks
 use review
 use std/process
@@ -80,6 +81,10 @@ word _call-env(root: String, args: List<String>, vars: Map<String, String>) -> R
     let ran = process.run(list.append-all(_command(root) try, args), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 8000)) try
     check.equal(ran.exit-code, 0, ran.stderr)
     ok(ran.stdout)
+
+word _call-timeout(root: String, args: List<String>) -> process.ProcessResult
+    let vars = map.put(_env(root), "ZHEX_TICKET_TEST_TIMEOUT_MS", "300")
+    process.run(list.append-all(_command(root) try, args), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 30000)) try
 
 word _try(root: String, args: List<String>) -> process.ProcessResult
     _try-env(root, args, _env(root)) try
@@ -426,6 +431,315 @@ word test-owner-blocked-build()
     _call(root, ["approve", "437"]) try
     check.equal((_items(root) try)[0].status, "done")
 
+## A blocked ticket can approve a clean hand-finished commit after its checks.
+word test-approve-blocked-hand-finished()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "blocked") try
+    _call(root, ["tell", "438"]) try
+    _call(root, ["run"]) try
+    let tree = root + "/trees/ticket-438"
+    file.write("mended\n", tree + "/source") try
+    _sh(["git", "add", "source"], tree) try
+    _sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "-m", "hand fix"], tree) try
+    let output = _call(root, ["approve", "438"]) try
+    check.true(text.contains(output, "approved 438 at "), output)
+    check.true(text.contains(output, "approved 438 at "), output)
+    check.equal((_items(root) try)[0].status, "done")
+
+## A ticket that failed before its first build can be finished by hand, and
+## only files the checks made are remembered as theirs.
+word test-approve-never-built()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    file.write("exit 1\n", root + "/prepare") try
+    let project = file.read(root + "/project.md") try
+    file.write(text.replace(project, "- test -f cache", "- touch made-by-check"), root + "/project.md") try
+    _call(root, ["tell", "438"]) try
+    _call(root, ["run"]) try
+    let tree = root + "/trees/ticket-438"
+    check.true(text.contains((_try(root, ["approve", "438"]) try).stderr, "no commit"))
+    file.write("mine\n", tree + "/source") try
+    _sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "-qam", "by hand"], tree) try
+    file.write("note\n", tree + "/notes.txt") try
+    _call(root, ["approve", "438"]) try
+    check.equal((_items(root) try)[0].status, "done")
+    let job = file.read(root + "/home/jobs/1-build.md") try
+    check.true(text.contains(job, "made-by-check"), job)
+    check.false(text.contains(job, "notes.txt"), job)
+
+## The owner's change that is not committed is not given to the builder, and a
+## worktree on another branch is not taken for the ticket's.
+word test-change-keeps-off()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "blocked\nfix") try
+    _call(root, ["tell", "438"]) try
+    _call(root, ["run"]) try
+    let tree = root + "/trees/ticket-438"
+    file.write("mine\n", tree + "/source") try
+    let dirty = _try(root, ["change", "438", "go on"]) try
+    check.true(dirty.exit-code != 0 and text.contains(dirty.stderr, "tracked file has a change"), dirty.stderr)
+    _sh(["git", "checkout", "-q", "source"], tree) try
+    _sh(["git", "checkout", "-qb", "other"], tree) try
+    check.true((_try(root, ["change", "438", "go on"]) try).exit-code != 0)
+    check.equal((_items(root) try)[0].status, "blocked")
+
+## A blocked ticket with a tracked change left cannot be hand approved.
+word test-approve-blocked-dirty()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "blocked") try
+    _call(root, ["tell", "439"]) try
+    _call(root, ["run"]) try
+    let tree = root + "/trees/ticket-439"
+    file.write("mended\n", tree + "/source") try
+    _sh(["git", "add", "source"], tree) try
+    _sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "-m", "hand fix"], tree) try
+    file.write("uncommitted\n", tree + "/source") try
+    let ran = _try(root, ["approve", "439"]) try
+    check.equal(ran.exit-code, 1)
+    check.true(text.contains(ran.stderr, "tracked file has a change"), ran.stderr)
+
+## A blocked ticket without a hand commit cannot be hand approved.
+word test-approve-blocked-no-commit()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "blocked") try
+    _call(root, ["tell", "440"]) try
+    _call(root, ["run"]) try
+    let ran = _try(root, ["approve", "440"]) try
+    check.equal(ran.exit-code, 1)
+    check.true(text.contains(ran.stderr, "no commit"), ran.stderr)
+
+## A blocked ticket stays blocked when its project checks fail.
+word test-approve-blocked-check-fails()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "blocked") try
+    _call(root, ["tell", "441"]) try
+    _call(root, ["run"]) try
+    let tree = root + "/trees/ticket-441"
+    file.write("mended\n", tree + "/source") try
+    _sh(["git", "add", "source"], tree) try
+    _sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "-m", "hand fix"], tree) try
+    file.write("#!/bin/sh\necho fail-output\nexit 1\n", tree + "/fail.sh") try
+    let progress = root + "/home/tickets/1/progress.json"
+    file.write(text.replace(file.read(progress) try, "test -f cache", "sh fail.sh"), progress) try
+    let ran = _try(root, ["approve", "441"]) try
+    check.equal(ran.exit-code, 1)
+    check.true(text.contains(ran.stderr, "checks failed"), ran.stderr)
+    check.equal(list.length(text.split(ran.stderr, "fail-output")), 2, ran.stderr)
+    check.equal((_items(root) try)[0].status, "blocked")
+    let again = _try(root, ["approve", "441"]) try
+    check.true(text.contains(again.stderr, "checks failed"), again.stderr)
+
+## Approval completes state after a stop between the progress and state writes.
+word test-approve-recovers-progress-done()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "blocked") try
+    _call(root, ["tell", "445"]) try
+    _call(root, ["run"]) try
+    let tree = root + "/trees/ticket-445"
+    file.write("mended\n", tree + "/source") try
+    _sh(["git", "add", "source"], tree) try
+    _sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "-m", "hand fix"], tree) try
+    let head = _sh(["git", "rev-parse", "HEAD"], tree) try
+    let progress = root + "/home/tickets/1/progress.json"
+    let before = file.read(progress) try
+    let doc = json.parse(before) try
+    let old = json.text(doc, "start") try
+    let raw = text.replace(before, "\"phase\":\"blocked\"", "\"phase\":\"done\"")
+    file.write(text.replace(raw, "\"start\":\"" + old + "\"", "\"start\":\"" + head + "\""), progress) try
+    let ran = _call(root, ["approve", "445"]) try
+    check.true(text.contains(ran, head), ran)
+    check.equal((_items(root) try)[0].status, "done")
+
+## Approval refuses a check that changes the worktree branch at the same head.
+word test-approve-blocked-branch-switched-by-check()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "blocked") try
+    _call(root, ["tell", "446"]) try
+    _call(root, ["run"]) try
+    let tree = root + "/trees/ticket-446"
+    file.write("mended\n", tree + "/source") try
+    _sh(["git", "add", "source"], tree) try
+    _sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "-m", "hand fix"], tree) try
+    let progress = root + "/home/tickets/1/progress.json"
+    file.write(text.replace(file.read(progress) try, "test -f cache", "git checkout -b other"), progress) try
+    let ran = _try(root, ["approve", "446"]) try
+    check.equal(ran.exit-code, 1)
+    check.not-equal(_sh(["git", "branch", "--show-current"], tree) try, "ticket-446")
+    check.equal((_items(root) try)[0].status, "blocked")
+
+## A blocked ticket's approval checks inherit the builder's confinement.
+word test-approve-blocked-check-confined()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "blocked") try
+    _call(root, ["tell", "452"]) try
+    _call(root, ["run"]) try
+    let tree = root + "/trees/ticket-452"
+    file.write("mended\n", tree + "/source") try
+    _sh(["git", "add", "source"], tree) try
+    _sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "-m", "hand fix"], tree) try
+    let outside = root + "/trees/outside"
+    file.write("#!/bin/sh\ntouch " + outside + "\n", tree + "/write-outside") try
+    let job-path = root + "/home/jobs/1-build.md"
+    file.write(task.with-fields(file.read(job-path) try, {"check-confine": "on"}) try, job-path) try
+    let rules = task.check-rules(task.parse(file.read(job-path) try) try) try
+    check.true(rules.confine)
+    let verdict = checks.run(["sh write-outside"], tree, 5000, rules) try
+    check.false(verdict.passed, verdict.summary)
+    check.false(file.exists(outside))
+
+## Approval can accept the current clean commit of a changed waiting branch.
+word test-approve-waiting-changed-branch()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    let item = (_run(root, ["447"]) try)[0]
+    check.equal(item.status, "waiting")
+    let tree = root + "/trees/ticket-447"
+    file.write("owner fix\n", tree + "/source") try
+    _sh(["git", "add", "source"], tree) try
+    _sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "-m", "owner fix"], tree) try
+    let head = _sh(["git", "rev-parse", "HEAD"], tree) try
+    let ran = _call(root, ["approve", "447"]) try
+    check.true(text.contains(ran, head), ran)
+    check.equal((_items(root) try)[0].status, "done")
+
+## Approval refuses a waiting ticket with an uncommitted tracked change.
+word test-approve-waiting-dirty()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    check.equal((_run(root, ["453"]) try)[0].status, "waiting")
+    let tree = root + "/trees/ticket-453"
+    file.write("dirty\n", tree + "/source") try
+    let ran = _try(root, ["approve", "453"]) try
+    check.equal(ran.exit-code, 1)
+    check.true(text.contains(ran.stderr, "tracked file has a change"), ran.stderr)
+    check.equal((_items(root) try)[0].status, "waiting")
+
+## Approval remembers untracked files made by its checks for later landing.
+word test-approve-remembers-check-files()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "blocked") try
+    _call(root, ["tell", "454"]) try
+    _call(root, ["run"]) try
+    let tree = root + "/trees/ticket-454"
+    file.write("mended\n", tree + "/source") try
+    _sh(["git", "add", "source"], tree) try
+    _sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "-m", "hand fix"], tree) try
+    file.write("#!/bin/sh\necho stray >> stray.log\ntest -f source\n", tree + "/check.sh") try
+    let progress = root + "/home/tickets/1/progress.json"
+    file.write(text.replace(file.read(progress) try, "test -f cache", "sh check.sh"), progress) try
+    _call(root, ["approve", "454"]) try
+    let job = task.parse(file.read(root + "/home/jobs/1-build.md") try) try
+    check.true(text.contains(job.check-files, "stray.log"), job.check-files)
+
+## Approval reports ranges from the new base after a hand branch was rebased.
+word test-approve-rebased-base()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "blocked") try
+    _call(root, ["tell", "455"]) try
+    _call(root, ["run"]) try
+    let tree = root + "/trees/ticket-455"
+    file.write("mended\n", tree + "/source") try
+    _sh(["git", "add", "source"], tree) try
+    _sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "-m", "hand fix"], tree) try
+    file.write("base move\n", root + "/repo/base.txt") try
+    _sh(["git", "add", "base.txt"], root + "/repo") try
+    _sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "-m", "base moved"], root + "/repo") try
+    let new-base = _sh(["git", "rev-parse", "HEAD"], root + "/repo") try
+    _sh(["git", "-c", "core.hooksPath=/dev/null", "rebase", "main"], tree) try
+    let ran = _call(root, ["approve", "455"]) try
+    check.true(text.contains(ran, "git log --oneline " + new-base + "..ticket-455"), ran)
+    check.true(text.contains(file.read(root + "/home/tickets/1/tree.json") try, new-base))
+
+## A change on a clean moved waiting branch starts from its current commit.
+word test-change-waiting-changed-branch()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build\nfix") try
+    check.equal((_run(root, ["448"]) try)[0].status, "waiting")
+    let tree = root + "/trees/ticket-448"
+    file.write("owner fix\n", tree + "/source") try
+    _sh(["git", "add", "source"], tree) try
+    _sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "-m", "owner fix"], tree) try
+    let head = _sh(["git", "rev-parse", "HEAD"], tree) try
+    _call(root, ["change", "448", "finish this"]) try
+    let progress = json.parse(file.read(root + "/home/tickets/1/progress.json") try) try
+    check.equal(json.text(progress, "start") try, head)
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+
+## A timed out changed turn continues in its session and then builds.
+word test-long-turn-continues()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "edit-chatter\ndone") try
+    _call(root, ["tell", "442"]) try
+    let vars = map.put(_env(root), "ZHEX_TICKET_TEST_TIMEOUT_MS", "300")
+    let child = proc.spawn(list.append(_command(root) try, "run"), root, true, vars, "inherit") try
+    defer proc.kill(child)
+    let stopped = proc.wait(child, 20000) try
+    check.equal(stopped, 0)
+    check.equal((_items(root) try)[0].status, "waiting")
+    check.equal(file.read(root + "/build.taken") try, "xx")
+    check.true(file.exists(root + "/trees/ticket-442/timed"))
+    check.equal(file.read(root + "/build.loads") try, "x")
+
+## After four long turns in a row the run stops; a later run goes on.
+word test-long-turn-fourth-and-restart()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "edit-chatter\nedit-chatter\nedit-chatter\nedit-chatter\ndone") try
+    _call(root, ["tell", "444"]) try
+    let stopped = _call-timeout(root, ["run"]) try
+    check.equal(stopped.exit-code, 1)
+    check.true(text.contains(stopped.stderr, "a long turn, 3 of 4"), stopped.stderr)
+    check.equal(file.read(root + "/build.taken") try, "xxxx")
+    check.true(text.contains(_call(root, ["status"]) try, "stopped"))
+    let resumed = _call-timeout(root, ["run"]) try
+    check.equal(resumed.exit-code, 0, resumed.stderr)
+    check.equal((_items(root) try)[0].status, "waiting")
+
+## An agent that dies after a long turn stops the run; the next one goes on.
+word test-long-turn-resumes-after-crash()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "edit-chatter\ncrash\ndone") try
+    _call(root, ["tell", "450"]) try
+    let stopped = _call-timeout(root, ["run"]) try
+    check.equal(stopped.exit-code, 1)
+    let resumed = _call-timeout(root, ["run"]) try
+    check.equal(resumed.exit-code, 0, resumed.stderr)
+    check.equal((_items(root) try)[0].status, "waiting")
+
+## A round two long turn continues through the same builder session.
+word test-long-turn-round-two()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build\nedit-chatter\ndone") try
+    _call(root, ["tell", "451"]) try
+    _call(root, ["run"]) try
+    _call(root, ["change", "451", "one more case"]) try
+    let vars = map.put(_env(root), "ZHEX_TICKET_TEST_TIMEOUT_MS", "300")
+    let child = proc.spawn(list.append(_command(root) try, "run"), root, true, vars, "inherit") try
+    defer proc.kill(child)
+    _until(root, "build.taken")
+    file.write("changed again\n", root + "/trees/ticket-451/timed") try
+    check.equal(proc.wait(child, 20000) try, 0)
+    check.equal((_items(root) try)[0].status, "waiting")
+    check.equal(json.int(json.parse(file.read(root + "/home/tickets/1/progress.json") try) try, "round") try, 2)
+
 ## Killed after waiting is saved, the next run waits again and builds nothing.
 word test-owner-interrupted()
     let root = _sh(["mktemp", "-d"]) try
@@ -515,16 +829,16 @@ word test-owner-branch-changed()
     _call(root, ["run"]) try
     let tree = root + "/trees/ticket-53"
     _sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-qm", "moved"], tree) try
+    let moved = _sh(["git", "rev-parse", "HEAD"], tree) try
     let state = root + "/home/state.json"
     let before = file.read(state) try
-    let approved = _try(root, ["approve", "53"]) try
-    check.true(approved.exit-code != 0, approved.stdout)
-    check.equal(file.read(state) try, before)
-    check.equal((_items(root) try)[0].status, "waiting")
-    check.false(file.exists(root + "/home/tickets/1/review-1/result.json"))
+    let approved = _call(root, ["approve", "53"]) try
+    check.true(text.contains(approved, "approved 53 at " + moved), approved)
+    check.not-equal(file.read(state) try, before)
+    check.equal((_items(root) try)[0].status, "done")
     let changed = _try(root, ["change", "53", "fix"]) try
     check.true(changed.exit-code != 0, changed.stdout)
-    check.equal(file.read(state) try, before)
+    check.equal((_items(root) try)[0].status, "done")
 
 ## An owner answer saved before a stop is taken up by the next run.
 word test-owner-answered-crash()
@@ -607,6 +921,15 @@ word _until(root: String, marker: String) -> Unit
         duration.sleep(duration.from-milliseconds(10)) catch problem
             console.err(error.message(problem))
     check.fail("never reached " + marker)
+
+word _until-file(root: String, path: String, value: String) -> Unit
+    for i in range(0, 500)
+        let contents = file.read(root + "/" + path) catch ""
+        if contents == value
+            return
+        duration.sleep(duration.from-milliseconds(10)) catch problem
+            console.err(error.message(problem))
+    check.fail("never saw " + value + " in " + path)
 
 ## While a run builds the second ticket, the owner answers the first at once.
 word test-owner-busy-approve()

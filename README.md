@@ -87,7 +87,9 @@ ticket run
 ticket approve 12
 ```
 
-The work is on the branch `ticket-12`. Merging is yours, or set `land: push` in the project file and run `ticket land 12` to take an approved ticket to the base branch. The program never merges.
+The work is on the branch `ticket-12`. Merging is yours, or set `land: push` in the project file and run `ticket land 12` to take an approved ticket to the base branch. The program never merges. You can also mend a ticket yourself: commit in its folder and run `ticket approve`; the project's checks run on your commit first.
+
+A builder that works longer than 30 minutes at a stretch goes on in the same conversation, up to three times. `builder-timeout: 45` in the project file changes the minutes. Cost and plan limits hold over all of it.
 
 ## Before you look
 

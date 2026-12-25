@@ -6,6 +6,7 @@
 use guide
 use harness
 use known
+use checks
 use sandbox
 use whole
 use fields
@@ -182,6 +183,13 @@ word check-writable-folders(raw: String) -> List<String>
         if part != ""
             list.append(folders, _writable-folder(part) try)
     folders
+
+## The confinement rules a task uses for its done-conditions.
+word check-rules(task: Task) -> checks.Rules
+    checks.Rules(
+        confine: task.check-confine == "on",
+        writable: check-writable-folders(task.check-writable) try,
+        network: task.check-network != "off")
 
 word _writable-folder(part: String) -> String
     if text.starts-with(part, "~/")

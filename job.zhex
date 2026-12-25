@@ -19,6 +19,7 @@ type Job = record
     machine: String = ""
     max-cost: String = ""
     max-plan: String = ""
+    timeout-ms: Int = 1_800_000
 
 ## The status, reason and last 2,000 characters of the reply.
 type End = record
@@ -51,6 +52,7 @@ word _settings(work: Job) -> Map<String, String>
         "permissions": task.quoted(work.permissions) try,
         "max-cost": task.quoted(work.max-cost) try,
         "max-plan": task.quoted(work.max-plan) try,
+        "timeout-ms": int.to-string(work.timeout-ms),
         "step-limit": int.to-string(work.step-limit)
     }
     if work.machine != ""
@@ -176,6 +178,11 @@ word _run(entry: _File) -> End
             return err(problem)
         loop.Outcome("building", error.code(problem) + ": " + error.message(problem))
     _end(_after(entry) try, outcome.reason)
+
+## Write the job's task file without running it, for a caller that needs its
+## settings before the first build.
+word prepare(context: agent.Context, item: agent.Item, work: Job) -> Unit
+    _save(_prepare(context, item, work) try) try
 
 ## Run only these jobs through the task pool. Return one end per job in input order.
 word run-all(context: agent.Context, item: agent.Item, jobs: List<Job>, at-most: Int) -> List<End>

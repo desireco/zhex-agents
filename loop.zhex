@@ -156,22 +156,16 @@ word _was-checking(contents: String) -> Bool
 # Run the checks and write what they gave. A pass and the review status go in
 # one write, so that a stop cannot come between them. What the checks made is
 # remembered with the job for as long as it is open.
-word _checked(path: String, job: task.Task, folder: String, conditions: List<String>, on-write: (String) -> Unit) -> checks.Verdict
+word _checked(path: String, saved: task.Task, folder: String, conditions: List<String>, on-write: (String) -> Unit) -> checks.Verdict
     let now = task.parse(file.read(path) try) try
     let before = checkout.made(folder, now.check-files) try
-    let verdict = checks.run(conditions, folder, job.check-timeout-ms, _check-rules(job) try) try
+    let verdict = checks.run(conditions, folder, saved.check-timeout-ms, task.check-rules(saved) try) try
     let made = checkout.made-after(folder, now.dirty, now.check-files, before) try
     let changes = {"checks": task.quoted(verdict.summary) try, "check-files": task.quoted(made) try}
     if verdict.passed
         map.put(changes, "status", "review")
     _write(path, changes, on-write) try
     verdict
-
-word _check-rules(job: task.Task) -> checks.Rules
-    checks.Rules(
-        confine: job.check-confine == "on",
-        writable: task.check-writable-folders(job.check-writable) try,
-        network: job.check-network != "off")
 
 word _named-agent(job: task.Task, track: List<usage.Track>) -> executor.Executor
     let events = usage.on-event(track, _)

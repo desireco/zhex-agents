@@ -67,8 +67,9 @@ The text is given to the builder for every ticket. The checks come only from `##
 | builder-model | owner | the agent's own | Model for the builder; zhex needs one. | gpt-6.2-astra |
 | builder-thinking | owner | the agent's own | Thinking level for the builder. | high |
 | builder-permissions | owner | refuse | refuse or allow-once. | allow-once |
-| builder-max-cost | owner | none | Most dollars for the whole ticket, over all its rounds. | 0.50 |
+| builder-max-cost | owner | none | Dollar limit across ticket rounds. | 0.50 |
 | builder-max-plan | owner | none | Share of the plan, 1 to 100, at which the builder stops until there is room again. | 80 |
+| builder-timeout | owner | 30 | Minutes allowed for one turn. | 30 |
 | reviewer | owner | required | A known agent, zhex, a whole command, or me. | me |
 | reviewer-model | owner | the agent's own | Model for the reviewer; not with reviewer: me. | gpt-6.2-astra |
 | reviewer-thinking | owner | the agent's own | Thinking level for the reviewer; not with reviewer: me. | medium |
@@ -108,6 +109,8 @@ What happens now is `waiting to start`, `preparing`, `building`, `checking`, `in
 
 `ticket run` runs every project that has work, one after the other; `ticket run zhex` runs just that project. A ticket told while a run is going goes to `inbox/<id>.json` in the project's home, written whole and moved into place. The run takes the inbox up before it looks for its next ticket, and every later run does too. `status` shows such a ticket as `waiting to start`. Nothing is lost or taken twice when a run is stopped in between.
 
+A turn of the builder may take 30 minutes, or what `builder-timeout` says. When it takes longer, `run` goes on in the same conversation, up to three times in a row; then it stops, and the next `run` goes on. Cost and plan limits hold over all of it.
+
 `TICKET_WORKER` set to `zhex run ticket.zhex` works on two tickets at once. `ticket help` or `ticket -h` lists the commands. An unknown command prints the same list and exits 1.
 
 A ticket keeps the instructions and checks it began with, saved with it at its first step. When the project file has other ones now, `run` and `show` say so in one line. `ticket change <number> --new-instructions "words"` takes the project's new instructions and checks into the same conversation; the words are sent as feedback. Settings such as the model, limits, rounds and permissions are read from the project file each time.
@@ -146,7 +149,13 @@ The commands take the number or the Markdown file name you gave `tell`, and the 
 
 `show` and `status` answer at once while a run is going: they only read files that are replaced whole. `approve` and `change` write the answer to the round's `result.json` first, which works during a run too. When no run holds the folder, they take the answer in at once. When one does, they say the answer is saved and that the next `run` takes it up. Only `change` for a `blocked` ticket has to wait for the run: it says so and changes nothing.
 
-`approve` finishes the item as `done`. `change` sends the words, or the text of `--file <path>`, to the builder in its own session, and the next `run` builds the next round. At the last round, `change` blocks the item with those findings. `change` also takes a `blocked` item up again as the next round, including one blocked by a refused permission or the last round, and one blocked before its first build, which goes on at the step that failed. An answer for a ticket that is not waiting, or for a round that was already answered, is refused and changes nothing. If the branch changed after the build, `approve` and `change` refuse it and change nothing. The owner's answer is kept in the review folder's `result.json`, as an agent's is.
+You can answer a ticket that waits, one that is blocked, and one whose landing stopped.
+
+`approve` says that the commit the branch is at now is good, prints it, and finishes the item as `done`. When that is not the commit that was built and checked, because you mended something yourself and committed it, the checks of the project run on it first. It is refused when a check fails, when a tracked file has a change that is not committed, or when a blocked ticket has no commit.
+
+`change` sends the words, or the text of `--file <path>`, to the builder in its own conversation, and the next `run` builds the next round from the commit the branch is at now. A ticket that failed before its first build goes on at the step that failed. A waiting ticket at its last round is blocked with your words; a blocked one goes on past the last round. It is refused when a tracked file has a change that is not committed.
+
+While a run is going, an answer for a waiting ticket is saved and the run takes it up; for the others, wait until it has ended. An answer for a round that was already answered is refused and changes nothing. Your answer is kept in the review folder's `result.json`, as an agent's is.
 
 ## Try it before you look
 

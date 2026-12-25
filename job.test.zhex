@@ -93,6 +93,23 @@ word test-building()
     check.equal(text.length(finished.reply), 2000)
     check.equal(file.read(root + "/work/loads") try, "x")
 
+## A timed out turn can resume its scripted session and keep its worktree edit.
+word test-long-turn-resumes()
+    let root = test-support.sh(["mktemp", "-d"]) try
+    defer test-support.clean(root)
+    _trees(root, ["work"]) try
+    let context = _context(root)
+    let item = agent.Item(2, "release")
+    let work = job.Job(name: "code", instruction: "script: chatter, done", checks: ["test -f edited"], workdir: root + "/work", agent: _worker() try, timeout-ms: 700)
+    let first = job.run(context, item, work) try
+    check.equal(first.status, "building")
+    check.true(text.contains(first.reason, "turn-timeout"), first.reason)
+    file.write("changed\n", root + "/work/edited") try
+    let second = job.run(context, item, work) try
+    check.equal(second.status, "review", second.reason)
+    check.equal((_saved(root + "/jobs/2-code.md") try).session, "scripted-1")
+    check.equal(file.read(root + "/work/taken") try, "xx")
+
 word _rejected(context: agent.Context, jobs: List<job.Job>, limit: Int) -> String
     job.run-all(context, agent.Item(1, "ship"), jobs, limit) catch problem
         return error.code(problem)
@@ -232,8 +249,8 @@ word _settings(root: String, first: String) -> Unit
     let worker = _worker() try
     let tree = root + "/work"
     let script = "script: " + first + ", ask"
-    let initial = job.Job("build", script, ["true"], tree, worker, "local/tiny", "low", "allow-once", 4)
-    let retry = job.Job("build", script, ["true"], tree, worker, "glm-latest", "high", "refuse", 1)
+    let initial = job.Job(name: "build", instruction: script, checks: ["true"], workdir: tree, agent: worker, model: "local/tiny", thinking: "low", permissions: "allow-once", step-limit: 4, timeout-ms: 9876)
+    let retry = job.Job(name: "build", instruction: script, checks: ["true"], workdir: tree, agent: worker, model: "glm-latest", thinking: "high", permissions: "refuse", step-limit: 1, timeout-ms: 9876)
     let stopped = job.run(context, item, initial) try
     let end = if first == "crash"
         check.equal(stopped.status, "building")
@@ -248,6 +265,7 @@ word _settings(root: String, first: String) -> Unit
     check.equal(saved.model, "glm-latest")
     check.equal(saved.thinking, "high")
     check.equal(saved.step-limit, 1)
+    check.equal(saved.timeout-ms, 9876)
     check.equal(file.read(tree + "/loads") try, "x")
 
 ## A continued session uses the new permission policy and turn settings.

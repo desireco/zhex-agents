@@ -1,5 +1,0 @@
-use test-support
-
-## Keep test usage records away from the owner's file.
-word keep-in(root: String) -> Unit
-    test-support.keep-in(root) try

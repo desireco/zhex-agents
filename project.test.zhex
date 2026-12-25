@@ -9,6 +9,7 @@ word test-defaults()
     check.equal(p.builder.name, "codex")
     check.equal(p.reviewer.name, "opencode")
     check.equal(p.rounds, 3)
+    check.equal(p.builder-timeout, 30)
     check.equal(p.checks, ["true"])
     check.true(text.contains(p.instructions, "Keep this too."))
     check.false(text.contains(p.instructions, "- true"))
@@ -21,6 +22,11 @@ word test-invalid()
             check.true(text.contains(error.message(problem), text.split(field, ":")[0]), error.message(problem))
             continue
         check.fail(field)
+    check.equal((project.parse(text.replace(_sample, "builder: codex", "builder: codex\nbuilder-timeout: 12")) try).builder-timeout, 12)
+    project.parse(text.replace(_sample, "builder: codex", "builder: codex\nbuilder-timeout: 0")) catch problem
+        check.true(text.contains(error.message(problem), "builder-timeout"), error.message(problem))
+        return
+    check.fail("builder-timeout: 0")
     for missing in ["repository: /repo", "base: main", "worktrees: /trees", "builder: codex", "reviewer: opencode", "- true"]
         project.parse(text.replace(_sample, missing, "")) catch problem
             continue

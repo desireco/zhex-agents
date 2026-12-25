@@ -787,6 +787,10 @@ word test-check-tracked-change()
     check.equal(_remote-head(root) try, before)
     check.false(file.exists(root + "/closed"))
     check.true(file.exists(root + "/trees/ticket-12"))
+    # What the check changed is taken back first, so that nobody's edit goes to
+    # the builder unseen.
+    check.true(text.contains((_try(root, ["change", "12", "leave it"]) try).stderr, "take it back: source"))
+    test-support.sh(["git", "checkout", "-q", "source"], root + "/trees/ticket-12") try
     let sent = _call(root, ["change", "12", "leave source alone in the check"]) try
     check.true(text.contains(sent, "round 2"), sent)
 

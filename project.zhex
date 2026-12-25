@@ -33,6 +33,7 @@ type Project = record
     trier: Option<Role> = Option.None
     trier-auto: String = "no"
     try-list: List<String> = []
+    builder-timeout: Int = 30
 
 ## Every field a project file may set: name, default, meaning, writer, example.
 word fields() -> List<guide.Field>
@@ -45,8 +46,9 @@ word fields() -> List<guide.Field>
         guide.Field(name: "builder-model", default: "the agent's own", meaning: "Model for the builder; zhex needs one.", writer: "owner", example: "gpt-6.2-astra", where: "project file"),
         guide.Field(name: "builder-thinking", default: "the agent's own", meaning: "Thinking level for the builder.", writer: "owner", example: "high", where: "project file"),
         guide.Field(name: "builder-permissions", default: "refuse", meaning: "refuse or allow-once.", writer: "owner", example: "allow-once", where: "project file"),
-        guide.Field(name: "builder-max-cost", default: "none", meaning: "Most dollars for the whole ticket, over all its rounds.", writer: "owner", example: "0.50", where: "project file"),
+        guide.Field(name: "builder-max-cost", default: "none", meaning: "Dollar limit across ticket rounds.", writer: "owner", example: "0.50", where: "project file"),
         guide.Field(name: "builder-max-plan", default: "none", meaning: "Share of the plan, 1 to 100, at which the builder stops until there is room again.", writer: "owner", example: "80", where: "project file"),
+        guide.Field(name: "builder-timeout", default: "30", meaning: "Minutes allowed for one turn.", writer: "owner", example: "30", where: "project file"),
         guide.Field(name: "reviewer", default: "required", meaning: "A known agent, zhex, a whole command, or me.", writer: "owner", example: "me", where: "project file"),
         guide.Field(name: "reviewer-model", default: "the agent's own", meaning: "Model for the reviewer; not with reviewer: me.", writer: "owner", example: "gpt-6.2-astra", where: "project file"),
         guide.Field(name: "reviewer-thinking", default: "the agent's own", meaning: "Thinking level for the reviewer; not with reviewer: me.", writer: "owner", example: "medium", where: "project file"),
@@ -159,6 +161,9 @@ word parse(contents: String) -> Project
     let rounds = text.to-int(_field(parts, "rounds", "3")) catch 0
     if rounds < 1
         return err(_bad("rounds must be a positive whole number"))
+    let builder-timeout = text.to-int(_field(parts, "builder-timeout", "30")) catch 0
+    if builder-timeout < 1
+        return err(_bad("builder-timeout must be a positive whole number of minutes"))
     let subject = _field(parts, "commit-subject", _default-subject)
     if not text.contains(subject, "{number}") or not text.contains(subject, "{title}")
         return err(_bad("commit-subject needs {number} and {title}"))
@@ -199,7 +204,8 @@ word parse(contents: String) -> Project
         before-landing: checks.conditions(parts.body, "## before landing"),
         trier: trier,
         trier-auto: trier-auto,
-        try-list: checks.conditions(parts.body, "## try"))
+        try-list: checks.conditions(parts.body, "## try"),
+        builder-timeout: builder-timeout)
 
 ## Resolve a folder from the directory where the command was started.
 word absolute(folder: String) -> String
@@ -214,7 +220,24 @@ word load(path: String) -> Project
         return err(_bad(path + ": " + error.message(problem)))
     let repo = absolute(p.repository) try
     let trees = absolute(p.worktrees) try
-    Project(repo, p.base, trees, p.prepare, p.builder, p.reviewer, p.rounds, p.subject, p.instructions, p.checks, p.land, p.land-close, p.before-landing, p.trier, p.trier-auto, p.try-list)
+    Project(
+        repository: repo,
+        base: p.base,
+        worktrees: trees,
+        prepare: p.prepare,
+        builder: p.builder,
+        reviewer: p.reviewer,
+        rounds: p.rounds,
+        subject: p.subject,
+        instructions: p.instructions,
+        checks: p.checks,
+        land: p.land,
+        land-close: p.land-close,
+        before-landing: p.before-landing,
+        trier: p.trier,
+        trier-auto: p.trier-auto,
+        try-list: p.try-list,
+        builder-timeout: p.builder-timeout)
 
 ## Read PROJECT or project.md in the current directory.
 word read() -> Project

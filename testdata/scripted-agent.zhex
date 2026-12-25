@@ -351,6 +351,19 @@ word _ticket(turn: acp.Turn, path: String, words: String) -> String
         return "done"
     if order == "blocked"
         return "blocked: which key?"
+    if order == "crash"
+        console.exit(3)
+    if order == "chatter" or order == "edit-chatter"
+        if order == "edit-chatter"
+            file.write(text.repeat("x", n + 1), "timed") try
+        for step in range(0, 40)
+            say(turn, "still going ")
+            duration.sleep(duration.from-milliseconds(50)) catch problem
+                console.err(error.message(problem))
+        return "done"
+    if text.starts-with(order, "cost ")
+        _usage-order(turn, _usage-tokens(order, "cost ", "cost"), "done")
+        return "done"
     if order == "changes"
         return "missing case " + (n + 1) + "\nverdict: changes needed"
     if order == "try"

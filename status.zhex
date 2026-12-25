@@ -441,7 +441,7 @@ word show-rows(rows: List<Row>) -> Unit
         let left = text.pad-right(row.project, projects) + "  " + text.pad-left(row.number, numbers) + "  "
         let line = left + text.pad-right(_details(row), details) + "  " + row.title
         print(_cut-end(line, width))
-        let named = row.state == "blocked" or row.state == "stopped at a limit" or row.state == "waiting for you" or text.starts-with(row.state, "land")
+        let named = row.state == "blocked" or row.state == "stopped at a limit" or row.state == "waiting for you" or row.state == "stopped" or text.starts-with(row.state, "land")
         if named and text.trim(row.reason) != ""
             print(text.repeat(" ", text.length(left)) + _cut(row.reason, width - text.length(left)))
 
