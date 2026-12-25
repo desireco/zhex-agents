@@ -63,7 +63,7 @@ word _run(path: String, given: Option<executor.Executor>, on-write: (String) -> 
     let conditions = checks.conditions(job.body)
     if list.length(conditions) == 0
         if job.status == "next"
-            _claim(path, "next", {"status": "building", "reason": "", "checks": ""}, on-write) try
+            _write(path, {"status": "building", "reason": "", "checks": ""}, on-write, "next") try
         return _finish(path, Outcome("blocked", "the task has no done-condition: list commands under \"## Done when\""), on-write) try
     # Stopped during the checks: the agent has reported done, so check again and
     # do not ask it for the same work twice.
@@ -87,7 +87,7 @@ word _run(path: String, given: Option<executor.Executor>, on-write: (String) -> 
         if _setting-refused(problem)
             return err(problem)
         if job.status == "next"
-            _claim(path, "next", {"status": "building", "reason": "", "checks": ""}, on-write) try
+            _write(path, {"status": "building", "reason": "", "checks": ""}, on-write, "next") try
         return err(problem)
     defer executor.close(talk)
     var changes: Map<String, String> = {}
@@ -98,7 +98,7 @@ word _run(path: String, given: Option<executor.Executor>, on-write: (String) -> 
     if talk.session != job.session
         changes = map.put(changes, "session", talk.session)
     if list.length(map.keys(changes)) > 0
-        _claim(path, job.status, changes, on-write) try
+        _write(path, changes, on-write, job.status) try
     _steps(path, job, folder, talk, track, conditions, first, on-write) try
 
 word _setting-refused(problem: Error) -> Bool
@@ -261,28 +261,10 @@ word _finish(path: String, outcome: Outcome, on-write: (String) -> Unit) -> Outc
     _write(path, changes, on-write) try
     outcome
 
-# Change the runner's lines in the file as it is now. An owner who moved the
-# task out of building has taken it back, and then nothing is written.
-word _write(path: String, changes: Map<String, String>, on-write: (String) -> Unit) -> Result<Unit, Error>
-    var tries = 0
-    while tries < 20
-        tries = tries + 1
-        let contents = file.read(path) try
-        let now = task.parse(contents) try
-        if now.status != "building"
-            return err(error.new("taken-back", "the task was changed to \"" + now.status + "\" during the run; nothing more was written"))
-        let updated = frontmatter.with-fields(contents, changes) try
-        let saved = basics.replace(path, updated, contents) catch problem
-            if error.code(problem) == "file-changed"
-                continue
-            return err(problem)
-        on-write(path)
-        return ok()
-    return err(error.new("taken-back", "the task kept changing during the run; nothing more was written"))
-
-# Claim a task only while it still has the status the run started with. The
-# claim and the session are written together after the session opens.
-word _claim(path: String, expected: String, changes: Map<String, String>, on-write: (String) -> Unit) -> Result<Unit, Error>
+# Change the runner's lines in the file as it is now, while the task has the
+# status the runner knows. An owner who gave it another one has taken it back,
+# and then nothing is written.
+word _write(path: String, changes: Map<String, String>, on-write: (String) -> Unit, expected: String = "building") -> Result<Unit, Error>
     var tries = 0
     while tries < 20
         tries = tries + 1
