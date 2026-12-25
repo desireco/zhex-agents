@@ -352,6 +352,42 @@ word _ticket(turn: acp.Turn, path: String, words: String) -> String
     if order == "part"
         file.write("part\n", "part", true) try
         return "continue"
+    if order == "old-tests"
+        file.write("new\n", "source") try
+        file.write("#!/bin/sh\ntest \"$(cat source)\" = new\n", "test-fails-old.sh") try
+        file.write("#!/bin/sh\ntouch dirt\nexit 0\n", "test-both.sh") try
+        file.write("#!/bin/sh\ntest \"$(cat source)\" = new\n", "test-changed.sh") try
+        file.write("#!/bin/sh\n./new-tool\n", "test-no-run.sh") try
+        file.write("#!/bin/sh\nexit 0\n", "new-tool") try
+        file.set-mode("new-tool", 0o700) try
+        return "done"
+    if order == "old-tests-slow"
+        file.write("new\n", "source") try
+        file.write("#!/bin/sh\necho a >> \"$HOME/old-run.log\"\nexit 0\n", "test-a-fast.sh") try
+        file.write("#!/bin/sh\necho b >> \"$HOME/old-run.log\"\nsleep 1\nexit 0\n", "test-b-slow.sh") try
+        return "done"
+    if order == "old-tests-odd"
+        file.write("new\n", "source") try
+        file.write("#!/bin/sh\necho space >> \"$HOME/old-odd.log\"\nexit 0\n", "test space.sh") try
+        file.write("#!/bin/sh\necho semi >> \"$HOME/old-odd.log\"\nexit 0\n", "test;name.sh") try
+        file.write("#!/bin/sh\necho dash >> \"$HOME/old-odd.log\"\nexit 0\n", "-c x.sh") try
+        file.write("#!/bin/sh\necho brace >> \"$HOME/old-odd.log\"\nexit 0\n", "test-{file}.sh") try
+        return "done"
+    if order == "old-tests-moved"
+        file.write("new\n", "source") try
+        file.write("#!/bin/sh\nexit 0\n", "test-é.sh") try
+        file.write(file.read("test-old.sh") try + "# more\n", "test-moved.sh") try
+        file.delete("test-old.sh") try
+        return "done"
+    if order == "old-tests-link"
+        file.write("new\n", "source") try
+        file.delete("test-link.sh") try
+        file.write("#!/bin/sh\nexit 0\n", "test-link.sh") try
+        return "done"
+    if order == "old-tests-changed"
+        file.write("#!/bin/sh\n# changed line\nexit 0\n", "test-old.sh") try
+        file.write("#!/bin/sh\nexit 0\n", "test-new.sh") try
+        return "done"
     if order == "blocked"
         return "blocked: which key?"
     if order == "crash"

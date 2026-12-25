@@ -34,6 +34,8 @@ type Project = record
     trier: Option<Role> = Option.None
     trier-auto: String = "no"
     try-list: List<String> = []
+    test-file: String = ""
+    test-command: String = ""
     builder-timeout: Int = 30
     builder-step-limit: Int = 5
     board: String = ""
@@ -70,6 +72,8 @@ word fields() -> List<guide.Field>
         guide.Field(name: "trier-max-cost", default: "none", meaning: "Most dollars for the tries of a ticket.", writer: "owner", example: "0.50", where: "project file"),
         guide.Field(name: "trier-max-plan", default: "none", meaning: "Share of the plan at which the trier stops.", writer: "owner", example: "80", where: "project file"),
         guide.Field(name: "trier-auto", default: "no", meaning: "yes tries every built ticket at the end of its build, before it waits for you; needs reviewer: me.", writer: "owner", example: "yes", where: "project file"),
+        guide.Field(name: "test-file", default: "none", meaning: "Test file pathspec.", writer: "owner", example: "test_*.py", where: "project file"),
+        guide.Field(name: "test-command", default: "none", meaning: "How a test file is run; {file} is its path.", writer: "owner", example: "sh {file}", where: "project file"),
         guide.Field(name: "rounds", default: "3", meaning: "How often a change may be built and reviewed.", writer: "owner", example: "3", where: "project file"),
         guide.Field(name: "commit-subject", default: "{title} (#{number})", meaning: "First line of the commit; needs {number} and {title}.", writer: "owner", example: "{title} (#{number})", where: "project file"),
         guide.Field(name: "land", default: "off", meaning: "off refuses ticket land; push allows it.", writer: "owner", example: "push", where: "project file"),
@@ -246,6 +250,10 @@ word parse(contents: String) -> Project
             return err(_bad("trier-auto: yes tries tickets that wait for you; set reviewer: me"))
         if _field(parts, "trier") == ""
             return err(_bad("trier-auto: yes needs trier"))
+    let test-file = _field(parts, "test-file")
+    let test-command = _field(parts, "test-command")
+    if (test-file == "") != (test-command == "")
+        return err(_bad("test-file and test-command go together"))
     let base = _required(parts, "base") try
     if land == "push" and not _remote-base(base)
         return err(_bad("base must name a remote branch such as origin/main when land is push"))
@@ -300,6 +308,8 @@ word parse(contents: String) -> Project
         trier: trier,
         trier-auto: trier-auto,
         try-list: checks.conditions(parts.body, "## try"),
+        test-file: test-file,
+        test-command: test-command,
         builder-timeout: builder-timeout,
         builder-step-limit: builder-step-limit,
         board: board,

@@ -133,7 +133,7 @@ word _describe(home: String, item: agent.Item, at-opt: Option<saved.Progress>, j
 word _doing(phase: String, job: _Job) -> String
     if phase == "create" or phase == "prepare"
         "preparing"
-    elif phase == "commit" or (phase == "build" and (job.checks == "running" or job.status == "review"))
+    elif phase == "commit" or phase == "tests" or (phase == "build" and (job.checks == "running" or job.status == "review"))
         "checking"
     elif phase == "build"
         "building"

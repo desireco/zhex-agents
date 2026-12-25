@@ -1,0 +1,83 @@
+# Do the tests of a change show that it works? The new and changed ones run
+# once more on the code as it was before, and old ones that were changed are
+# named. What comes out is a remark for whoever reviews, never a red check:
+# a test may rightly pass before the change as well.
+
+use basics
+use checks
+use git
+
+# The words of a command, with one test file in the place of {file}, or last.
+# A file is one word, whatever its name is.
+## > text.join(_argv("sh {file}", "a b.sh"), "|")
+## sh|a b.sh
+## > text.join(_argv("run", "-x.sh"), "|")
+## run|./-x.sh
+word _argv(command: String, name: String) -> List<String>
+    let shown = if text.starts-with(name, "-")
+        "./" + name
+    else
+        name
+    let words = basics.words(command)
+    if not text.contains(command, "{file}")
+        return list.append(words, shown)
+    [text.replace(word-of, "{file}", shown) for word-of in words]
+
+word _git(repository: String, args: List<String>, index: String = "") -> String
+    let ran = git.command(repository, args, "", index) try
+    if ran.exit-code != 0
+        return err(error.new("git", "git " + args[0] + " failed: " + text.trim(ran.stderr)))
+    ran.stdout
+
+# What git diff tells, one entry for each file, whatever its name is.
+word _diff(repository: String, how: List<String>, range: String, files: String) -> List<String>
+    let args = list.append-all(["diff", "-z", "--no-renames", "--no-ext-diff"], how)
+    let raw = _git(repository, list.append-all(list.append-all(args, [range, "--"]), basics.words(files))) try
+    [part for part in text.split(raw, "\x00") if part != ""]
+
+# Old test files that lost or changed a line, or are gone.
+word _touched(repository: String, range: String, files: String) -> List<String>
+    let out: List<String> = []
+    for row in _diff(repository, ["--numstat"], range, files) try
+        let parts = text.split(row, "\t")
+        if list.length(parts) == 3 and parts[1] != "0"
+            list.append(out, parts[2])
+    out
+
+word _part(heading: String, names: List<String>) -> String
+    if list.length(names) == 0
+        return ""
+    heading + "\n- " + text.join(names, "\n- ") + "\n"
+
+## The remark, or "" when there is nothing to say. `files` is a git pathspec,
+## or several; `command` runs one file; `home` is a folder this may use, and
+## the old code stands there only while the tests run. Only a cancelled run
+## is an error.
+word remark(repository: String, base: String, head: String, files: String, command: String, home: String, rules: checks.Rules) -> String
+    let range = base + ".." + head
+    let root = home + "/old"
+    file.delete-tree(root) catch
+        pass
+    defer file.delete-tree(root) catch
+        pass
+    let tests = _diff(repository, ["--name-only", "--diff-filter=AMT"], range, files) try
+    let passed: List<String> = []
+    let untried: List<String> = []
+    if list.length(tests) > 0
+        let folder = root + "/files"
+        file.make-folder-private(root, true) try
+        git.copy(repository, base, folder) try
+        # Git puts a file in the place of a link, and never writes through one.
+        _git(repository, list.append-all(["--work-tree=" + folder, "checkout", head, "--"], tests), root + "/index") try
+        for name in tests
+            let verdict = checks.run-argv(_argv(command, name), folder, 300_000, rules) try
+            if verdict.passed
+                list.append(passed, name)
+            elif verdict.fault != ""
+                list.append(untried, name)
+    let parts = [
+        _part("These tests pass without the change, so they do not show that the change works:", passed),
+        _part("These tests could not be tried on the old code:", untried),
+        _part("These tests were there before and were changed; look whether they had to be:", _touched(repository, range, files) try)
+    ]
+    text.trim(text.join(parts, ""))

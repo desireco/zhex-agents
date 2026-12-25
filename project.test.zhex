@@ -179,6 +179,28 @@ word test-trier-settings()
         return
     check.fail("trier-auto with an agent reviewer was accepted")
 
+## The test file pattern and how one test runs are read together; either alone
+## is refused.
+word test-test-settings()
+    let plain = project.parse(_sample) try
+    check.equal(plain.test-file, "")
+    check.equal(plain.test-command, "")
+    let raw = text.replace(_sample, "base: main", "base: main\ntest-file: test-*.sh\ntest-command: sh {file}")
+    let p = project.parse(raw) try
+    check.equal(p.test-file, "test-*.sh")
+    check.equal(p.test-command, "sh {file}")
+    for field in ["test-file: test-*.sh", "test-command: sh {file}"]
+        project.parse(text.replace(_sample, "base: main", "base: main\n" + field)) catch problem
+            check.true(text.contains(error.message(problem), "test-"), error.message(problem))
+            continue
+        check.fail(field)
+    for field in ["test-files: test-*.sh", "test-run: sh {file}", "test-pattern: test-*.sh", "test-suffix: .sh", "test-cmd: sh"]
+        let bad = text.replace(_sample, "base: main", "base: main\n" + field)
+        project.parse(bad) catch problem
+            check.true(text.contains(error.message(problem), "unknown project field"), error.message(problem))
+            continue
+        check.fail(field)
+
 ## The harness of this repository can build and review, and needs a model.
 word test-zhex-needs-a-model()
     let raw = text.replace(text.replace(_sample, "builder: codex", "builder: zhex"), "reviewer: opencode", "reviewer: zhex")

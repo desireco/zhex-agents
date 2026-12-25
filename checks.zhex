@@ -61,6 +61,18 @@ word run(commands: List<String>, folder: String, timeout-ms: Int, rules: Rules =
     let box = _box(root, folder, rules) try
     _run(commands, folder, timeout-ms, _Run(Option.Some(box), _environment(rules))) try
 
+## Run one command already split into its words, with the same rules and
+## verdict as run.
+word run-argv(argv: List<String>, folder: String, timeout-ms: Int, rules: Rules = Rules()) -> Verdict
+    if not rules.confine
+        return _attempt(argv, text.join(argv, " "), folder, timeout-ms, _Run(Option.None, {})) try
+    if not sandbox.available()
+        return err(error.new("not-confined", "bwrap is needed to confine checks; install bubblewrap or set check-confine to off"))
+    let root = _scratch() try
+    defer _clean(root)
+    let box = _box(root, folder, rules) try
+    _attempt(argv, text.join(argv, " "), folder, timeout-ms, _Run(Option.Some(box), _environment(rules))) try
+
 word _scratch() -> String
     let id = random.uuid() try
     let path = file.join(_temp-root(), "zhex-checks-" + id)
@@ -116,32 +128,34 @@ word _go-cache(writable: List<String>) -> String
 word _run(commands: List<String>, folder: String, timeout-ms: Int, run: _Run) -> Verdict
     let summary: List<String> = []
     for command in commands
-        console.err("check: " + command)
-        let argv = _argv(run, basics.words(command))
-        let options = _options(folder, timeout-ms, run)
-        let result = process.run(argv, options) catch problem
-            if error.code(problem) == "cancelled"
-                return err(problem)
-            let fault = _mark("`" + command + "` could not run: " + error.message(problem), run)
-            list.append(summary, fault)
-            return Verdict(passed: false, fault: fault, failed: "", output: "", summary: text.join(summary, "\n"))
-        let missing = _exec-missing(result, run)
-        if missing != ""
-            let fault = _mark("`" + command + "` could not run: " + missing, run)
-            list.append(summary, fault)
-            return Verdict(passed: false, fault: fault, failed: "", output: "", summary: text.join(summary, "\n"))
-        if result.timed-out or result.exit-code != 0
-            let how = if result.timed-out
-                "`" + command + "` ran longer than " + timeout-ms + " ms"
-            else
-                "`" + command + "` failed with exit status " + result.exit-code
-            let marked = _mark(how, run)
-            let output = text.trim(result.stdout)
-            let end = text.slice(output, text.length(output) - _output-limit)
-            list.append(summary, marked + "\n" + end)
-            return Verdict(passed: false, fault: "", failed: marked, output: end, summary: text.join(summary, "\n"))
-        list.append(summary, _mark("`" + command + "` passed", run))
+        let one = _attempt(basics.words(command), command, folder, timeout-ms, run) try
+        list.append(summary, one.summary)
+        if not one.passed
+            return Verdict(passed: false, fault: one.fault, failed: one.failed, output: one.output, summary: text.join(summary, "\n"))
     Verdict(passed: true, fault: "", failed: "", output: "", summary: text.join(summary, "\n"))
+
+word _attempt(argv: List<String>, label: String, folder: String, timeout-ms: Int, run: _Run) -> Verdict
+    console.err("check: " + label)
+    let options = _options(folder, timeout-ms, run)
+    let result = process.run(_argv(run, argv), options) catch problem
+        if error.code(problem) == "cancelled"
+            return err(problem)
+        let fault = _mark("`" + label + "` could not run: " + error.message(problem), run)
+        return Verdict(passed: false, fault: fault, failed: "", output: "", summary: fault)
+    let missing = _exec-missing(result, run)
+    if missing != ""
+        let fault = _mark("`" + label + "` could not run: " + missing, run)
+        return Verdict(passed: false, fault: fault, failed: "", output: "", summary: fault)
+    if result.timed-out or result.exit-code != 0
+        let how = if result.timed-out
+            "`" + label + "` ran longer than " + timeout-ms + " ms"
+        else
+            "`" + label + "` failed with exit status " + result.exit-code
+        let marked = _mark(how, run)
+        let output = text.trim(result.stdout)
+        let end = text.slice(output, text.length(output) - _output-limit)
+        return Verdict(passed: false, fault: "", failed: marked, output: end, summary: marked + "\n" + end)
+    Verdict(passed: true, fault: "", failed: "", output: "", summary: _mark("`" + label + "` passed", run))
 
 word _argv(run: _Run, parts: List<String>) -> List<String>
     match run.box

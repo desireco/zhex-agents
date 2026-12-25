@@ -2135,6 +2135,163 @@ word test-try-auto-cannot-start()
     _call(root, ["change", "505", "go on"]) try
     check.equal((_items(root) try)[0].status, "next")
 
+word _remark(shown: String, heading: String) -> String
+    let at = text.index-of(shown, heading)
+    if at < 0
+        return ""
+    let rest = text.slice(shown, at)
+    let cut = text.index-of(rest, "\nfiles:")
+    if cut >= 0
+        text.slice(rest, 0, cut)
+    else
+        rest
+
+word _old-setting(root: String) -> Unit
+    let config = root + "/project.md"
+    file.write(text.replace(file.read(config) try, "reviewer: me", "reviewer: me\ntest-file: test-*.sh\ntest-command: sh {file}"), config) try
+
+## New and changed tests run against the old code in a folder of their own.
+## Those that pass there too are named as a remark, not a red check; a test
+## that fails or cannot run there is not named. The builder is told too.
+word test-old-tests()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "old-tests\nbuild") try
+    file.write("#!/bin/sh\n", root + "/repo/test-changed.sh") try
+    _sh(["git", "add", "."], root + "/repo") try
+    _sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "test"], root + "/repo") try
+    _old-setting(root) try
+    _call(root, ["tell", "497"]) try
+    _call(root, ["run"]) try
+    let item = (_items(root) try)[0]
+    check.equal(item.status, "waiting", item.result)
+    let shown = _call(root, ["show", "497"]) try
+    let remark = _remark(shown, "pass without the change")
+    for part in ["test-both.sh", "do not show that the change works"]
+        check.true(text.contains(remark, part), remark)
+    for name in ["test-fails-old.sh", "test-changed.sh", "test-no-run.sh"]
+        check.false(text.contains(remark, name), remark)
+    let tree = root + "/trees/ticket-497"
+    check.equal(file.read(tree + "/source") try, "new\n")
+    check.false(file.exists(tree + "/dirt"))
+    check.equal(_sh(["git", "status", "--porcelain"], tree) try, "")
+    check.equal(_sh(["git", "rev-list", "--count", "main..HEAD"], tree) try, "1")
+    check.false(file.exists(root + "/home/tickets/1/old"))
+    _call(root, ["change", "497", "go on"]) try
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+    let heard = file.read(root + "/build.1") try
+    for part in ["test-both.sh", "do not show that the change works"]
+        check.true(text.contains(heard, part), heard)
+
+## Without both test settings, nothing runs against the old code.
+word test-old-tests-off()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "old-tests") try
+    _call(root, ["tell", "498"]) try
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+    let shown = _call(root, ["show", "498"]) try
+    check.false(text.contains(shown, "pass without the change"), shown)
+    check.false(text.contains(shown, "These tests were there before"), shown)
+    check.false(file.exists(root + "/home/tickets/1/old"))
+
+## Odd test file names are each passed as one argument to the test command.
+word test-old-tests-odd-names()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "old-tests-odd") try
+    let config = root + "/project.md"
+    file.write(text.replace(file.read(config) try, "reviewer: me", "reviewer: me\ntest-file: *.sh\ntest-command: sh {file}"), config) try
+    _call(root, ["tell", "501"]) try
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+    let shown = _call(root, ["show", "501"]) try
+    let remark = _remark(shown, "pass without the change")
+    for name in ["test space.sh", "test;name.sh", "-c x.sh", "test-{file}.sh"]
+        check.true(text.contains(remark, "- " + name), remark)
+    let log = file.read(root + "/home/old-odd.log") try
+    let marks = [line for line in text.split(log, "\n") if line != ""]
+    check.equal(list.length(marks), 4, log)
+    for mark in ["space", "semi", "dash", "brace"]
+        check.true(list.contains(marks, mark), log)
+
+## A link in the old code is replaced by the branch's file, and what the link
+## points to stays as it was.
+word test-old-tests-link()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "old-tests-link") try
+    file.write("keep\n", root + "/target") try
+    _sh(["ln", "-s", root + "/target", root + "/repo/test-link.sh"]) try
+    _sh(["git", "add", "."], root + "/repo") try
+    _sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "link"], root + "/repo") try
+    _old-setting(root) try
+    _call(root, ["tell", "502"]) try
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+    check.equal(file.read(root + "/target") try, "keep\n")
+    let shown = _call(root, ["show", "502"]) try
+    check.true(text.contains(_remark(shown, "pass without the change"), "- test-link.sh"), shown)
+    check.false(file.exists(root + "/home/tickets/1/old"))
+
+## A name git would quote is one name, and a test that was moved is a new one
+## that is tried, beside an old one that is gone.
+word test-old-tests-moved()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "old-tests-moved") try
+    file.write("#!/bin/sh\n# one\n# two\n# three\nexit 0\n", root + "/repo/test-old.sh") try
+    _sh(["git", "add", "."], root + "/repo") try
+    _sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "old"], root + "/repo") try
+    _old-setting(root) try
+    _call(root, ["tell", "504"]) try
+    _call(root, ["run"]) try
+    let shown = _call(root, ["show", "504"]) try
+    let passed = _remark(shown, "pass without the change")
+    for name in ["- test-é.sh", "- test-moved.sh"]
+        check.true(text.contains(passed, name), shown)
+    check.true(text.contains(_remark(shown, "These tests were there before"), "- test-old.sh"), shown)
+
+## An old test whose lines were changed is named; a new test is not.
+word test-old-tests-changed()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "old-tests-changed") try
+    file.write("#!/bin/sh\n# old line\nexit 0\n", root + "/repo/test-old.sh") try
+    _sh(["git", "add", "."], root + "/repo") try
+    _sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "-qm", "old"], root + "/repo") try
+    _old-setting(root) try
+    _call(root, ["tell", "503"]) try
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+    let shown = _call(root, ["show", "503"]) try
+    let changed = _remark(shown, "These tests were there before and were changed; look whether they had to be:")
+    check.true(text.contains(changed, "- test-old.sh"), changed)
+    check.false(text.contains(changed, "test-new.sh"), changed)
+
+## Killed in the middle, the next run tries the tests once more and builds
+## nothing again.
+word test-old-tests-killed()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "old-tests-slow") try
+    _old-setting(root) try
+    _call(root, ["tell", "500"]) try
+    let child = proc.spawn(list.append(_command(root) try, "run"), root, true, _env(root), "inherit") try
+    defer proc.kill(child)
+    test-support.wait-file(root + "/home/old-run.log", 20_000) try
+    proc.kill(child)
+    let _code = proc.wait(child, 5000) catch -1
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
+    check.equal(file.read(root + "/build.taken") try, "x")
+    let shown = _call(root, ["show", "500"]) try
+    for part in ["test-a-fast.sh", "test-b-slow.sh"]
+        check.true(text.contains(shown, part), shown)
+    check.false(file.exists(root + "/home/tickets/1/old"))
+
 ## Without its queue a home with tickets is refused: a new ticket would get the
 ## number and the folder of an old one.
 word test-queue-missing()

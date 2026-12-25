@@ -57,7 +57,7 @@ word _guide-documents() -> List<guide.Doc>
     [
         guide.Doc("status --json", "1", "prints", "version, projects[{name, repository, base}], tickets[{project, id, number, state, round, cost, title, words, reason, since}]"),
         guide.Doc("state.json", "2", "reads and writes", "version, items[{id, words, status, result}], notes{name: text}, session, told"),
-        guide.Doc("progress.json", "none", "reads and writes", "phase, round, start, findings, revision, notes, previous, since, failed, files, instructions, checks, reason"),
+        guide.Doc("progress.json", "none", "reads and writes", "phase, round, start, findings, revision, notes, previous, since, failed, files, instructions, checks, remark, reason"),
         guide.Doc("issue.json", "none", "reads and writes", "number, title, body"),
         guide.Doc("board.json", "none", "reads and writes", "id, column, number, said"),
         guide.Doc("tree.json", "none", "reads and writes", "repository, branch, folder, base, owner"),

@@ -68,6 +68,8 @@ word show(p: project.Project, home: String, args: List<String>) -> Unit
         _print("checks:")
     for command in at.checks
         _print("- " + command)
+    if at.remark != ""
+        _print(at.remark)
     for line in trying.lines(ticket, at.round) try
         _print(line)
     for row in status.rows-at(home, "", true)
@@ -269,10 +271,11 @@ word _send-back(p: project.Project, home: String, words: String, instructions: B
         job.reinstruct(agent.Context(building.nobody(), "", home), item, work.build) try
     let context = agent.Context(building.nobody(), "", home)
     let landing = _landing(home, item) try
-    let findings = if landing == ""
+    let told = if landing == ""
         words
     else
         landing + "\n\n" + words
+    let findings = building.with-remark(told, at)
     if at.failed == "create" or at.failed == "prepare"
         _go-on(home, ticket, state, item, saved.Progress(phase: at.failed, findings: findings, notes: at.notes, instructions: at.instructions, checks: at.checks)) try
         return ok()

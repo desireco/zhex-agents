@@ -6,6 +6,15 @@ use checks
 use std/process
 use test-support
 
+## A command already split into words keeps a file with a space as one argument.
+word test-run-argv-keeps-words()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    file.write("#!/bin/sh\necho \"$0\" > seen\n", root + "/test a.sh") try
+    let verdict = checks.run-argv(["sh", "test a.sh"], root, 10_000) try
+    check.true(verdict.passed, verdict.summary)
+    check.equal(file.read(root + "/seen") try, "test a.sh\n")
+
 word test-a-confined-check-writes-only-where-allowed()
     let root = test-support.scratch(".", true) try
     defer test-support.clean(root)

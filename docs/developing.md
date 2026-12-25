@@ -54,7 +54,7 @@ What every agent is made of. `reader.zhex` below uses all of it.
 ### 3. Work on code
 
 - `git.zhex` — git run safely, and copies of a worktree; `checkout.zhex` — a branch and worktree of one's own.
-- `task.zhex` — the task file; `loop.zhex` — an agent works on it until its checks pass; `checks.zhex` — the checks; `usage.zhex` — what it cost.
+- `task.zhex` — the task file; `loop.zhex` — an agent works on it until its checks pass; `checks.zhex` — the checks; `old-tests.zhex` — whether the tests of a change show that it works; `usage.zhex` — what it cost.
 - `job.zhex` — tasks an agent hands out from a step; `pool.zhex` — many at once.
 - `review.zhex` — a reviewer reads a change; `trying.zhex` — a trier uses it. Both work in a copy.
 - `remote.zhex`, `doctor.zhex`, `install.zhex` — a task on another machine.

@@ -93,6 +93,8 @@ The text of the project file is given to the builder for every ticket. The check
 | trier-max-cost | owner | none | Most dollars for the tries of a ticket. | 0.50 |
 | trier-max-plan | owner | none | Share of the plan at which the trier stops. | 80 |
 | trier-auto | owner | no | yes tries every built ticket at the end of its build, before it waits for you; needs reviewer: me. | yes |
+| test-file | owner | none | Test file pathspec. | test_*.py |
+| test-command | owner | none | How a test file is run; {file} is its path. | sh {file} |
 | rounds | owner | 3 | How often a change may be built and reviewed. | 3 |
 | commit-subject | owner | {title} (#{number}) | First line of the commit; needs {number} and {title}. | {title} (#{number}) |
 | land | owner | off | off refuses ticket land; push allows it. | push |
@@ -194,6 +196,15 @@ The commit holds what the builder left and nothing else. Before the checks run, 
 - Before a review the worktree is copied into the ticket's folder, large ignored folders included, and deleted after it. An owner review does not copy the worktree. A review stopped in the middle keeps its copy until the review is taken up again or answered, and then removes it.
 
 An agent that is refused a permission, as builder, reviewer or trier, is told what was refused and goes on in the same conversation. The third refusal ends its work.
+
+With `test-file` and `test-command` in the project file, the new and changed tests of a change run once more on the code as it was before. `ticket show` names, for you and for the builder or reviewer, the tests that pass there too, as they do not show that the change works; the ones that could not be tried; and old tests that were changed, as a builder may have changed one to make it pass. It is a remark and stops nothing.
+
+```markdown
+test-file: *.test.zhex
+test-command: zhex test {file}
+```
+
+`test-file` is a git pathspec, or several with a space between them. A whole file counts as one test: it fails on the old code when one test in it does.
 
 ## Review it yourself
 

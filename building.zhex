@@ -11,6 +11,7 @@ use executor
 use frontmatter
 use job
 use known
+use old-tests
 use project
 use review
 use saved
@@ -102,7 +103,7 @@ word _because(at: saved.Progress, reason: String) -> saved.Progress
 
 ## The next round: the builder gets these findings.
 word again(at: saved.Progress, findings: String, start: String, revision: String, previous: String, files: String) -> saved.Progress
-    at.with(phase: "build", round: at.round + 1, start: start, findings: findings, revision: revision, previous: previous, since: "", failed: "", files: files, reason: "")
+    at.with(phase: "build", round: at.round + 1, start: start, findings: findings, revision: revision, previous: previous, since: "", failed: "", files: files, remark: "", reason: "")
 
 ## A line when the project's instructions or checks changed after the ticket
 ## began, or "".
@@ -209,7 +210,7 @@ word _review(context: agent.Context, p: project.Project, item: agent.Item, work:
     let review-job = _side-job(context, p, item, "review", p.reviewer) try
     let track: List<usage.Track> = [usage.start(review-job)]
     let who = reviewer(p, usage.on-event(track, _)) try
-    let details = _asked(at.instructions, work.issue) + "\n\nBuilder's reply:\n" + built.reply + "\n" + at.notes
+    let details = _asked(at.instructions, work.issue) + "\n\nBuilder's reply:\n" + built.reply + "\n" + at.notes + with-remark("", at)
     let reply = review.run(usage.watching(who, review-job, track), home, work.tree.folder, work.tree.base, details) catch problem
         _keep-side-usage(context, item, "review", track) catch keep-problem
             console.err("note: " + error.message(keep-problem))
@@ -230,7 +231,7 @@ word _after(context: agent.Context, item: agent.Item, work: Work, at: saved.Prog
     if reply.verdict == "approve"
         return _to(at, "done", reply.words)
     if reply.verdict == "changes needed" and at.round < work.rounds
-        return again(at, reply.words, head(work) try, job.revision(context, item, work.build) try, at.previous, at.files)
+        return again(at, with-remark(reply.words, at), head(work) try, job.revision(context, item, work.build) try, at.previous, at.files)
     _to(at, "blocked", reply.words, reply.words)
 
 # One attempt of the try: the trier the project names, watched like a reviewer.
@@ -276,6 +277,30 @@ word _left-out(made: checkout.Committed) -> String
         out = out + "Changed after the build, left out of the commit: " + text.join(made.changed, ", ") + "\n"
     out
 
+## Words for the builder or a reviewer, with what is remarkable about the tests.
+word with-remark(words: String, at: saved.Progress) -> String
+    if at.remark == ""
+        return words
+    words + "\n\n" + at.remark
+
+# Who sees the change once it is built and its tests were looked at.
+word _then(p: project.Project) -> String
+    if p.reviewer.name != "me"
+        "review"
+    elif p.trier-auto == "yes"
+        "try"
+    else
+        "waiting"
+
+word _look-at-tests(p: project.Project, context: agent.Context, item: agent.Item, work: Work, at: saved.Progress) -> saved.Progress
+    let build = task.parse(file.read(file.join(context.home, "jobs/" + item.id + "-build.md")) try) try
+    let base = on-its-base(p, work.home, work.tree) try
+    let said = old-tests.remark(work.tree.repository, base, at.start, p.test-file, p.test-command, work.home, task.check-rules(build) try) catch problem
+        if error.code(problem) == "cancelled"
+            return err(problem)
+        "The tests could not be tried on the old code: " + error.message(problem)
+    at.with(phase: _then(p), remark: said)
+
 word _advance(p: project.Project, context: agent.Context, item: agent.Item, work: Work, at: saved.Progress) -> saved.Progress
     let tree = work.tree
     if at.phase == "create"
@@ -296,6 +321,8 @@ word _advance(p: project.Project, context: agent.Context, item: agent.Item, work
         return _to(at, "commit", at.findings)
     if at.phase == "commit"
         return _commit(p, context, item, work, at) try
+    if at.phase == "tests"
+        return _look-at-tests(p, context, item, work, at) try
     if at.phase == "try"
         return try-it(context, p, item, work, at) try
     if at.phase == "waiting"
@@ -317,17 +344,15 @@ word _commit(p: project.Project, context: agent.Context, item: agent.Item, work:
     if made.head == at.start
         notes = notes + "Round " + at.round + " changed nothing. Made no commit.\n"
     let owner = p.reviewer.name == "me"
-    let phase = if owner and p.trier-auto == "yes"
-        "try"
-    elif owner
-        "waiting"
+    let phase = if p.test-file != ""
+        "tests"
     else
-        "review"
+        _then(p)
     let since = if owner
         _now()
     else
         ""
-    at.with(phase: phase, start: made.head, revision: "", notes: notes, previous: at.start, since: since, failed: "", files: changed(tree, on-its-base(p, work.home, tree) try) try, reason: "")
+    at.with(phase: phase, start: made.head, revision: "", notes: notes, previous: at.start, since: since, failed: "", files: changed(tree, on-its-base(p, work.home, tree) try) try, remark: "", reason: "")
 
 word _real-base(p: project.Project, tree: checkout.Tree) -> String
     let result = checkout.run(p.repository, ["merge-base", p.base, "refs/heads/" + tree.branch]) try

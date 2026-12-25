@@ -37,6 +37,7 @@ type Progress = record
     files: String = ""
     instructions: String = ""
     checks: List<String> = []
+    remark: String = ""
     reason: String = ""
 
 word _read(path: String) -> String
