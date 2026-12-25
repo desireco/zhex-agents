@@ -106,7 +106,7 @@ word _progress(home: String, id: Int) -> _Progress
     let phase = json.text(doc, "phase") catch ("")
     let round = json.int(doc, "round") catch (1)
     let start = json.text(doc, "start") catch ("")
-    _Progress(phase, round, start)
+    _Progress(phase: phase, round: round, start: start)
 
 word _saved-issue(home: String, id: Int) -> _Issue
     let path = _folder(home, id) + "/issue.json"
@@ -118,7 +118,7 @@ word _remote(p: project.Project) -> _Remote
     let cut = text.index-of(p.base, "/")
     if cut <= 0 or cut >= text.length(p.base) - 1
         return err(error.new("land", "base must name a remote branch such as origin/main"))
-    _Remote(text.slice(p.base, 0, cut), text.slice(p.base, cut + 1))
+    _Remote(name: text.slice(p.base, 0, cut), branch: text.slice(p.base, cut + 1))
 
 word _fetch(p: project.Project, remote: _Remote) -> Unit
     let _out = checkout.git-output(p.repository, ["fetch", remote.name]) try
@@ -136,7 +136,7 @@ word _contains(p: project.Project, remote: _Remote, commit: String) -> Bool
     return err(error.new("git", "cannot tell whether " + short(commit) + " is in " + p.base + ": " + text.trim(result.stderr)))
 
 word _stop(at: Land, step: String, reason: String) -> Land
-    Land(at.phase, step, reason, at.commit, at.onto, at.landed, at.moves, at.files, at.made)
+    Land(phase: at.phase, step: step, reason: reason, commit: at.commit, onto: at.onto, landed: at.landed, moves: at.moves, files: at.files, made: at.made)
 
 word _entries(folder: String) -> List<String>
     let raw = checkout.status(folder) try
@@ -240,7 +240,7 @@ word _ready(p: project.Project, home: String, item: agent.Item, at: Land, tree: 
         return _stop(at, "ready", "ticket " + item.words + " is not approved (phase " + progress.phase + ")")
     if progress.start == ""
         return _stop(at, "ready", "ticket " + item.words + " has no approved commit")
-    let base-at = Land(at.phase, at.step, at.reason, progress.start, tree.base, at.landed, at.moves, at.files, at.made)
+    let base-at = Land(phase: at.phase, step: at.step, reason: at.reason, commit: progress.start, onto: tree.base, landed: at.landed, moves: at.moves, files: at.files, made: at.made)
     checkout.verify(tree) try
     let ref = checkout.git-output(tree.repository, ["rev-parse", "refs/heads/" + tree.branch]) try
     if ref != progress.start
@@ -259,7 +259,7 @@ word _ready(p: project.Project, home: String, item: agent.Item, at: Land, tree: 
             list.append(bad, path)
     if list.length(bad) > 0
         return _stop(base-at, "ready", "worktree is not clean: " + text.join(bad, ", "))
-    Land("rebase", "", "", progress.start, tree.base, at.landed, at.moves, at.files, at.made)
+    Land(phase: "rebase", step: "", reason: "", commit: progress.start, onto: tree.base, landed: at.landed, moves: at.moves, files: at.files, made: at.made)
 
 word _rebase(p: project.Project, home: String, item: agent.Item, at: Land, tree: checkout.Tree) -> Land
     let remote = _remote(p) try
@@ -282,7 +282,7 @@ word _rebase(p: project.Project, home: String, item: agent.Item, at: Land, tree:
         let now-patch = _patch-id(tree.folder, merge, head) try
         if head == ref and saved == now-patch
             _align(tree, home, item, head, merge) try
-            return Land("checks", "", "", head, merge, at.landed, at.moves, at.files, at.made)
+            return Land(phase: "checks", step: "", reason: "", commit: head, onto: merge, landed: at.landed, moves: at.moves, files: at.files, made: at.made)
         return _stop(at, "rebase", "branch " + tree.branch + " is at " + short(ref) + ", not the saved commit " + short(at.commit) + _ways(tree, item))
     let before = head
     let rebased = checkout.run(tree.folder, ["rebase", target]) try
@@ -299,12 +299,12 @@ word _rebase(p: project.Project, home: String, item: agent.Item, at: Land, tree:
         if list.length(files) > 0
             let named = text.join(files, ", ")
             let help = _ways(tree, item, "git rebase " + p.base + "\n  # resolve the conflict, git add, git rebase --continue")
-            return Land(at.phase, "rebase", "conflict in " + named + " while rebasing onto " + p.base + help, at.commit, at.onto, at.landed, at.moves, named, at.made)
+            return Land(phase: at.phase, step: "rebase", reason: "conflict in " + named + " while rebasing onto " + p.base + help, commit: at.commit, onto: at.onto, landed: at.landed, moves: at.moves, files: named, made: at.made)
         let said = text.trim(rebased.stderr + " " + rebased.stdout)
         return _stop(at, "rebase", "rebase onto " + p.base + " failed: " + said)
     let head2 = checkout.git-output(tree.folder, ["rev-parse", "HEAD"]) try
     _align(tree, home, item, head2, target) try
-    Land("checks", "", "", head2, target, at.landed, at.moves, at.files, at.made)
+    Land(phase: "checks", step: "", reason: "", commit: head2, onto: target, landed: at.landed, moves: at.moves, files: at.files, made: at.made)
 
 word _checks(p: project.Project, home: String, item: agent.Item, at: Land, tree: checkout.Tree) -> Land
     let commands: List<String> = []
@@ -323,8 +323,8 @@ word _checks(p: project.Project, home: String, item: agent.Item, at: Land, tree:
         else
             verdict.fault
         let stopped = _stop(at, "checks", why + _ways(tree, item))
-        return Land(stopped.phase, stopped.step, stopped.reason, stopped.commit, stopped.onto, stopped.landed, stopped.moves, stopped.files, untracked)
-    Land("moved", "", "", at.commit, at.onto, at.landed, at.moves, at.files, untracked)
+        return Land(phase: stopped.phase, step: stopped.step, reason: stopped.reason, commit: stopped.commit, onto: stopped.onto, landed: stopped.landed, moves: stopped.moves, files: stopped.files, made: untracked)
+    Land(phase: "moved", step: "", reason: "", commit: at.commit, onto: at.onto, landed: at.landed, moves: at.moves, files: at.files, made: untracked)
 
 word _moved(p: project.Project, home: String, item: agent.Item, at: Land, tree: checkout.Tree) -> Land
     let head = checkout.git-output(tree.folder, ["rev-parse", "HEAD"]) try
@@ -338,32 +338,32 @@ word _moved(p: project.Project, home: String, item: agent.Item, at: Land, tree: 
     let tracked = _tracked-paths(tree.folder) try
     let untracked = _untracked-paths(tree.folder) try
     if list.length(tracked) > 0
-        return Land(at.phase, "moved", "worktree has a change in a tracked file after checks: " + text.join(tracked, ", ") + _ways(tree, item), at.commit, at.onto, at.landed, at.moves, at.files, untracked)
+        return Land(phase: at.phase, step: "moved", reason: "worktree has a change in a tracked file after checks: " + text.join(tracked, ", ") + _ways(tree, item), commit: at.commit, onto: at.onto, landed: at.landed, moves: at.moves, files: at.files, made: untracked)
     let remote = _remote(p) try
     _fetch(p, remote) try
     let base = _base-commit(p) try
     if base != at.onto
         if at.moves >= 3
-            return Land(at.phase, "moved", "the base moved four times; stopped", at.commit, at.onto, at.landed, at.moves, at.files, untracked)
-        return Land("rebase", "", "", at.commit, at.onto, at.landed, at.moves + 1, at.files, untracked)
-    Land("push", "", "", at.commit, at.onto, at.landed, at.moves, at.files, untracked)
+            return Land(phase: at.phase, step: "moved", reason: "the base moved four times; stopped", commit: at.commit, onto: at.onto, landed: at.landed, moves: at.moves, files: at.files, made: untracked)
+        return Land(phase: "rebase", step: "", reason: "", commit: at.commit, onto: at.onto, landed: at.landed, moves: at.moves + 1, files: at.files, made: untracked)
+    Land(phase: "push", step: "", reason: "", commit: at.commit, onto: at.onto, landed: at.landed, moves: at.moves, files: at.files, made: untracked)
 
 word _push(p: project.Project, home: String, item: agent.Item, at: Land, tree: checkout.Tree) -> Land
     let remote = _remote(p) try
     _fetch(p, remote) try
     if _contains(p, remote, at.commit) try
-        return Land("verify", "", "", at.commit, at.onto, at.landed, at.moves, at.files, at.made)
+        return Land(phase: "verify", step: "", reason: "", commit: at.commit, onto: at.onto, landed: at.landed, moves: at.moves, files: at.files, made: at.made)
     let pushed = checkout.run(tree.repository, ["push", remote.name, at.commit + ":refs/heads/" + remote.branch]) try
     if pushed.exit-code == 0
-        return Land("verify", "", "", at.commit, at.onto, at.landed, at.moves, at.files, at.made)
+        return Land(phase: "verify", step: "", reason: "", commit: at.commit, onto: at.onto, landed: at.landed, moves: at.moves, files: at.files, made: at.made)
     _fetch(p, remote) try
     if _contains(p, remote, at.commit) try
-        return Land("verify", "", "", at.commit, at.onto, at.landed, at.moves, at.files, at.made)
+        return Land(phase: "verify", step: "", reason: "", commit: at.commit, onto: at.onto, landed: at.landed, moves: at.moves, files: at.files, made: at.made)
     let base = _base-commit(p) try
     if base != at.onto
         if at.moves >= 3
             return _stop(at, "push", "the base moved four times; push refused")
-        return Land("rebase", "", "", at.commit, at.onto, at.landed, at.moves + 1, at.files, at.made)
+        return Land(phase: "rebase", step: "", reason: "", commit: at.commit, onto: at.onto, landed: at.landed, moves: at.moves + 1, files: at.files, made: at.made)
     let said = text.trim(pushed.stderr + " " + pushed.stdout)
     return _stop(at, "push", "push failed: " + said)
 
@@ -372,7 +372,7 @@ word _verify(p: project.Project, home: String, item: agent.Item, at: Land, tree:
     _fetch(p, remote) try
     if not _contains(p, remote, at.commit) try
         return _stop(at, "verify", "the remote branch " + p.base + " does not contain " + short(at.commit))
-    Land("ticket", "", "", at.commit, at.onto, at.commit, at.moves, at.files, at.made)
+    Land(phase: "ticket", step: "", reason: "", commit: at.commit, onto: at.onto, landed: at.commit, moves: at.moves, files: at.files, made: at.made)
 
 word _is-number(raw: String) -> Bool
     raw != "" and choose.number(raw) == raw
@@ -391,9 +391,9 @@ word _open-boxes(body: String) -> List<String>
 
 word _ticket(p: project.Project, home: String, item: agent.Item, at: Land, tree: checkout.Tree) -> Land
     if p.land-close != "yes"
-        return Land("clean", "", "", at.commit, at.onto, at.landed, at.moves, at.files, at.made)
+        return Land(phase: "clean", step: "", reason: "", commit: at.commit, onto: at.onto, landed: at.landed, moves: at.moves, files: at.files, made: at.made)
     if not _is-number(item.words)
-        return Land("clean", "", "", at.commit, at.onto, at.landed, at.moves, at.files, at.made)
+        return Land(phase: "clean", step: "", reason: "", commit: at.commit, onto: at.onto, landed: at.landed, moves: at.moves, files: at.files, made: at.made)
     let saved = _saved-issue(home, item.id) catch _Issue()
     let gh = match env.get("ZHEX_GH")
         case Option.Some(path)
@@ -407,18 +407,18 @@ word _ticket(p: project.Project, home: String, item: agent.Item, at: Land, tree:
     let state = json.text(doc, "state") catch "OPEN"
     let body = json.text(doc, "body") catch (saved.body)
     if text.lower(text.trim(state)) == "closed"
-        return Land("clean", "", "", at.commit, at.onto, at.landed, at.moves, at.files, at.made)
+        return Land(phase: "clean", step: "", reason: "", commit: at.commit, onto: at.onto, landed: at.landed, moves: at.moves, files: at.files, made: at.made)
     let open = _open-boxes(body)
     if list.length(open) > 0
         for box in open
             print("open box: " + box)
-        return Land("clean", "", "", at.commit, at.onto, at.landed, at.moves, at.files, at.made)
+        return Land(phase: "clean", step: "", reason: "", commit: at.commit, onto: at.onto, landed: at.landed, moves: at.moves, files: at.files, made: at.made)
     let comment = "Landed in " + at.commit
     let closed = process.run([gh, "issue", "close", item.words, "--comment", comment], process.ProcessOptions(workdir: p.repository)) try
     if closed.exit-code != 0 or closed.truncated
         return err(error.new("land", "cannot close issue #" + item.words + ": " + text.trim(closed.stderr)))
     print("closed issue #" + item.words)
-    Land("clean", "", "", at.commit, at.onto, at.landed, at.moves, at.files, at.made)
+    Land(phase: "clean", step: "", reason: "", commit: at.commit, onto: at.onto, landed: at.landed, moves: at.moves, files: at.files, made: at.made)
 
 word _cleanup(p: project.Project, home: String, item: agent.Item, at: Land, tree: checkout.Tree) -> Land
     let remote = _remote(p) try
@@ -451,7 +451,7 @@ word _cleanup(p: project.Project, home: String, item: agent.Item, at: Land, tree
                     print("could not remove branch " + tree.branch + ": " + text.trim(deleted.stderr))
         elif inside.exit-code != 1
             print("could not check branch " + tree.branch + ": " + text.trim(inside.stderr))
-    Land("done", "", "", at.commit, at.onto, at.landed, at.moves, at.files, at.made)
+    Land(phase: "done", step: "", reason: "", commit: at.commit, onto: at.onto, landed: at.landed, moves: at.moves, files: at.files, made: at.made)
 
 word _advance(p: project.Project, home: String, item: agent.Item, at: Land, tree: checkout.Tree) -> Land
     if at.landed == "" and (at.phase == "checks" or at.phase == "moved" or at.phase == "push" or at.phase == "verify")
@@ -509,7 +509,7 @@ word command(p: project.Project, home: String, args: List<String>) -> Unit
     if at.phase == "done" and at.landed != ""
         print(item.words + " is already landed at " + short(at.landed))
         return
-    at = Land(at.phase, at.step, at.reason, at.commit, at.onto, at.landed, 0, at.files, at.made)
+    at = Land(phase: at.phase, step: at.step, reason: at.reason, commit: at.commit, onto: at.onto, landed: at.landed, moves: 0, files: at.files, made: at.made)
     let tree = _tree(home, item.id) catch problem
         let stopped = _stop(at, at.phase, error.message(problem))
         _save(path, stopped) try

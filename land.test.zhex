@@ -1,25 +1,6 @@
 use std/process
 use test-support
 
-word _zhex() -> String
-    match env.get("ZHEX")
-        case Option.Some(path)
-            path
-        case Option.None
-            "zhex"
-
-word _sh(argv: List<String>, folder: String = ".") -> String
-    let result = process.run(argv, process.ProcessOptions(workdir: folder)) try
-    check.equal(result.exit-code, 0, result.stderr)
-    let out = text.trim(result.stdout)
-    if list.length(argv) > 0 and argv[0] == "mktemp"
-        test-support.keep-in(out) try
-    out
-
-word _clean(root: String) -> Unit
-    file.delete-tree(root) catch problem
-        console.err(error.message(problem))
-
 word _exec(path: String, body: String) -> Unit
     file.write(body, path) catch problem
         console.fail(error.message(problem))
@@ -29,17 +10,17 @@ word _exec(path: String, body: String) -> Unit
 word _setup(root: String, build: String = "build", body: String = "- [x] done\n", after: String = "") -> Unit
     let remote = root + "/remote"
     let repo = root + "/repo"
-    _sh(["git", "init", "-q", "--bare", "-b", "main", remote]) try
-    _sh(["git", "init", "-q", "-b", "main", repo]) try
-    _sh(["git", "config", "user.name", "Owner"], repo) try
-    _sh(["git", "config", "user.email", "owner@example.invalid"], repo) try
+    test-support.sh(["git", "init", "-q", "--bare", "-b", "main", remote]) try
+    test-support.sh(["git", "init", "-q", "-b", "main", repo]) try
+    test-support.sh(["git", "config", "user.name", "Owner"], repo) try
+    test-support.sh(["git", "config", "user.email", "owner@example.invalid"], repo) try
     file.write("original\n", repo + "/source") try
-    _sh(["git", "add", "."], repo) try
-    _sh(["git", "commit", "-qm", "start"], repo) try
-    _sh(["git", "remote", "add", "origin", remote], repo) try
-    _sh(["git", "push", "-q", "-u", "origin", "main"], repo) try
+    test-support.sh(["git", "add", "."], repo) try
+    test-support.sh(["git", "commit", "-qm", "start"], repo) try
+    test-support.sh(["git", "remote", "add", "origin", remote], repo) try
+    test-support.sh(["git", "push", "-q", "-u", "origin", "main"], repo) try
     file.write(build, root + "/build") try
-    let script = " " + _zhex() + " run " + _sh(["pwd"]) try + "/testdata/scripted-agent.zhex"
+    let script = " " + test-support.zhex() + " run " + test-support.sh(["pwd"]) try + "/testdata/scripted-agent.zhex"
     let config = "---\nrepository: " + repo + "\nbase: origin/main\nworktrees: " + root + "/trees\nbuilder: env TICKET_SCRIPT=" + root + "/build" + script + "\nreviewer: me\nrounds: 3\nland: push\nland-close: yes\n---\nKeep the API.\n\n## Done when\n- test -f source\n" + after
     file.write(config, root + "/project.md") try
     file.write(json.encode({"title": "Fix it", "body": body, "state": "OPEN"}) try, root + "/issue-open.json") try
@@ -58,7 +39,7 @@ word _path-env(root: String) -> Map<String, String>
     map.put(_env(root), "PATH", path)
 
 word _command(root: String) -> List<String>
-    [_zhex(), "run", _sh(["pwd"]) try + "/ticket.zhex", "-home", root + "/home"]
+    [test-support.zhex(), "run", test-support.sh(["pwd"]) try + "/ticket.zhex", "-home", root + "/home"]
 
 word _call(root: String, args: List<String>) -> String
     let ran = process.run(list.append-all(_command(root) try, args), process.ProcessOptions(workdir: root, env: _env(root), timeout-ms: 20000)) try
@@ -72,16 +53,16 @@ word _approved(root: String, number: String = "12") -> String
     _call(root, ["tell", number]) try
     _call(root, ["run"]) try
     _call(root, ["approve", number]) try
-    _sh(["git", "rev-parse", "HEAD"], root + "/trees/ticket-" + number) try
+    test-support.sh(["git", "rev-parse", "HEAD"], root + "/trees/ticket-" + number) try
 
 word _remote-head(root: String) -> String
-    _sh(["git", "-C", root + "/remote", "rev-parse", "main"]) try
+    test-support.sh(["git", "-C", root + "/remote", "rev-parse", "main"]) try
 
 word _local-head(root: String) -> String
-    _sh(["git", "-C", root + "/repo", "rev-parse", "main"]) try
+    test-support.sh(["git", "-C", root + "/repo", "rev-parse", "main"]) try
 
 word _branch-head(root: String, branch: String) -> String
-    _sh(["git", "-C", root + "/repo", "rev-parse", "refs/heads/" + branch]) try
+    test-support.sh(["git", "-C", root + "/repo", "rev-parse", "refs/heads/" + branch]) try
 
 word _land-doc(root: String) -> Json
     json.parse(file.read(root + "/home/tickets/1/land.json") try) try
@@ -92,16 +73,16 @@ word _short(commit: String) -> String
 word _other(root: String) -> String
     let other = root + "/other"
     if not file.exists(other)
-        _sh(["git", "clone", "-q", root + "/remote", other]) try
-        _sh(["git", "config", "user.name", "Other"], other) try
-        _sh(["git", "config", "user.email", "other@example.invalid"], other) try
+        test-support.sh(["git", "clone", "-q", root + "/remote", other]) try
+        test-support.sh(["git", "config", "user.name", "Other"], other) try
+        test-support.sh(["git", "config", "user.email", "other@example.invalid"], other) try
     other
 
 word _move-base(root: String, content: String, message: String = "base moved") -> Unit
     let other = _other(root) try
     file.write(content, other + "/source") try
-    _sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "-qam", message], other) try
-    _sh(["git", "push", "-q", "origin", "main"], other) try
+    test-support.sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "-qam", message], other) try
+    test-support.sh(["git", "push", "-q", "origin", "main"], other) try
 
 word _tree-doc(root: String) -> Json
     json.parse(file.read(root + "/home/tickets/1/tree.json") try) try
@@ -113,15 +94,15 @@ word _run(argv: List<String>, folder: String) -> process.ProcessResult
     process.run(argv, process.ProcessOptions(workdir: folder)) try
 
 word _commit-all(tree: String, message: String) -> String
-    _sh(["git", "add", "-A"], tree) try
-    _sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "-qm", message], tree) try
-    _sh(["git", "rev-parse", "HEAD"], tree) try
+    test-support.sh(["git", "add", "-A"], tree) try
+    test-support.sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "-qm", message], tree) try
+    test-support.sh(["git", "rev-parse", "HEAD"], tree) try
 
 ## An approved ticket lands on the remote base, closes its ticked issue, and
 ## removes its worktree and branch. The owner's checkout stays as it was.
 word test-landed()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root) try
     let head = _approved(root) try
     let local = _local-head(root) try
@@ -131,7 +112,7 @@ word test-landed()
     check.equal(_remote-head(root) try, head)
     check.equal(_local-head(root) try, local)
     check.false(file.exists(root + "/trees/ticket-12"))
-    check.equal(_sh(["git", "-C", root + "/repo", "branch", "--list", "ticket-12"]) try, "")
+    check.equal(test-support.sh(["git", "-C", root + "/repo", "branch", "--list", "ticket-12"]) try, "")
     let doc = _land-doc(root) try
     check.equal(json.text(doc, "phase") try, "done")
     check.equal(json.text(doc, "landed") try, head)
@@ -152,8 +133,8 @@ word test-landed()
 
 ## With land off the command refuses, names the field and changes nothing.
 word test-off()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root) try
     let head = _approved(root) try
     let path = root + "/project.md"
@@ -171,8 +152,8 @@ word test-off()
 
 ## A ticket that is not approved is refused at ready.
 word test-not-approved()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root) try
     _call(root, ["tell", "12"]) try
     _call(root, ["run"]) try
@@ -186,12 +167,12 @@ word test-not-approved()
 
 ## A branch that changed after approval is refused at ready.
 word test-branch-changed()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root) try
     let _head = _approved(root) try
     let tree = root + "/trees/ticket-12"
-    _sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-qm", "moved"], tree) try
+    test-support.sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "--allow-empty", "-qm", "moved"], tree) try
     let before = _remote-head(root) try
     let ran = _try(root, ["land", "12"]) try
     check.not-equal(ran.exit-code, 0)
@@ -203,8 +184,8 @@ word test-branch-changed()
 
 ## A dirty worktree is refused at ready.
 word test-dirty-worktree()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root) try
     let _head = _approved(root) try
     file.write("dirt\n", root + "/trees/ticket-12/dirt") try
@@ -221,8 +202,8 @@ word test-dirty-worktree()
 ## A conflict aborts the rebase, leaves the branch as it was, and names files
 ## and the commands the owner can use.
 word test-conflict()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root, "edit") try
     let head = _approved(root) try
     _move-base(root, "remote change\n") try
@@ -235,17 +216,17 @@ word test-conflict()
         check.true(text.contains(said, part), said)
     check.equal(_branch-head(root, "ticket-12") try, head)
     let tree = root + "/trees/ticket-12"
-    check.equal(_sh(["git", "rev-parse", "HEAD"], tree) try, head)
+    check.equal(test-support.sh(["git", "rev-parse", "HEAD"], tree) try, head)
     check.equal(file.read(tree + "/source") try, "edited\n")
-    check.equal(_sh(["git", "status", "--porcelain"], tree) try, "")
+    check.equal(test-support.sh(["git", "status", "--porcelain"], tree) try, "")
     check.false(file.exists(root + "/closed"))
     check.equal(_remote-head(root) try, before)
     check.equal(json.text(_land-doc(root) try, "step") try, "rebase")
 
 ## Done when runs before Before landing, and a red check stops before a push.
 word test-red-check()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root) try
     let _head = _approved(root) try
     _exec(root + "/first", "#!/bin/sh\necho first >> " + root + "/order\n")
@@ -272,8 +253,8 @@ word test-red-check()
 
 ## When the base moves during checks, land rebases again and goes on.
 word test-base-moves-during-checks()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root) try
     let head = _approved(root) try
     let other = _other(root) try
@@ -290,8 +271,8 @@ word test-base-moves-during-checks()
 
 ## A push refused by the remote stops at push; the next run pushes and lands.
 word test-push-refused()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root) try
     let head = _approved(root) try
     let before = _remote-head(root) try
@@ -311,8 +292,8 @@ word test-push-refused()
 
 ## The fourth time the base moves stops at moved.
 word test-fourth-move()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root) try
     let _head = _approved(root) try
     let other = _other(root) try
@@ -332,8 +313,8 @@ word test-fourth-move()
 
 ## An open box leaves the issue open and lists the box; nothing is ticked.
 word test-open-box()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root, "build", "- [x] done\n- [ ] still open\n") try
     let head = _approved(root) try
     let out = _call(root, ["land", "12"]) try
@@ -347,8 +328,8 @@ word test-open-box()
 
 ## An issue that is closed already gets no comment and no close.
 word test-closed-issue()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root, "build", "- [ ] open\n") try
     let _head = _approved(root) try
     file.write("closed\n", root + "/closed") try
@@ -360,8 +341,8 @@ word test-closed-issue()
 
 ## gh fails after the push; the next run closes the issue.
 word test-gh-fails-after-push()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root) try
     let head = _approved(root) try
     file.write("fail\n", root + "/gh-fail") try
@@ -382,8 +363,8 @@ word test-gh-fails-after-push()
 
 ## With land-close no, the issue is left alone.
 word test-land-close-no()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root) try
     let path = root + "/project.md"
     file.write(text.replace(file.read(path) try, "land-close: yes", "land-close: no"), path) try
@@ -397,8 +378,8 @@ word test-land-close-no()
 
 ## A second land at the same time refuses and changes nothing.
 word test-two-at-once()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root) try
     let head = _approved(root) try
     let lock = file.lock(root + "/home/tickets/1/land.lock", false, false) try
@@ -415,12 +396,12 @@ word test-two-at-once()
 
 ## When git refuses to remove the worktree, land says why and is still landed.
 word test-cleanup-refused()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root) try
     let head = _approved(root) try
     let tree = root + "/trees/ticket-12"
-    _sh(["git", "worktree", "lock", tree], root + "/repo") try
+    test-support.sh(["git", "worktree", "lock", tree], root + "/repo") try
     let out = _call(root, ["land", "12"]) try
     check.true(text.contains(out, "landed"), out)
     check.true(text.contains(out, "locked"), out)
@@ -432,12 +413,12 @@ word test-cleanup-refused()
 ## When the base moves just before the push, the refused push goes back to
 ## rebase and lands on the new base.
 word test-base-moves-at-push()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root) try
     let _head = _approved(root) try
     let other = _other(root) try
-    let git-bin = _sh(["sh", "-c", "command -v git"]) try
+    let git-bin = test-support.sh(["sh", "-c", "command -v git"]) try
     file.make-folder(root + "/bin", true) try
     _exec(root + "/bin/git", "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = push ] && [ ! -f " + root + "/moved-at-push ]; then\n    touch " + root + "/moved-at-push\n    printf 'moved\\n' >> " + other + "/source\n    " + git-bin + " -C " + other + " -c core.hooksPath=/dev/null commit -qam moved\n    " + git-bin + " -C " + other + " push -q origin main\n  fi\ndone\nexec " + git-bin + " \"$@\"\n")
     let child = proc.spawn(list.append-all(_command(root) try, ["land", "12"]), root, true, _path-env(root), "inherit") try
@@ -452,8 +433,8 @@ word test-base-moves-at-push()
 ## A later land counts the moves of its own run, so after a stop for four
 ## moves it can go on.
 word test-moves-reset-each-run()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root) try
     let _head = _approved(root) try
     let other = _other(root) try
@@ -474,8 +455,8 @@ word test-moves-reset-each-run()
 ## The builder mends a red check after a rebase; the base is the one the branch
 ## stands on, so show and the new commit hold only this ticket's change.
 word test-builder-mends-red-check()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root, "build\nfix") try
     let path = root + "/project.md"
     file.write(file.read(path) try + "\n## Before landing\n- test -f fixed\n", path) try
@@ -499,7 +480,7 @@ word test-builder-mends-red-check()
     check.true(text.contains(shown, "git diff " + base + "..ticket-12"), shown)
     _call(root, ["run"]) try
     _call(root, ["approve", "12"]) try
-    let names = _sh(["git", "diff", "--name-only", base + "..ticket-12"], root + "/repo") try
+    let names = test-support.sh(["git", "diff", "--name-only", base + "..ticket-12"], root + "/repo") try
     check.true(text.contains(names, "built"), names)
     check.true(text.contains(names, "fixed"), names)
     check.false(text.contains(names, "source"), names)
@@ -513,8 +494,8 @@ word test-builder-mends-red-check()
 ## The builder may mend a conflict, even past the last round, and land starts
 ## again at step 1.
 word test-builder-mends-conflict()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root, "edit\nfix") try
     let path = root + "/project.md"
     file.write(text.replace(file.read(path) try, "rounds: 3", "rounds: 1"), path) try
@@ -534,19 +515,19 @@ word test-builder-mends-conflict()
     _call(root, ["run"]) try
     _call(root, ["approve", "12"]) try
     let tree = root + "/trees/ticket-12"
-    let head = _sh(["git", "rev-parse", "HEAD"], tree) try
+    let head = test-support.sh(["git", "rev-parse", "HEAD"], tree) try
     let again = _try(root, ["land", "12"]) try
     check.not-equal(again.exit-code, 0)
     check.true(text.contains(again.stderr, "conflict"), again.stderr)
-    check.equal(_sh(["git", "rev-parse", "HEAD"], tree) try, head)
+    check.equal(test-support.sh(["git", "rev-parse", "HEAD"], tree) try, head)
     check.equal(_remote-head(root) try, before)
     check.false(file.exists(root + "/closed"))
 
 ## A builder that puts the branch on the new base itself: the ticket then holds
 ## only its own change, and lands.
 word test-builder-rebases()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root, "edit\nfix") try
     let _head = _approved(root) try
     _move-base(root, "remote change\n") try
@@ -555,7 +536,7 @@ word test-builder-rebases()
     _call(root, ["change", "12", "resolve it"]) try
     # What a builder does with git here, before its turn ends.
     let tree = root + "/trees/ticket-12"
-    _sh(["sh", "-c", "git rebase origin/main; echo resolved > source; git add source; GIT_EDITOR=true git -c core.hooksPath=/dev/null rebase --continue"], tree) try
+    test-support.sh(["sh", "-c", "git rebase origin/main; echo resolved > source; git add source; GIT_EDITOR=true git -c core.hooksPath=/dev/null rebase --continue"], tree) try
     _call(root, ["run"]) try
     let shown = _call(root, ["show", "12"]) try
     check.true(text.contains(shown, "git diff " + base + "..ticket-12"), shown)
@@ -566,8 +547,8 @@ word test-builder-rebases()
 ## The owner mends a red check by hand; approve takes the branch's commit and
 ## land starts again at step 1.
 word test-owner-mends-red-check()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root) try
     let path = root + "/project.md"
     file.write(file.read(path) try + "\n## Before landing\n- test -f fixed\n", path) try
@@ -603,8 +584,8 @@ word test-owner-mends-red-check()
 ## The owner resolves a conflict by hand and commits; approve takes that commit
 ## and land starts again at step 1.
 word test-owner-mends-conflict()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root, "edit") try
     let _head = _approved(root) try
     _move-base(root, "remote change\n") try
@@ -615,10 +596,10 @@ word test-owner-mends-conflict()
     let rebase = _run(["git", "rebase", "origin/main"], tree) try
     check.not-equal(rebase.exit-code, 0)
     file.write("resolved\n", tree + "/source") try
-    _sh(["git", "add", "source"], tree) try
+    test-support.sh(["git", "add", "source"], tree) try
     let cont = _run(["sh", "-c", "GIT_EDITOR=true GIT_SEQUENCE_EDITOR=true git rebase --continue"], tree) try
     check.equal(cont.exit-code, 0, cont.stderr)
-    let head = _sh(["git", "rev-parse", "HEAD"], tree) try
+    let head = test-support.sh(["git", "rev-parse", "HEAD"], tree) try
     let approved = _call(root, ["approve", "12"]) try
     check.true(text.contains(approved, "approved"), approved)
     check.true(text.contains(approved, head), approved)
@@ -630,8 +611,8 @@ word test-owner-mends-conflict()
 
 ## A branch moved after landing stopped is refused, naming both ways on.
 word test-land-after-stop-branch-moved()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root) try
     let path = root + "/project.md"
     file.write(file.read(path) try + "\n## Before landing\n- test -f fixed\n", path) try
@@ -653,8 +634,8 @@ word test-land-after-stop-branch-moved()
 
 ## The same holds when landing stopped at rebase.
 word test-land-after-rebase-stop-branch-moved()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root, "edit") try
     let _head = _approved(root) try
     _move-base(root, "remote change\n") try
@@ -677,12 +658,12 @@ word test-land-after-rebase-stop-branch-moved()
 ## Killed after a rebase finished but before it was saved, the next run sees
 ## the same change and goes on.
 word test-killed-between-rebase-and-save()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root) try
     let _head = _approved(root) try
     _move-base(root, "remote change\n") try
-    let git-bin = _sh(["sh", "-c", "command -v git"]) try
+    let git-bin = test-support.sh(["sh", "-c", "command -v git"]) try
     file.make-folder(root + "/bin", true) try
     _exec(root + "/bin/git", "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = rebase ]; then\n    " + git-bin + " \"$@\"\n    code=$?\n    touch " + root + "/rebased\n    sleep 0.5\n    exit $code\n  fi\ndone\nexec " + git-bin + " \"$@\"\n")
     let child = proc.spawn(list.append-all(_command(root) try, ["land", "12"]), root, true, _path-env(root), "inherit") try
@@ -707,12 +688,12 @@ word test-killed-between-rebase-and-save()
 ## Killed during a rebase that conflicted, the next run aborts it and leaves
 ## the branch as it was.
 word test-killed-during-conflict-rebase()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root, "edit") try
     let head = _approved(root) try
     _move-base(root, "remote change\n") try
-    let git-bin = _sh(["sh", "-c", "command -v git"]) try
+    let git-bin = test-support.sh(["sh", "-c", "command -v git"]) try
     file.make-folder(root + "/bin", true) try
     _exec(root + "/bin/git", "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = rebase ]; then\n    " + git-bin + " \"$@\"\n    code=$?\n    touch " + root + "/rebased\n    sleep 0.5\n    exit $code\n  fi\ndone\nexec " + git-bin + " \"$@\"\n")
     let child = proc.spawn(list.append-all(_command(root) try, ["land", "12"]), root, true, _path-env(root), "inherit") try
@@ -731,15 +712,15 @@ word test-killed-during-conflict-rebase()
     check.not-equal(again.exit-code, 0)
     check.true(text.contains(again.stderr, "conflict"), again.stderr)
     let tree = root + "/trees/ticket-12"
-    check.equal(_sh(["git", "rev-parse", "HEAD"], tree) try, head)
-    check.equal(_sh(["git", "status", "--porcelain"], tree) try, "")
+    check.equal(test-support.sh(["git", "rev-parse", "HEAD"], tree) try, head)
+    check.equal(test-support.sh(["git", "status", "--porcelain"], tree) try, "")
     check.equal(json.text(_land-doc(root) try, "step") try, "rebase")
 
 ## Files the ticket's checks made are remembered at step 1 and step 4, and the
 ## worktree is force-removed when only those are untracked.
 word test-check-files-land()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root) try
     let path = root + "/project.md"
     _exec(root + "/check", "#!/bin/sh\necho stray >> stray.log\ntest -f source\n")
@@ -758,8 +739,8 @@ word test-check-files-land()
 
 ## A tracked change stops step 1.
 word test-dirty-tracked()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root) try
     let _head = _approved(root) try
     file.write("changed\n", root + "/trees/ticket-12/source") try
@@ -774,23 +755,23 @@ word test-dirty-tracked()
 
 ## A commit that differs from the approved one only in its spaces is another one.
 word test-spaces-are-a-change()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root, "edit") try
     let _head = _approved(root) try
     _move-base(root, "remote change\n") try
     check.not-equal((_try(root, ["land", "12"]) try).exit-code, 0)
     let tree = root + "/trees/ticket-12"
     file.write("  edited\n", tree + "/source") try
-    _sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "-q", "--amend", "-am", "spaces"], tree) try
+    test-support.sh(["git", "-c", "core.hooksPath=/dev/null", "commit", "-q", "--amend", "-am", "spaces"], tree) try
     let ran = _try(root, ["land", "12"]) try
     check.not-equal(ran.exit-code, 0)
     check.true(text.contains(ran.stderr, "not the saved commit"), ran.stderr)
 
 ## A tracked change made by the checks stops step 4.
 word test-check-tracked-change()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root) try
     let path = root + "/project.md"
     _exec(root + "/check", "#!/bin/sh\necho changed >> source\ntest -f source\n")
@@ -812,8 +793,8 @@ word test-check-tracked-change()
 ## An untracked file not saved from the checks keeps the worktree at step 8,
 ## and land says which file keeps it.
 word test-cleanup-unsaved-file()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root) try
     let head = _approved(root) try
     file.write("fail\n", root + "/gh-fail") try
@@ -831,8 +812,8 @@ word test-cleanup-unsaved-file()
 
 ## A damaged land.json is refused with its path and left as it was.
 word test-damaged-land()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root) try
     let head = _approved(root) try
     let path = root + "/home/tickets/1/land.json"
@@ -876,15 +857,15 @@ word _kill-at(root: String, phase: String) -> Unit
 word test-stopped-after-each-step()
     let phases = ["rebase", "checks", "moved", "push", "verify", "ticket", "clean"]
     for phase in phases
-        let root = _sh(["mktemp", "-d"]) try
-        defer _clean(root)
+        let root = test-support.scratch() try
+        defer test-support.clean(root)
         _setup(root) try
         let head = _approved(root) try
         let other = _other(root) try
         _exec(root + "/check", "#!/bin/sh\necho x >> " + root + "/runs\nsleep 0.2\ntest -f source\n")
         let path = root + "/project.md"
         file.write(file.read(path) try + "\n## Before landing\n- sh " + root + "/check\n", path) try
-        let git-bin = _sh(["sh", "-c", "command -v git"]) try
+        let git-bin = test-support.sh(["sh", "-c", "command -v git"]) try
         file.make-folder(root + "/bin", true) try
         _exec(root + "/bin/git", "#!/bin/sh\nfor a in \"$@\"; do\n  case $a in fetch|push) sleep 0.2;; esac\ndone\nexec " + git-bin + " \"$@\"\n")
         _kill-at(root, phase) try
@@ -900,11 +881,11 @@ word test-stopped-after-each-step()
 ## Killed after the push but before it is saved, the next run sees the commit
 ## is there and does not push again.
 word test-stop-after-push()
-    let root = _sh(["mktemp", "-d"]) try
-    defer _clean(root)
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
     _setup(root) try
     let head = _approved(root) try
-    let git-bin = _sh(["sh", "-c", "command -v git"]) try
+    let git-bin = test-support.sh(["sh", "-c", "command -v git"]) try
     file.make-folder(root + "/bin", true) try
     _exec(root + "/bin/git", "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = push ]; then\n    " + git-bin + " \"$@\"\n    code=$?\n    sleep 0.5\n    exit $code\n  fi\ndone\nexec " + git-bin + " \"$@\"\n")
     let child = proc.spawn(list.append-all(_command(root) try, ["land", "12"]), root, true, _path-env(root), "inherit") try
