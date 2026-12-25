@@ -172,13 +172,12 @@ word _checked(path: String, saved: task.Task, folder: String, conditions: List<S
 # The checks of tickets that are built side by side run one after another: a
 # test suite uses the whole machine.
 word _in-turn(conditions: List<String>, folder: String, saved: task.Task) -> checks.Verdict
-    match env.get("TICKET_CHECKS_LOCK")
-        case Option.Some(path)
-            let lock = _turn-lock(path) try
-            defer file.unlock(lock)
-            checks.run(conditions, folder, saved.check-timeout-ms, task.check-rules(saved) try) try
-        case Option.None
-            checks.run(conditions, folder, saved.check-timeout-ms, task.check-rules(saved) try) try
+    let path = basics.setting("TICKET_CHECKS_LOCK")
+    if path != ""
+        let lock = _turn-lock(path) try
+        defer file.unlock(lock)
+        return checks.run(conditions, folder, saved.check-timeout-ms, task.check-rules(saved) try) try
+    checks.run(conditions, folder, saved.check-timeout-ms, task.check-rules(saved) try) try
 
 # Tried again every second, so that a run that is stopped does not hang here.
 word _turn-lock(path: String) -> Lock

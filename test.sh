@@ -12,6 +12,8 @@ trap 'rm -r "$logs"' EXIT
 # What the tests use is not the owner's: keep it out of the usage file.
 ZHEX_USAGE_DIR=$logs/usage
 export ZHEX_USAGE_DIR
+# Nor do they wait for the checks of a run that goes on beside them.
+unset TICKET_CHECKS_LOCK
 failed=0
 half=$(($(nproc) / 2))
 [ "$half" -ge 4 ] || half=4

@@ -94,3 +94,15 @@ word test-confined-check-git-stays-read-only()
     check.true(text.index-of(verdict.failed, "(confined)") >= 0, verdict.failed)
     check.true(text.index-of(verdict.output, "fatal") >= 0 or text.index-of(verdict.output, "Read-only") >= 0, verdict.output)
     check.equal(file.read(work + "/.git") try, before)
+
+## A check does not get the lock its own run holds: a project whose tests run
+## tasks would wait for it for ever.
+word test-a-check-does-not-know-the-lock()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    file.write("TICKET_CHECKS_LOCK=" + root + "/checks.lock\n", root + "/lock.env") try
+    env.load(root + "/lock.env") try
+    file.write("test -z \"$TICKET_CHECKS_LOCK\"\n", root + "/free.sh") try
+    for confine in [true, false]
+        let verdict = checks.run(["sh free.sh"], root, 10_000, checks.Rules(confine: confine)) try
+        check.true(verdict.passed, verdict.output)
