@@ -1511,7 +1511,7 @@ word test-try-unreadable()
     let root = _sh(["mktemp", "-d"]) try
     defer _clean(root)
     _setup-me(root, "build") try
-    _trier-on(root, "try-bad\ntry-none\n") try
+    _trier-on(root, "try-bad\ntry-bad\ntry-none\n") try
     _call(root, ["tell", "493"]) try
     _call(root, ["run"]) try
     _call(root, ["try", "493"]) try
@@ -1523,11 +1523,40 @@ word test-try-unreadable()
     # A second try asks again, and the old answer is put aside.
     let try-home = root + "/home/tickets/1/try-1"
     _call(root, ["try", "493"]) try
-    check.equal(file.read(root + "/try.taken") try, "xx")
+    check.equal(file.read(root + "/try.taken") try, "xxx")
     check.true(file.exists(try-home + "/answer.old"))
     check.true(file.exists(try-home + "/findings.old.json"))
     let again = _call(root, ["show", "493"]) try
     check.true(text.contains(again, "try:\nnothing found"), again)
+
+## An answer that cannot be read is asked for once more, and a refused
+## permission does not end the try: the trier goes on in the same conversation.
+word test-try-second-chance()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-me(root, "build") try
+    _trier-on(root, "try-bad\ntry-none\n") try
+    _call(root, ["tell", "493"]) try
+    _call(root, ["run"]) try
+    _call(root, ["try", "493"]) try
+    check.true(text.contains(_call(root, ["show", "493"]) try, "try:\nnothing found"))
+    let other = _sh(["mktemp", "-d"]) try
+    defer _clean(other)
+    _setup-me(other, "build") try
+    _trier-on(other, "try-refused\ntry-refused\ntry-none\n") try
+    _call(other, ["tell", "493"]) try
+    _call(other, ["run"]) try
+    _call(other, ["try", "493"]) try
+    let shown = _call(other, ["show", "493"]) try
+    check.true(text.contains(shown, "try:\nnothing found"), shown)
+    let third = _sh(["mktemp", "-d"]) try
+    defer _clean(third)
+    _setup-me(third, "build") try
+    _trier-on(third, "try-refused\ntry-refused\ntry-refused\n") try
+    _call(third, ["tell", "493"]) try
+    _call(third, ["run"]) try
+    let failed = _try(third, ["try", "493"]) try
+    check.true(text.contains(failed.stderr, "refused 3 times"), failed.stderr)
 
 ## Killed in the middle of an automatic try, the next run goes on at the try
 ## and repeats no build; the findings are there when it waits.

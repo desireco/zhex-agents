@@ -239,6 +239,8 @@ word on-prompt(turn: acp.Turn, params: Json) -> acp.Reply
         case Option.Some(path)
             let reply = _ticket(turn, path, words) catch problem
                 return acp.Reply.Failure(1, error.message(problem))
+            if reply == "refused"
+                return acp.Reply.Ok(acp.prompt-result("cancelled"))
             say(turn, reply)
             return acp.Reply.Ok(acp.prompt-result("end_turn"))
         case Option.None
@@ -324,6 +326,9 @@ word _ticket(turn: acp.Turn, path: String, words: String) -> String
     file.write(words, path + "." + n) try
     file.write("x", path + ".taken", true) try
     let order = orders[n]
+    if order == "try-refused"
+        ask(turn)
+        return "refused"
     if order == "build" or order == "fix"
         let value = if order == "build"
             "built"
