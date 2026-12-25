@@ -146,6 +146,21 @@ word test-asks()
     check.true(text.contains(last, "The owner has now said: red"), last)
     check.true(text.contains(file.read(root + "/home/.zhex-agents/lead/goals/1/notes.md") try, "likes red"))
 
+## After four rounds only the owner can ask for another, and then there is one.
+word test-owner-asks-for-another-round()
+    let root = test-support.scratch("", true) try
+    defer test-support.clean(root)
+    let again = _json({"decision": "send-back", "why": "wrong", "words": "once more", "learned": "none"}) try
+    let ask = _json({"decision": "ask", "why": "stuck", "question": "Go on?", "learned": "none"}) try
+    _setup(root, text.repeat("edit\n", 5), [_plan("# A\nneeds: none\n\nx\n") try, again, again, again, ask, again, _ready("none") try]) try
+    _lead(root, ["tell", "goal.md"]) try
+    _lead(root, ["run"]) try
+    _lead(root, ["answer", "1", "yes"]) try
+    check.true(text.contains(_lead(root, ["run"]) try, "Go on?"))
+    check.true(not text.contains(text.split(_heard(root) try, "The change:\n")[-1], "- send-back:"))
+    _lead(root, ["answer", "1", "send it back"]) try
+    check.true(text.contains(_lead(root, ["run"]) try, "step 1 is ready"))
+
 ## An answer that asks for something else leads to nothing.
 word test-only-decisions()
     let root = test-support.scratch("", true) try

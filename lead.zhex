@@ -225,7 +225,8 @@ word _key(step: Step) -> String
 # A step came back from its builder: is it ready for the owner?
 word _judge(context: agent.Context, state: agent.State, folder: String, goal: Goal, steps: List<Step>, step: Step, mind: Mind) -> agent.Step
     let ways = [decide.Way("ask", "only the owner can tell", {"question": "what the owner has to tell you", "learned": "what later steps need to know, or none"})]
-    if step.round < _rounds
+    # After so many rounds the owner decides whether there is another one.
+    if step.round < _rounds or mind.news != ""
         list.append(ways, decide.Way("send-back", "something is wrong or missing", {"words": "each point for the builder: what is wrong, how it shows, what is wanted", "learned": "what later steps need to know, or none"}))
     if step.state == "waiting for you"
         list.append(ways, decide.Way("ready", "it does what its ticket says and you found nothing wrong", {"checked": "what you looked at, for the owner", "learned": "what later steps need to know, or none"}))
