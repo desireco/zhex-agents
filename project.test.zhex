@@ -1,3 +1,4 @@
+use guide
 use project
 
 const _sample = "---\nrepository: /repo\nbase: main\nworktrees: /trees\nbuilder: codex\nreviewer: opencode\n---\nKeep this.\n## Done when\n- true\n## Notes\nKeep this too."
@@ -65,6 +66,31 @@ word test-commit-subject()
         check.true(text.contains(error.message(problem), "commit-subject"), error.message(problem))
         return
     check.fail("a subject without the number was accepted")
+
+word _doc-row(f: guide.Field) -> String
+    "| " + f.name + " | " + f.writer + " | " + f.default + " | " + f.meaning + " | " + f.example + " |"
+
+word _doc-rows(raw: String) -> List<String>
+    let header = "| Field | Written by | Default | Meaning | Example |"
+    let at = text.index-of(raw, header)
+    if at < 0
+        return []
+    let rest = text.split(text.slice(raw, at), "\n")
+    let rows: List<String> = []
+    for line in rest[2:]
+        if not text.starts-with(line, "|")
+            break
+        list.append(rows, line)
+    rows
+
+## The project fields table, the parser and docs/tickets.md are one list.
+word test-fields-match-docs()
+    let raw = file.read("docs/tickets.md") try
+    let rows = _doc-rows(raw)
+    let fields = project.fields()
+    check.equal(list.length(rows), list.length(fields))
+    for f in fields
+        check.true(list.contains(rows, _doc-row(f)), f.name)
 
 ## The harness of this repository can build and review, and needs a model.
 word test-zhex-needs-a-model()

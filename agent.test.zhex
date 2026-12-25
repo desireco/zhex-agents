@@ -157,6 +157,21 @@ word test-commands()
     for part in ["blocked", "key", "three", "fourth"]
         check.true(text.index-of(shown, part) >= 0, shown)
 
+## status --json prints version 1 data for a caller.
+word test-status-json()
+    let root = _scratch() try
+    defer _clean(root)
+    _call(root, ["tell", "one"]) try
+    _call(root, ["run"]) try
+    let shown = _call(root, ["status", "--", "--json"]) try
+    let doc = json.parse(shown) try
+    check.equal(json.int(doc, "version") try, 1)
+    let items = json.list(doc, "items") try
+    check.equal(list.length(items), 1)
+    check.equal(json.text(items[0], "words") try, "one")
+    check.equal(json.text(items[0], "result") try, "ok")
+    check.equal(list.length(json.list(doc, "notes") try), 0)
+
 ## A broken or future file stays byte for byte the same.
 word test-bad-state()
     let root = _scratch() try

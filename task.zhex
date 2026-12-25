@@ -3,6 +3,7 @@
 # The file belongs to the owner. A write changes only the lines it names, and
 # starts from the file as it is at that moment, so an owner's edit is kept.
 
+use guide
 use harness
 use known
 use sandbox
@@ -53,8 +54,42 @@ type Parts = record
     fields: Map<String, String>
     body: String
 
+## Every field a task file may set: name, default, meaning, writer, example.
+word fields() -> List<guide.Field>
+    [
+        guide.Field("id", "none", "For you; the runner does not use it.", "you", "empty-case", "task file"),
+        guide.Field("title", "none", "For you; the runner does not use it.", "you", "Test the empty case", "task file"),
+        guide.Field("status", "required", "next, building, review or blocked.", "both", "next", "task file"),
+        guide.Field("priority", "none", "Lower numbers start first in many.zhex; tasks without one last.", "you", "1", "task file"),
+        guide.Field("agent", "opencode", "A known agent, or the whole command that starts one.", "you", "codex", "task file"),
+        guide.Field("model", "empty", "The model to use; empty lets the harness decide; zhex needs one.", "you", "openai/test-model", "task file"),
+        guide.Field("thinking", "empty", "Thinking level; empty lets the harness decide; zhex takes low, medium or high.", "you", "high", "task file"),
+        guide.Field("workdir", "required", "A folder in a linked git worktree; the agent works from its top folder.", "you", "/work/app-trees/ticket-1", "task file"),
+        guide.Field("machine", "empty", "Host to run on, as ssh knows it; empty runs here.", "you", "sidian", "task file"),
+        guide.Field("permissions", "refuse", "How to answer permission requests: refuse or allow-once.", "you", "allow-once", "task file"),
+        guide.Field("max-cost", "1.00 for zhex, none for others", "Most dollars over all runs; at the limit it stops with limit-reached.", "you", "0.50", "task file"),
+        guide.Field("max-plan", "none", "Whole percentage 1 to 100 of your plan; stops at limit-reached; codex is asked between turns only; not for zhex.", "you", "80", "task file"),
+        guide.Field("confine", "on", "off turns off the zhex sandbox; an error for other agents.", "you", "off", "task file"),
+        guide.Field("check-confine", "on for zhex unless confine: off, else off", "on runs checks under bwrap; off runs them as you.", "you", "on", "task file"),
+        guide.Field("check-writable", "empty", "Folders a confined check may write, separated by spaces; absolute or ~/.", "you", "/tmp/a ~/cache", "task file"),
+        guide.Field("check-network", "on", "off removes the network from a confined check.", "you", "off", "task file"),
+        guide.Field("timeout-ms", "1800000", "Limit for one turn, in milliseconds.", "you", "600000", "task file"),
+        guide.Field("check-timeout-ms", "1800000", "Limit for one check, in milliseconds.", "you", "600000", "task file"),
+        guide.Field("step-limit", "5", "Most turns in one run.", "you", "10", "task file"),
+        guide.Field("session", "empty", "The agent's session, so the next run continues it.", "runner", "scripted-1", "task file"),
+        guide.Field("attempts", "0", "Turns that ended normally, over all runs.", "runner", "2", "task file"),
+        guide.Field("reason", "empty", "Why the task is blocked.", "runner", "step-limit reached", "task file"),
+        guide.Field("reply", "empty", "Last 2,000 characters the agent said, as one quoted line.", "runner", "\"done\"", "task file"),
+        guide.Field("checks", "empty", "How each check went, with the end of a failed check's output.", "runner", "\"just test passed\"", "task file"),
+        guide.Field("cost", "not reported", "Dollars used over all runs, or not reported.", "runner", "0.25", "task file"),
+        guide.Field("plan", "not reported", "Last share of each plan window, or not reported.", "runner", "5h 5%, 7d 46%", "task file"),
+        guide.Field("session-cost", "empty", "Last session cost the agent reported.", "runner", "0.12", "task file"),
+        guide.Field("dirty", "empty", "Worktree state the last builder turn left before checks.", "runner", "\" M source\"", "task file"),
+        guide.Field("check-files", "empty", "Untracked files checks made, with contents, left out of commits.", "runner", "\"new.txt:abc\"", "task file")
+    ]
+
 word _known() -> List<String>
-    ["id", "title", "status", "priority", "agent", "model", "thinking", "workdir", "machine", "permissions", "confine", "max-cost", "max-plan", "cost", "plan", "session-cost", "timeout-ms", "check-timeout-ms", "check-confine", "check-writable", "check-network", "step-limit", "session", "attempts", "reason", "reply", "checks", "dirty", "check-files"]
+    [field.name for field in fields()]
 
 word _invalid(message: String) -> Error
     error.new("task-invalid", message)

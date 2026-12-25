@@ -57,16 +57,26 @@ ticket run
 
 The text is given to the builder for every ticket. The checks come only from `## Done when` in the project file. A list like that in a ticket is part of its text and runs nothing.
 
-| Field | Default | Meaning |
-| --- | --- | --- |
-| `repository`, `base`, `worktrees` | required | The repository, where branches start, and the folder for worktrees. |
-| `prepare` | none | One command, run once in each new worktree. |
-| `builder`, `reviewer` | required | A known agent, `zhex`, or a whole command. `reviewer` may also be `me`. |
-| `builder-model`, `builder-thinking`, and the same for `reviewer` | the agent's own | As in a task file. `zhex` needs a model. Not with `reviewer: me`. |
-| `builder-permissions` | `refuse` | `refuse` or `allow-once`. A reviewer is always refused. |
-| `builder-max-cost`, `builder-max-plan`, and the same for `reviewer` | none | The most dollars and the plan share each side may use, as `max-cost` and `max-plan` in a task file. The dollars count for the whole ticket, over all its rounds. Not with `reviewer: me`. |
-| `rounds` | 3 | How often a change may be built and reviewed. |
-| `commit-subject` | `{title} (#{number})` | The first line of the commit. `{number}` and `{title}` stand for the ticket. |
+| Field | Written by | Default | Meaning | Example |
+| --- | --- | --- | --- | --- |
+| repository | owner | required | The repository. | /work/app |
+| base | owner | required | Where branches start. | main |
+| worktrees | owner | required | Folder for worktrees. | /work/app-tickets |
+| prepare | owner | none | One command, run once in each new worktree. | npm ci |
+| builder | owner | required | A known agent, zhex, or a whole command. | codex |
+| builder-model | owner | the agent's own | Model for the builder; zhex needs one. | gpt-6.2-astra |
+| builder-thinking | owner | the agent's own | Thinking level for the builder. | high |
+| builder-permissions | owner | refuse | refuse or allow-once. | allow-once |
+| builder-max-cost | owner | none | Most dollars for the whole ticket, over all its rounds. | 0.50 |
+| builder-max-plan | owner | none | Share of the plan, 1 to 100, at which the builder stops until there is room again. | 80 |
+| reviewer | owner | required | A known agent, zhex, a whole command, or me. | me |
+| reviewer-model | owner | the agent's own | Model for the reviewer; not with reviewer: me. | gpt-6.2-astra |
+| reviewer-thinking | owner | the agent's own | Thinking level for the reviewer; not with reviewer: me. | medium |
+| reviewer-permissions | owner | refuse | Must be refuse; the reviewer is always refused. | refuse |
+| reviewer-max-cost | owner | none | Most dollars for the reviews of a ticket; not with reviewer: me. | 0.50 |
+| reviewer-max-plan | owner | none | Share of the plan at which the reviewer stops; not with reviewer: me. | 80 |
+| rounds | owner | 3 | How often a change may be built and reviewed. | 3 |
+| commit-subject | owner | {title} (#{number}) | First line of the commit; needs {number} and {title}. | {title} (#{number}) |
 
 A ticket that stops at a limit is not blocked: it stays where it is, `ticket` shows `stopped at a limit` with the reason and the time the window starts again, and `ticket run` goes on when there is room again. The review's own turns are written to the usage file, and their dollars count in what `ticket` shows.
 
@@ -83,6 +93,10 @@ Without a name, a command takes the only project with that ticket. Else it takes
 `ticket` alone and `ticket status` show every project's tickets, newest first, one line each: the project, the number, what happens now, the round when it is past the first, how long, the dollars when the agent reports them, and the title.
 
 What happens now is `waiting to start`, `preparing`, `building`, `checking`, `in review`, `waiting for you`, `blocked`, `done`, or `stopped` when the ticket is in the middle of its work and no run holds the folder. Finished tickets show for two days; `ticket status --all` shows the rest. A blocked ticket has its reason on a second line, cut to the width of the screen. `status` reads the files that are there, without a lock, so it answers while a run is going.
+
+`ticket status --json` prints one JSON document for a caller that wants data: `version` is 1, and `tickets` has one entry per row with `project`, `id`, `number`, `state`, `round`, `elapsed`, `cost`, `title`, `reason` and `since`. `cost` is decimal text or null and `since` is an instant or null; `--all` adds finished tickets.
+
+`ticket --llm` prints one page for another agent, and `ticket --llm config`, `serve`, `json` and `files` print one longer page at a time. It needs no project or state and changes nothing; under `zhex run`, write `ticket ... llm`.
 
 `ticket run` runs every project that has work, one after the other; `ticket run zhex` runs just that project. A ticket told while a run is going goes to `inbox/<id>.json` in the project's home, written whole and moved into place. The run takes the inbox up before it looks for its next ticket, and every later run does too. `status` shows such a ticket as `waiting to start`. Nothing is lost or taken twice when a run is stopped in between.
 

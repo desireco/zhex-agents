@@ -96,6 +96,7 @@ The work is on the branch `ticket-12`. Merging it is yours: the program never me
 | `ticket tell`, `ticket run` | Hand a ticket number or Markdown file to a project, and work the projects that have work. |
 | `ticket show`, `ticket change`, `ticket approve` | Show a ticket, send it back (`--file` or `--new-instructions`), or finish it as done. |
 | `ticket clean` | List finished work's caches, copies and merged worktrees; `--yes` removes them. |
+| `ticket --llm` | Tell another agent how to use it; `config`, `serve`, `json` and `files` give longer pages. |
 
 ## One task without tickets
 
@@ -122,6 +123,12 @@ Add a test for the empty list to the parser tests.
 ## Chat
 
 Run `zhex run chat.zhex` in the folder you want to work in. Type a request and watch the agent work. Choose the agent with `--agent`, `--model` and `--thinking`; under `zhex run`, put them after `--`. Conversations are kept in `~/.zhex-agents/chat`. See [docs/chat.md](docs/chat.md).
+
+## For another agent
+
+Every program can tell another agent how to use it. `ticket --llm` prints one page: what it is for, every way to talk to it, the commands, how to wait, exit statuses, what only you decide, what it never does, how things stand now, and the longer pages. One line in a project's `AGENTS.md` is enough: *for tickets, run `ticket --llm` first*.
+
+`--llm config`, `--llm serve`, `--llm json` and `--llm files` print one longer page at a time. `runner --llm`, `chat --llm`, `reviewer --llm` and `example --llm` work the same way. Under `zhex run`, write `llm` instead of `--llm`: `zhex run ticket.zhex llm`. It needs no project, account or state file, and changes nothing. `ticket status --json` prints one JSON document (version 1) for a program that wants data.
 
 ## An agent in Zed
 
@@ -153,13 +160,13 @@ A task can have a limit: `max-cost: 0.50` in dollars, or `max-plan: 80` for a sh
 
 | Page | What is in it |
 | --- | --- |
-| [docs/tickets.md](docs/tickets.md) | Tickets, project files, named projects, status, review by yourself, cleaning up, where files are. |
-| [docs/tasks.md](docs/tasks.md) | The task file and its fields, limits, exit statuses, several tasks. |
+| [docs/tickets.md](docs/tickets.md) | Tickets, project files, named projects, status and `--json`, review by yourself, cleaning up, where files are. |
+| [docs/tasks.md](docs/tasks.md) | The task file and its fields, limits, exit statuses, several tasks, `runner --llm`. |
 | [docs/agents.md](docs/agents.md) | Known agents, what each does without asking, models, limits, cost, keys. |
 | [docs/checks.md](docs/checks.md) | Done-conditions and confined checks. |
-| [docs/chat.md](docs/chat.md) | The terminal chat, keys, commands and plain output. |
+| [docs/chat.md](docs/chat.md) | The terminal chat, keys, commands, plain output and `--llm`. |
 | [docs/other-machines.md](docs/other-machines.md) | Running a task on another machine, `runner doctor`, installing the runner. |
-| [docs/writing-an-agent.md](docs/writing-an-agent.md) | Events, state, jobs, the reviewer, notes and skills. |
+| [docs/writing-an-agent.md](docs/writing-an-agent.md) | Events, state, jobs, the reviewer, notes, skills and the `--llm` guide. |
 | [docs/serve.md](docs/serve.md) | Serving an agent over ACP, sessions, options, prompts, cancel, editors. |
 | [docs/executors.md](docs/executors.md) | The executor shape, known agents, live agents, events, the endpoint. |
 | [docs/developing.md](docs/developing.md) | Tests, modules, and how state is written. |

@@ -1,0 +1,340 @@
+use agent
+use chat
+use example
+use guide
+use project
+use reviewer
+use runner
+use serve
+use task
+use ticket
+use std/process
+
+word _zhex() -> String
+    match env.get("ZHEX")
+        case Option.Some(path)
+            path
+        case Option.None
+            "zhex"
+
+word _scratch() -> String
+    let made = process.run(["mktemp", "-d"], process.ProcessOptions()) try
+    if made.exit-code != 0 or text.trim(made.stdout) == ""
+        return err(error.new("setup", made.stderr))
+    text.trim(made.stdout)
+
+word _clean(root: String) -> Unit
+    file.delete-tree(root) catch problem
+        console.err(error.message(problem))
+
+word _run(argv: List<String>, folder: String = ".", vars: Map<String, String> = {}) -> process.ProcessResult
+    process.run(argv, process.ProcessOptions(workdir: folder, env: vars, timeout-ms: 20000)) try
+
+word _cli(file: String, args: List<String>, vars: Map<String, String>) -> process.ProcessResult
+    _run(list.append-all([_zhex(), "run", file], args), ".", vars) try
+
+word _count(folder: String) -> Int
+    let names: List<String> = file.list(folder) catch []
+    list.length(names)
+
+word _found(words: Map<String, String>, key: String) -> String
+    match words[key]
+        case Option.Some(value)
+            value
+        case Option.None
+            ""
+
+word _project-file(root: String) -> String
+    let path = root + "/project.md"
+    file.write("---\nrepository: /work/app\nbase: main\nworktrees: /work/app-tickets\nbuilder: opencode\nreviewer: me\n---\n\nDo it.\n\n## Done when\n\n- just test\n", path) try
+    path
+
+word _section(page: String, start: String, end: String) -> String
+    let from = text.index-of(page, start)
+    if from < 0
+        return ""
+    let rest = text.slice(page, from + text.length(start))
+    let to = text.index-of(rest, end)
+    if to < 0
+        rest
+    else
+        text.slice(rest, 0, to)
+
+word _command-count(page: String) -> Int
+    let part = _section(page, "3. Commands", "4. How to wait")
+    var count = 0
+    for line in text.split(part, "\n")
+        if text.starts-with(text.trim(line), "- `")
+            count = count + 1
+    count
+
+word _field-line(f: guide.Field) -> String
+    "- " + f.name + " | default: " + f.default + " | " + f.meaning + " | who: " + f.writer + " | where: " + f.where + " | example: " + f.example
+
+word _has-fields(page: String, fields: List<guide.Field>) -> Unit
+    for f in fields
+        check.true(text.contains(page, _field-line(f)), f.name)
+
+word _has-commands(page: String, name: String, commands: List<guide.Command>) -> Unit
+    for c in commands
+        let example = text.replace(c.example, "{name}", name)
+        check.true(text.contains(page, "- `" + example + "` -> " + c.returns), example)
+    check.equal(_command-count(page), list.length(commands))
+
+## The first page has the nine parts in order and names the longer pages.
+word test-order()
+    let root = _scratch() try
+    defer _clean(root)
+    file.make-folder(root + "/home", true) try
+    let out = _cli("ticket.zhex", ["llm"], {"HOME": root + "/home"}) try
+    check.equal(out.exit-code, 0, out.stderr)
+    let marks = [
+        "1. What it is for",
+        "2. How to talk to it",
+        "3. Commands",
+        "4. How to wait",
+        "5. Exit statuses",
+        "6. What only the owner may decide",
+        "7. What it never does",
+        "8. How things stand now",
+        "9. Longer pages"
+    ]
+    var last = -1
+    for mark in marks
+        let at = text.index-of(out.stdout, mark)
+        check.true(at > last, mark)
+        last = at
+    for part in ["config", "serve", "json", "files"]
+        check.true(text.contains(out.stdout, "--llm " + part), part)
+
+## Every page of every program stays under its character limit.
+word test-length()
+    let root = _scratch() try
+    defer _clean(root)
+    file.make-folder(root + "/home", true) try
+    let vars = {"HOME": root + "/home", "ZHEX_USAGE_DIR": root + "/usage"}
+    for file in ["ticket.zhex", "runner.zhex", "chat.zhex", "example.zhex", "reviewer.zhex"]
+        for part in ["", "config", "serve", "json", "files"]
+            let args = if part == ""
+                ["llm"]
+            else
+                ["llm", part]
+            let out = _cli(file, args, vars) try
+            check.equal(out.exit-code, 0, file + " " + part + ": " + out.stderr)
+            check.true(text.length(out.stdout) <= guide.limit(part), file + " " + part + " is " + text.length(out.stdout))
+
+## --llm works without a project or state and changes nothing.
+word test-no-state()
+    let root = _scratch() try
+    defer _clean(root)
+    let home = root + "/home"
+    file.make-folder(home, true) try
+    let vars = {"HOME": home, "ZHEX_USAGE_DIR": root + "/usage"}
+    let words = {
+        "ticket.zhex": "No projects yet",
+        "runner.zhex": "No usage file yet",
+        "chat.zhex": "No conversations yet",
+        "example.zhex": "No state yet for clerk",
+        "reviewer.zhex": "No state yet for reviewer"
+    }
+    for file in ["ticket.zhex", "runner.zhex", "chat.zhex", "example.zhex", "reviewer.zhex"]
+        let out = _cli(file, ["llm"], vars) try
+        check.equal(out.exit-code, 0, file + ": " + out.stderr)
+        check.true(text.contains(out.stdout, _found(words, file)), out.stdout)
+    check.equal(_count(home), 0)
+    check.false(file.exists(root + "/usage"))
+    let short = _cli("ticket.zhex", ["llm"], vars) try
+    let flag = _cli("ticket.zhex", ["--", "--llm"], vars) try
+    check.equal(flag.exit-code, 0, flag.stderr)
+    check.equal(flag.stdout, short.stdout)
+    let config = _cli("ticket.zhex", ["llm", "config"], vars) try
+    check.equal(config.exit-code, 0, config.stderr)
+    check.equal(_count(home), 0)
+
+## A damaged state is named and never printed, and ticket text or a reply never appears.
+word test-damaged-state()
+    let root = _scratch() try
+    defer _clean(root)
+    let home = root + "/home"
+    let projects = home + "/.zhex-agents/projects"
+    file.make-folder(projects + "/demo", true) try
+    file.write("---\nrepository: /work/app\nbase: main\nworktrees: /work/app-tickets\nbuilder: opencode\nreviewer: me\n---\n\nDo it.\n\n## Done when\n\n- just test\n", projects + "/demo.md") try
+    let state = agent.State(items: [agent.Item(1, "SECRET-TICKET-TEXT", "done", "SECRET-REPLY")])
+    file.write(json.encode(state) try, projects + "/demo/state.json") try
+    let vars = {"HOME": home}
+    let good = _cli("ticket.zhex", ["llm"], vars) try
+    check.equal(good.exit-code, 0, good.stderr)
+    check.true(text.contains(good.stdout, "project demo:"), good.stdout)
+    for secret in ["SECRET-TICKET-TEXT", "SECRET-REPLY"]
+        check.false(text.contains(good.stdout, secret))
+    file.write("{bad", projects + "/demo/state.json") try
+    let bad = _cli("ticket.zhex", ["llm"], vars) try
+    check.equal(bad.exit-code, 0, bad.stderr)
+    check.true(text.contains(bad.stdout, "damaged or unreadable"), bad.stdout)
+    check.false(text.contains(bad.stdout, "{bad"))
+    file.make-folder(home + "/.zhex-agents/clerk", true) try
+    file.write(json.encode(state) try, home + "/.zhex-agents/clerk/state.json") try
+    let clerk = _cli("example.zhex", ["llm"], vars) try
+    check.equal(clerk.exit-code, 0, clerk.stderr)
+    check.false(text.contains(clerk.stdout, "SECRET-TICKET-TEXT"))
+    check.false(text.contains(clerk.stdout, "SECRET-REPLY"))
+    file.write("{bad", home + "/.zhex-agents/clerk/state.json") try
+    let broken = _cli("example.zhex", ["llm"], vars) try
+    check.equal(broken.exit-code, 0, broken.stderr)
+    check.true(text.contains(broken.stdout, "damaged or unreadable"), broken.stdout)
+    file.make-folder(home + "/.zhex-agents/chat", true) try
+    file.write("{bad", home + "/.zhex-agents/chat/index.json") try
+    let chat = _cli("chat.zhex", ["llm"], vars) try
+    check.equal(chat.exit-code, 0, chat.stderr)
+    check.true(text.contains(chat.stdout, "damaged or unreadable"), chat.stdout)
+
+## status --json has a version, one ticket's fields, instant times and decimal dollars.
+word test-status-json()
+    let root = _scratch() try
+    defer _clean(root)
+    let home = root + "/home"
+    file.make-folder(home + "/tickets/1", true) try
+    file.make-folder(home + "/jobs", true) try
+    let project-file = _project-file(root) try
+    let state = agent.State(items: [agent.Item(1, "12", "waiting", "report")])
+    file.write(json.encode(state) try, home + "/state.json") try
+    let since = "2026-12-24T12:00:00Z"
+    file.write("{\"phase\":\"waiting\",\"round\":2,\"since\":\"" + since + "\",\"reason\":\"\"}", home + "/tickets/1/progress.json") try
+    file.write(json.encode({"number": "12", "title": "Greet people"}) try, home + "/tickets/1/issue.json") try
+    file.write("---\nstatus: review\ncost: 0.93\n---\n\nx\n", home + "/jobs/1-build.md") try
+    let vars = {"PROJECT": project-file, "HOME": root + "/empty-home"}
+    let out = _cli("ticket.zhex", ["-home", home, "status", "--", "--json"], vars) try
+    check.equal(out.exit-code, 0, out.stderr)
+    let doc = json.parse(out.stdout) try
+    check.equal(json.int(doc, "version") try, 1)
+    let tickets = json.list(doc, "tickets") try
+    check.equal(list.length(tickets), 1)
+    let one = tickets[0]
+    check.equal(json.text(one, "project") try, "ticket")
+    check.equal(json.int(one, "id") try, 1)
+    check.equal(json.text(one, "number") try, "12")
+    check.equal(json.text(one, "state") try, "waiting for you")
+    check.equal(json.int(one, "round") try, 2)
+    check.equal(json.text(one, "cost") try, "0.93")
+    check.equal(json.text(one, "title") try, "Greet people")
+    check.equal(json.text(one, "since") try, since)
+    let _when = instant.parse(json.text(one, "since") try) try
+    check.not-equal(json.text(one, "elapsed") try, "")
+    # No state yet and a damaged state still answer.
+    let empty = root + "/empty"
+    file.make-folder(empty, true) try
+    let fresh = _cli("ticket.zhex", ["-home", empty, "status", "--", "--json"], vars) try
+    check.equal(fresh.exit-code, 0, fresh.stderr)
+    let fresh-doc = json.parse(fresh.stdout) try
+    check.equal(json.int(fresh-doc, "version") try, 1)
+    check.equal(list.length(json.list(fresh-doc, "tickets") try), 0)
+    check.false(file.exists(empty + "/state.json"))
+    file.write("{bad", empty + "/state.json") try
+    let damaged = _cli("ticket.zhex", ["-home", empty, "status", "--", "--json"], vars) try
+    check.equal(damaged.exit-code, 0, damaged.stderr)
+    let damaged-doc = json.parse(damaged.stdout) try
+    check.equal(json.int(damaged-doc, "version") try, 1)
+    check.equal(list.length(json.list(damaged-doc, "tickets") try), 0)
+    # A named project uses its own name.
+    let named = root + "/named-home"
+    file.make-folder(named + "/.zhex-agents/projects/app", true) try
+    file.write(file.read(project-file) try, named + "/.zhex-agents/projects/app.md") try
+    let app-state = agent.State(items: [agent.Item(1, "77")])
+    file.write(json.encode(app-state) try, named + "/.zhex-agents/projects/app/state.json") try
+    let named-out = _cli("ticket.zhex", ["app", "status", "--", "--json"], {"HOME": named}) try
+    check.equal(named-out.exit-code, 0, named-out.stderr)
+    let named-doc = json.parse(named-out.stdout) try
+    let named-tickets = json.list(named-doc, "tickets") try
+    check.equal(list.length(named-tickets), 1)
+    check.equal(json.text(named-tickets[0], "project") try, "app")
+    check.equal(json.text(named-tickets[0], "number") try, "77")
+
+## Every setting, command and method in a table is on its page, and no other command is.
+word test-tables-on-pages()
+    let root = _scratch() try
+    defer _clean(root)
+    let home = root + "/home"
+    file.make-folder(home, true) try
+    let vars = {"HOME": home, "ZHEX_USAGE_DIR": root + "/usage"}
+    let ticket-config = _cli("ticket.zhex", ["llm", "config"], vars) try
+    check.equal(ticket-config.exit-code, 0, ticket-config.stderr)
+    _has-fields(ticket-config.stdout, project.fields())
+    _has-fields(ticket-config.stdout, ticket.environment())
+    _has-fields(ticket-config.stdout, ticket.options())
+    let ticket-first = _cli("ticket.zhex", ["llm"], vars) try
+    _has-commands(ticket-first.stdout, "ticket", ticket.commands())
+    let ticket-serve = _cli("ticket.zhex", ["llm", "serve"], vars) try
+    check.true(text.contains(ticket-serve.stdout, "does not serve"), ticket-serve.stdout)
+    for m in serve.methods()
+        check.false(text.contains(ticket-serve.stdout, m.name), m.name)
+    let runner-config = _cli("runner.zhex", ["llm", "config"], vars) try
+    check.equal(runner-config.exit-code, 0, runner-config.stderr)
+    _has-fields(runner-config.stdout, task.fields())
+    _has-fields(runner-config.stdout, runner.environment())
+    _has-fields(runner-config.stdout, runner.options())
+    let runner-first = _cli("runner.zhex", ["llm"], vars) try
+    _has-commands(runner-first.stdout, "runner", runner.commands())
+    let chat-config = _cli("chat.zhex", ["llm", "config"], vars) try
+    check.equal(chat-config.exit-code, 0, chat-config.stderr)
+    _has-fields(chat-config.stdout, chat.environment())
+    _has-fields(chat-config.stdout, chat.options())
+    let chat-first = _cli("chat.zhex", ["llm"], vars) try
+    _has-commands(chat-first.stdout, "chat", chat.commands())
+    let chat-serve = _cli("chat.zhex", ["llm", "serve"], vars) try
+    check.true(text.contains(chat-serve.stdout, "does not serve"), chat-serve.stdout)
+    for m in serve.methods()
+        check.false(text.contains(chat-serve.stdout, m.name), m.name)
+    let example-config = _cli("example.zhex", ["llm", "config"], vars) try
+    check.equal(example-config.exit-code, 0, example-config.stderr)
+    _has-fields(example-config.stdout, example.environment())
+    _has-fields(example-config.stdout, agent.options())
+    _has-fields(example-config.stdout, agent.environment())
+    _has-fields(example-config.stdout, serve.settings())
+    let example-first = _cli("example.zhex", ["llm"], vars) try
+    _has-commands(example-first.stdout, "clerk", agent.commands())
+    let example-serve = _cli("example.zhex", ["llm", "serve"], vars) try
+    for m in serve.methods()
+        check.true(text.contains(example-serve.stdout, m.name), m.name)
+    let reviewer-config = _cli("reviewer.zhex", ["llm", "config"], vars) try
+    check.equal(reviewer-config.exit-code, 0, reviewer-config.stderr)
+    _has-fields(reviewer-config.stdout, reviewer.environment())
+    let reviewer-first = _cli("reviewer.zhex", ["llm"], vars) try
+    _has-commands(reviewer-first.stdout, "reviewer", reviewer.commands())
+    let reviewer-serve = _cli("reviewer.zhex", ["llm", "serve"], vars) try
+    for m in serve.methods()
+        check.true(text.contains(reviewer-serve.stdout, m.name), m.name)
+    # The guide documents each program's own documents and files.
+    let ticket-json = _cli("ticket.zhex", ["llm", "json"], vars) try
+    for part in ["status --json", "state.json", "progress.json", "issue.json", "tree.json"]
+        check.true(text.contains(ticket-json.stdout, part), part)
+    let runner-json = _cli("runner.zhex", ["llm", "json"], vars) try
+    for part in ["task.md", "usage.jsonl", "doctor output"]
+        check.true(text.contains(runner-json.stdout, part), part)
+    let chat-json = _cli("chat.zhex", ["llm", "json"], vars) try
+    for part in ["index.json", "<id>.json"]
+        check.true(text.contains(chat-json.stdout, part), part)
+    let ticket-files = _cli("ticket.zhex", ["llm", "files"], vars) try
+    for part in ["projects/<name>.md", "ticket-<number>", "usage.jsonl"]
+        check.true(text.contains(ticket-files.stdout, part), part)
+    let bad = _cli("ticket.zhex", ["llm", "nope"], vars) try
+    check.equal(bad.exit-code, 1)
+    check.true(text.contains(bad.stderr, "expected --llm"), bad.stderr)
+
+## An agent without a guide still answers with what the framework knows.
+word test-no-guide()
+    let root = _scratch() try
+    defer _clean(root)
+    file.make-folder(root + "/home", true) try
+    let staged = _run(["sh", "testdata/stage-editor.sh", root]) try
+    check.equal(staged.exit-code, 0, staged.stderr)
+    file.write("use agent\nuse scripted\n\nword main()\n    agent.start(agent.Agent(name: \"plain\", executor: scripted.new([\"ok\"], [])))\n", root + "/program.zhex") try
+    let vars = {"HOME": root + "/home"}
+    let first = _run([_zhex(), "run", root + "/program.zhex", "llm"], ".", vars) try
+    check.equal(first.exit-code, 0, first.stderr)
+    for part in ["plain -- guide", "1. What it is for", "plain init", "plain tell", "plain run", "plain status --json", "plain serve", "No state yet for plain"]
+        check.true(text.contains(first.stdout, part), part)
+    let serve-page = _run([_zhex(), "run", root + "/program.zhex", "llm", "serve"], ".", vars) try
+    check.equal(serve-page.exit-code, 0, serve-page.stderr)
+    for m in serve.methods()
+        check.true(text.contains(serve-page.stdout, m.name), m.name)
+    check.equal(_count(root + "/home"), 0)

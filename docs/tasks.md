@@ -34,40 +34,43 @@ zhex run runner.zhex task.md
 
 `status: next` is your go-ahead. The runner takes no other task, except one that an earlier run left at `building`.
 
+`runner --llm` prints one page for another agent, and `runner --llm config`, `serve`, `json` and `files` print longer pages. Under `zhex run`, write `zhex run runner.zhex llm`. It needs no task or state and changes nothing.
+
 ## The task file
 
 Fields come first, one `key: value` on each line between two `---` lines. Everything below them is the instruction, sent to the agent as it is.
 
-| Field | Written by | Default | Meaning |
-| --- | --- | --- | --- |
-| `id`, `title` | you | none | For you. The runner does not use them. |
-| `priority` | you | none | Lower numbers start first in `many.zhex`; tasks without one last. |
-| `status` | both | required | `next`, `building`, `review`, or `blocked`. |
-| `agent` | you | `opencode` | A known agent, or the whole command that starts one. See [agents.md](agents.md). |
-| `model` | you | empty | The model to use. Empty lets the agent's harness decide. Needed by `agent: zhex`. |
-| `thinking` | you | empty | The thinking level to use. Empty lets the agent's harness decide. For `agent: zhex`, one of `low`, `medium` or `high`. |
-| `workdir` | you | required | A folder in a linked git worktree. The agent works from the worktree's top folder. |
-| `machine` | you | empty | The host to run the task on, as `ssh` knows it. Empty runs it here. |
-| `permissions` | you | `refuse` | How to answer a permission request: `refuse` or `allow-once`. It does not turn off the harness confinement. |
-| `max-cost` | you | `1.00` for `zhex`, none for others | The most dollars the agent may spend on this task, over all runs. At the limit the task stops with `limit-reached`; raise it to go on. |
-| `max-plan` | you | none | A whole percentage from 1 to 100. The task stops with `limit-reached` when any plan window the agent reports reaches it. `codex` is asked between turns only. Not for `zhex`, which is paid by use: set `max-cost`. |
-| `confine` | you | `on` | `off` turns off the `zhex` agent's sandbox. It is an error for any other agent. |
-| `check-confine` | you | `on` for `zhex` unless `confine: off`, else `off` | `on` runs the checks under `bwrap`; `off` runs them as you. |
-| `check-writable` | you | empty | Folders a confined check may write, separated by spaces. Each is absolute or starts with `~/`. |
-| `check-network` | you | `on` | `off` removes the network from a confined check with `--unshare-net`; loopback `127.0.0.1` still works inside. |
-| `timeout-ms` | you | 1800000 | The limit for one turn: 30 minutes. |
-| `check-timeout-ms` | you | 1800000 | The limit for one check: 30 minutes. |
-| `step-limit` | you | 5 | The most turns in one run. |
-| `session` | runner | empty | The agent's session, so the next run continues it. |
-| `attempts` | runner | 0 | Turns that ended normally, over all runs. |
-| `reason` | runner | empty | Why the task is blocked. |
-| `reply` | runner | empty | The last 2,000 characters the agent said, as one quoted line. |
-| `checks` | runner | empty | How each check went the last time, with the end of the output of one that failed. |
-| `cost` | runner | `not reported` | Dollars used over all runs. An agent that gives none has `not reported`. |
-| `plan` | runner | `not reported` | The last share of each plan window the agent gave, such as `5h 5%, 7d 46%`. An agent that gives none has `not reported`, never 0. |
-| `session-cost` | runner | empty | The last session cost the agent reported, so a resumed session that starts again from 0 is added up right. |
-| `dirty` | runner | empty | The worktree state the last builder turn left, taken before its checks ran. A ticket job's commit leaves out what is not in it. |
-| `check-files` | runner | empty | The untracked files the checks made, with their contents. A ticket job's commit leaves them out until the builder changes them. |
+| Field | Written by | Default | Meaning | Example |
+| --- | --- | --- | --- | --- |
+| id | you | none | For you; the runner does not use it. | empty-case |
+| title | you | none | For you; the runner does not use it. | Test the empty case |
+| status | both | required | next, building, review or blocked. | next |
+| priority | you | none | Lower numbers start first in many.zhex; tasks without one last. | 1 |
+| agent | you | opencode | A known agent, or the whole command that starts one. | codex |
+| model | you | empty | The model to use; empty lets the harness decide; zhex needs one. | openai/test-model |
+| thinking | you | empty | Thinking level; empty lets the harness decide; zhex takes low, medium or high. | high |
+| workdir | you | required | A folder in a linked git worktree; the agent works from its top folder. | /work/app-trees/ticket-1 |
+| machine | you | empty | Host to run on, as ssh knows it; empty runs here. | sidian |
+| permissions | you | refuse | How to answer permission requests: refuse or allow-once. | allow-once |
+| max-cost | you | 1.00 for zhex, none for others | Most dollars over all runs; at the limit it stops with limit-reached. | 0.50 |
+| max-plan | you | none | Whole percentage 1 to 100 of your plan; stops at limit-reached; codex is asked between turns only; not for zhex. | 80 |
+| confine | you | on | off turns off the zhex sandbox; an error for other agents. | off |
+| check-confine | you | on for zhex unless confine: off, else off | on runs checks under bwrap; off runs them as you. | on |
+| check-writable | you | empty | Folders a confined check may write, separated by spaces; absolute or ~/. | /tmp/a ~/cache |
+| check-network | you | on | off removes the network from a confined check. | off |
+| timeout-ms | you | 1800000 | Limit for one turn, in milliseconds. | 600000 |
+| check-timeout-ms | you | 1800000 | Limit for one check, in milliseconds. | 600000 |
+| step-limit | you | 5 | Most turns in one run. | 10 |
+| session | runner | empty | The agent's session, so the next run continues it. | scripted-1 |
+| attempts | runner | 0 | Turns that ended normally, over all runs. | 2 |
+| reason | runner | empty | Why the task is blocked. | step-limit reached |
+| reply | runner | empty | Last 2,000 characters the agent said, as one quoted line. | "done" |
+| checks | runner | empty | How each check went, with the end of a failed check's output. | "just test passed" |
+| cost | runner | not reported | Dollars used over all runs, or not reported. | 0.25 |
+| plan | runner | not reported | Last share of each plan window, or not reported. | 5h 5%, 7d 46% |
+| session-cost | runner | empty | Last session cost the agent reported. | 0.12 |
+| dirty | runner | empty | Worktree state the last builder turn left before checks. | " M source" |
+| check-files | runner | empty | Untracked files checks made, with contents, left out of commits. | "new.txt:abc" |
 
 A task has no `run-tokens` field and no turns field. A task's `zhex` agent gets 1000 turns, no token limit, and `max-cost` from the task (default `1.00`). The defaults in `harness.Settings` are 100 turns, 200,000 `run-tokens` and no cost limit (0). See [agents.md](agents.md) for limits and when they stop a turn.
 

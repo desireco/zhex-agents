@@ -1,3 +1,4 @@
+use guide
 use task
 
 const sample = "---\nid: t1\n# a note\ntitle: \"Say: hi\"\nstatus: next\nextra: kept\nlabels:\n  - one\nworkdir: /w\n---\n\nDo it.\n---\nstatus: not a field\n"
@@ -154,6 +155,37 @@ word test-check-settings-are-checked()
     check-fails("---\nstatus: next\nagent: opencode\nworkdir: /w\ncheck-network: maybe\n---\n\nDo it.\n", "check-network must be on or off")
     check-fails("---\nstatus: next\nagent: opencode\nworkdir: /w\ncheck-writable: relative\n---\n\nDo it.\n", "check-writable")
     check-fails("---\nstatus: next\nagent: opencode\nworkdir: /w\ncheck-writable: ~bob\n---\n\nDo it.\n", "check-writable")
+
+word _doc-row(f: guide.Field) -> String
+    "| " + f.name + " | " + f.writer + " | " + f.default + " | " + f.meaning + " | " + f.example + " |"
+
+word _doc-rows(raw: String) -> List<String>
+    let header = "| Field | Written by | Default | Meaning | Example |"
+    let at = text.index-of(raw, header)
+    if at < 0
+        return []
+    let rest = text.split(text.slice(raw, at), "\n")
+    let rows: List<String> = []
+    for line in rest[2:]
+        if not text.starts-with(line, "|")
+            break
+        list.append(rows, line)
+    rows
+
+## The fields table, the parser's known names and docs/tasks.md are one list.
+word test-fields-match-docs()
+    let raw = file.read("docs/tasks.md") try
+    let rows = _doc-rows(raw)
+    let fields = task.fields()
+    check.equal(list.length(rows), list.length(fields))
+    for f in fields
+        check.true(list.contains(rows, _doc-row(f)), f.name)
+    let lines = ["---"]
+    for f in fields
+        list.append(lines, f.name + ": x")
+    list.append(lines, "---")
+    list.append(lines, "Do it.")
+    check.equal(task.unknown-fields(text.join(lines, "\n")) try, [])
 
 word test-check-writable-folders()
     check.equal(task.check-writable-folders("/a /b") try, ["/a", "/b"])

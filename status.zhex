@@ -429,3 +429,42 @@ word show-rows(rows: List<Row>) -> Unit
 ## Print one project's tickets.
 word show(home: String, name: String, all: Bool) -> Unit
     show-rows(sort-rows(rows-at(home, name, all)))
+
+word _cost-json(cost: String) -> Json
+    if cost == ""
+        Json.Null
+    elif text.starts-with(cost, "$")
+        Json.Text(text.slice(cost, 1))
+    else
+        Json.Text(cost)
+
+word _since-json(since: String) -> Json
+    if since == ""
+        Json.Null
+    else
+        Json.Text(since)
+
+word _row-json(row: Row) -> Json
+    Json.Object({
+        "project": Json.Text(row.project),
+        "id": Json.Number(int.to-string(row.id)),
+        "number": Json.Text(row.number),
+        "state": Json.Text(row.state),
+        "round": Json.Number(int.to-string(row.round)),
+        "elapsed": Json.Text(row.elapsed),
+        "cost": _cost-json(row.cost),
+        "title": Json.Text(row.title),
+        "reason": Json.Text(row.reason),
+        "since": _since-json(row.since)
+    })
+
+## One version 1 JSON document for rows: version and tickets, with times as
+## instants and dollars as decimal text.
+word json-document(rows: List<Row>) -> String
+    let tickets = [_row-json(row) for row in rows]
+    let doc = Json.Object({
+        "version": Json.Number("1"),
+        "tickets": Json.List(tickets)
+    })
+    json.encode(doc) catch problem
+        "{\"version\":1,\"tickets\":[]}"

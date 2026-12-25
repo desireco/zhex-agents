@@ -2,6 +2,8 @@
 
 Run `./my-agent serve` or `zhex run example.zhex serve`. The agent speaks the Agent Client Protocol on standard input and output. Keep both streams for the protocol. In your own events, use `console.err` for messages.
 
+`./my-agent --llm serve` prints the methods it answers, the session options such as the model, what it sends while it works, and how it asks for a permission. Under `zhex run`, write `zhex run example.zhex llm serve`.
+
 To use a compiled agent in a task, put this line in the task file. The command runs from the top of the worktree:
 
 ```text

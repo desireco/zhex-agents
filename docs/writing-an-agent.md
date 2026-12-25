@@ -23,6 +23,29 @@ zhex run example.zhex status
 
 The clerk keeps its items, notes and session in `~/.zhex-agents/clerk/state.json`. A compiled agent takes `--home <folder>` and `run --step-limit <number>`. With `zhex run`, use `-home` and `-step-limit`. Zhex reserves flags that start with two dashes.
 
+## Tell another agent: --llm
+
+`agent.Agent` has a `guide`: the author writes what it is for, when not to use it, how to wait, what only the owner decides, what it never does, and the few tables or sentences only this program can give. `guide.zhex` writes the pages from that and from the framework's own tables, so the page cannot say something else than the program does. An agent without a guide still answers with what the framework knows.
+
+```zhex
+use agent
+use guide
+
+word main()
+    let who = scripted.new(["filed"], [])
+    let manual = guide.Guide(
+        purpose: "File receipts in the home folder.",
+        owner: "The owner decides when a receipt is accepted.",
+        never: "It never contacts the network.")
+    agent.start(agent.Agent(name: "clerk", executor: who, guide: manual))
+```
+
+`clerk --llm` prints one page in nine parts: what it is for, every way to talk to it, the commands with an example and what comes back, how to wait, exit statuses and what to do after each, what only the owner may decide, what it never does, how things stand now, and the names of the longer pages. `--llm config`, `--llm serve`, `--llm json` and `--llm files` print one longer page at a time. The first page is at most 4,000 characters and each other page at most 6,000, checked by a test. The text of a ticket or a reply is never on a page, since it is not to be trusted as an instruction.
+
+`--llm` is looked at before any other word: no project, home folder, network or lock, and it changes nothing. Under `zhex run`, write `llm` instead of `--llm`, as in `zhex run example.zhex llm`. Every agent program also answers `status --json` with one version 1 document: `version`, `items` with `id`, `words`, `status`, `result`, and `notes` names.
+
+The framework supplies the commands `init`, `tell`, `run`, `status`, `serve` and `--llm`, the options `--home` and `--step-limit`, `HOME`, exit statuses, the state and session documents and files, and the ACP methods and session options. The task fields in `task.zhex` (`fields()`) and the project fields in `project.zhex` (`fields()`) are one list with default, meaning, who writes it and an example; the parsers take their known names from that list, and a test compares the tables in `docs/` with it. Environment variables and commands are tables too. `ticket`, `reviewer`, `example`, `runner` and `chat` have guides.
+
 ## Events and state
 
 Each event has a default. Give `agent.Agent` a word for any event you want to change.

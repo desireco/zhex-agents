@@ -1,4 +1,5 @@
 use checks
+use guide
 use harness
 use known
 use std/process
@@ -26,6 +27,29 @@ type Project = record
     subject: String
     instructions: String
     checks: List<String>
+
+## Every field a project file may set: name, default, meaning, writer, example.
+word fields() -> List<guide.Field>
+    [
+        guide.Field("repository", "required", "The repository.", "owner", "/work/app", "project file"),
+        guide.Field("base", "required", "Where branches start.", "owner", "main", "project file"),
+        guide.Field("worktrees", "required", "Folder for worktrees.", "owner", "/work/app-tickets", "project file"),
+        guide.Field("prepare", "none", "One command, run once in each new worktree.", "owner", "npm ci", "project file"),
+        guide.Field("builder", "required", "A known agent, zhex, or a whole command.", "owner", "codex", "project file"),
+        guide.Field("builder-model", "the agent's own", "Model for the builder; zhex needs one.", "owner", "gpt-6.2-astra", "project file"),
+        guide.Field("builder-thinking", "the agent's own", "Thinking level for the builder.", "owner", "high", "project file"),
+        guide.Field("builder-permissions", "refuse", "refuse or allow-once.", "owner", "allow-once", "project file"),
+        guide.Field("builder-max-cost", "none", "Most dollars for the whole ticket, over all its rounds.", "owner", "0.50", "project file"),
+        guide.Field("builder-max-plan", "none", "Share of the plan, 1 to 100, at which the builder stops until there is room again.", "owner", "80", "project file"),
+        guide.Field("reviewer", "required", "A known agent, zhex, a whole command, or me.", "owner", "me", "project file"),
+        guide.Field("reviewer-model", "the agent's own", "Model for the reviewer; not with reviewer: me.", "owner", "gpt-6.2-astra", "project file"),
+        guide.Field("reviewer-thinking", "the agent's own", "Thinking level for the reviewer; not with reviewer: me.", "owner", "medium", "project file"),
+        guide.Field("reviewer-permissions", "refuse", "Must be refuse; the reviewer is always refused.", "owner", "refuse", "project file"),
+        guide.Field("reviewer-max-cost", "none", "Most dollars for the reviews of a ticket; not with reviewer: me.", "owner", "0.50", "project file"),
+        guide.Field("reviewer-max-plan", "none", "Share of the plan at which the reviewer stops; not with reviewer: me.", "owner", "80", "project file"),
+        guide.Field("rounds", "3", "How often a change may be built and reviewed.", "owner", "3", "project file"),
+        guide.Field("commit-subject", "{title} (#{number})", "First line of the commit; needs {number} and {title}.", "owner", "{title} (#{number})", "project file")
+    ]
 
 ## The first line of a commit, when the project does not name its own.
 const _default-subject = "{title} (#{number})"
@@ -99,11 +123,9 @@ word _instructions(body: String) -> String
 ## Read project frontmatter and take checks only from the project's Done when list.
 word parse(contents: String) -> Project
     let parts = task.split(contents) try
-    let fields = ["repository", "base", "worktrees", "prepare", "rounds", "commit-subject"]
-    for key in ["builder", "reviewer"]
-        list.append-all(fields, [key, key + "-model", key + "-thinking", key + "-permissions", key + "-max-cost", key + "-max-plan"])
+    let known = [field.name for field in fields()]
     for key in map.keys(parts.fields)
-        if not list.contains(fields, key)
+        if not list.contains(known, key)
             return err(_bad("unknown project field " + key))
     let rounds = text.to-int(_field(parts, "rounds", "3")) catch 0
     if rounds < 1

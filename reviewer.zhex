@@ -1,7 +1,41 @@
 use agent
 use checkout
+use guide
 use known
 use review
+
+## The commands reviewer takes.
+word commands() -> List<guide.Command>
+    [
+        guide.Command("init", "init", "reviewer init", "Creates state.json if missing."),
+        guide.Command("tell", "tell <words>", "reviewer tell \"/work/app main..fix\"", "Adds a next item naming a repository and Git range."),
+        guide.Command("run", "run [--step-limit <n>]", "reviewer run --step-limit 5", "Reviews next items and prints each verdict; under zhex run use -step-limit."),
+        guide.Command("status", "status [--json]", "reviewer status --json", "Prints items and note names; --json prints version 1 data."),
+        guide.Command("serve", "serve", "reviewer serve", "Speaks the Agent Client Protocol on stdin and stdout."),
+        guide.Command("--llm", "--llm [config|serve|json|files]", "reviewer --llm config", "Prints one guide page; under zhex run use llm.")
+    ]
+
+## The environment variables reviewer reads.
+word environment() -> List<guide.Field>
+    [
+        guide.Field("REVIEWER", "codex", "Known agent that thinks during the review.", "owner", "opencode", "environment"),
+        guide.Field("REVIEWER_MODEL", "empty", "Model for the reviewer agent; empty lets it decide.", "owner", "gpt-6.2-astra", "environment"),
+        guide.Field("REVIEWER_THINKING", "empty", "Thinking level for the reviewer agent; empty lets it decide.", "owner", "high", "environment")
+    ]
+
+word _manual() -> guide.Guide
+    guide.Guide(
+        name: "reviewer",
+        purpose: "Review a repository and Git range with a coding agent without changing anything.",
+        when-not: "Not for building or fixing; use ticket or runner.",
+        owner: "The owner chooses the reviewer agent, model and thinking through REVIEWER, REVIEWER_MODEL and REVIEWER_THINKING, and decides what to do with findings.",
+        never: "It never edits, commits, merges, pushes, or writes to an issue or board; a reviewer that changes files is voided.",
+        reads: [],
+        commands: commands(),
+        settings: environment(),
+        documents: [guide.Doc("reviews/<id>/result.json", "none", "reads and writes", "verdict, words")],
+        files: [guide.Place("~/.zhex-agents/{name}/reviews/<id>/", "review result.json and any stopped review copies", "program only")],
+        example: "zhex run reviewer.zhex tell \"/work/app main..fix\"\nzhex run reviewer.zhex run\nzhex run reviewer.zhex status")
 
 word _review(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
     let parts = [part for part in text.split(item.words, " ") if part != ""]
@@ -21,8 +55,14 @@ word _review(context: agent.Context, state: agent.State, item: agent.Item) -> Re
 ## Review a repository and Git range without granting permission requests.
 word main()
     let step = _review(_, _, _)
+    let first = console.arg(0) catch ""
+    if first == "--llm" or first == "llm"
+        let who = known.agent("codex", known.Choice()) catch problem
+            console.fail(error.message(problem))
+        agent.start(agent.Agent(name: "reviewer", executor: who, step: step, guide: _manual()))
+        return
     let who = known.agent(_setting("REVIEWER", "codex"), known.Choice(model: _setting("REVIEWER_MODEL", ""), thinking: _setting("REVIEWER_THINKING", ""))) try
-    agent.start(agent.Agent(name: "reviewer", executor: who, step: step))
+    agent.start(agent.Agent(name: "reviewer", executor: who, step: step, guide: _manual()))
 
 word _setting(name: String, fallback: String) -> String
     match env.get(name)

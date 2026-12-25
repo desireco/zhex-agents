@@ -1,5 +1,25 @@
 use agent
+use guide
 use scripted
+
+## The environment variables the clerk reads.
+word environment() -> List<guide.Field>
+    [
+        guide.Field("CLERK_SCRIPT", "filed (20 times)", "Replies used in turn, one per line; wait reads a line of input.", "owner", "filed, wait", "environment")
+    ]
+
+word _manual() -> guide.Guide
+    guide.Guide(
+        name: "clerk",
+        purpose: "A scripted clerk that files each item into its home folder and can wait for input; it needs no account or network.",
+        when-not: "Not for real work; it is an example of an agent built on agent.zhex.",
+        wait: "`run` ends when no next item remains or at the step limit; `status` shows items at any time; an item that waits for input runs again on the next run.",
+        owner: "The owner sets CLERK_SCRIPT and decides when to accept results.",
+        never: "It never contacts the network, starts a real agent, or changes anything outside its home folder.",
+        reads: [],
+        settings: environment(),
+        example: "zhex run example.zhex init\nzhex run example.zhex tell \"File the receipt\"\nzhex run example.zhex run\nzhex run example.zhex status",
+        files: [guide.Place("~/.zhex-agents/{name}/waiting", "the item words written while it waits for input", "program only")])
 
 word _replies() -> List<String>
     match env.get("CLERK_SCRIPT")
@@ -24,4 +44,4 @@ word _file(context: agent.Context, state: agent.State, item: agent.Item) -> Resu
 ## Run the clerk with one scripted reply per line.
 word main()
     let step = _file(_, _, _)
-    agent.start(agent.Agent(name: "clerk", executor: scripted.new(_replies(), []), step: step))
+    agent.start(agent.Agent(name: "clerk", executor: scripted.new(_replies(), []), step: step, guide: _manual()))

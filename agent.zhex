@@ -1,4 +1,5 @@
 use executor
+use guide
 use memory
 use skills
 use serve
@@ -52,6 +53,129 @@ type Agent = record
     skills: String = ""
     runner: List<String> = []
     choose-model: Bool = true
+    guide: guide.Guide = guide.Guide()
+
+## The commands every agent program takes.
+word commands() -> List<guide.Command>
+    [
+        guide.Command("init", "init", "{name} init", "Creates state.json if missing."),
+        guide.Command("tell", "tell <words>", "{name} tell \"File the receipt\"", "Adds a next item with the words."),
+        guide.Command("run", "run [--step-limit <n>]", "{name} run --step-limit 5", "Runs next items up to the limit (20 by default), printing each result; under zhex run use -step-limit."),
+        guide.Command("status", "status [--json]", "{name} status --json", "Prints items and note names; --json prints version 1 data."),
+        guide.Command("serve", "serve", "{name} serve", "Speaks the Agent Client Protocol on stdin and stdout."),
+        guide.Command("--llm", "--llm [config|serve|json|files]", "{name} --llm config", "Prints one guide page; under zhex run use llm.")
+    ]
+
+## The options every agent program takes.
+word options() -> List<guide.Field>
+    [
+        guide.Field("--home <folder>", "~/.zhex-agents/<name>", "Folder that holds state.json and sessions; under zhex run write -home.", "owner", "/work/clerk", "option"),
+        guide.Field("--step-limit <n>", "20", "Most steps in one run; under zhex run write -step-limit.", "owner", "5", "option")
+    ]
+
+## The environment variables every agent program reads.
+word environment() -> List<guide.Field>
+    [
+        guide.Field("HOME", "none", "Sets the default home under ~/.zhex-agents/<name>.", "owner", "/home/you", "environment")
+    ]
+
+## What each exit status means for an agent program.
+word exits() -> List<guide.Exit>
+    [
+        guide.Exit("0", "command finished or printed", "go on"),
+        guide.Exit("1", "bad usage, damaged state or a step failed", "read stderr; state is kept; fix and run again")
+    ]
+
+word _guide-documents() -> List<guide.Doc>
+    [
+        guide.Doc("status --json", "1", "prints", "version, items[{id, words, status, result}], notes[names]"),
+        guide.Doc("state.json", "2", "reads and writes", "version, items[{id, words, status, result}], notes{name: text}, session, told"),
+        guide.Doc("sessions/<id>/model.json", "none", "serve reads and writes", "session, model, thinking, note")
+    ]
+
+word _guide-files(definition: Agent) -> List<guide.Place>
+    [
+        guide.Place("~/.zhex-agents/{name}/state.json", "items, notes and session", "written whole by the program; readable only by the owner"),
+        guide.Place("~/.zhex-agents/{name}/state.lock", "the run lock", "program only; status and --llm take no lock"),
+        guide.Place("~/.zhex-agents/{name}/sessions/<id>/", "a served session's state.json and model.json", "program only; keep for the session")
+    ]
+
+word _guide-home(name: String) -> String
+    match env.get("HOME")
+        case Option.Some(folder)
+            if folder != ""
+                return file.join(folder, ".zhex-agents/" + name)
+        case Option.None
+            pass
+    ""
+
+word _guide-state(definition: Agent, hint: String) -> List<String>
+    let home = _guide-home(definition.name)
+    if home == ""
+        return ["No state yet."]
+    let path = home + "/state.json"
+    if not file.exists(path)
+        return ["No state yet for " + definition.name + "."]
+    let raw = file.read(path) catch problem
+        return ["State unreadable at " + path + "."]
+    let state = json.decode(raw, State()) catch problem
+        return ["State damaged or unreadable at " + path + "."]
+    var next = 0
+    var done = 0
+    var blocked = 0
+    var waiting = 0
+    for item in state.items
+        if item.status == "next"
+            next = next + 1
+        elif item.status == "done"
+            done = done + 1
+        elif item.status == "blocked"
+            blocked = blocked + 1
+        elif item.status == "waiting"
+            waiting = waiting + 1
+    [
+        "Home: " + home,
+        "Items: " + list.length(state.items) + " (" + next + " next, " + done + " done, " + blocked + " blocked, " + waiting + " waiting).",
+        "Notes: " + list.length(map.keys(state.notes)) + "."
+    ]
+
+word _effective-guide(definition: Agent) -> guide.Guide
+    let g = definition.guide
+    let name = if text.trim(g.name) == ""
+        definition.name
+    else
+        text.trim(g.name)
+    let picks = if list.length(g.commands) == 0
+        commands()
+    else
+        g.commands
+    let settings = list.append-all(g.settings, list.append-all(options(), environment()))
+    let all-settings = list.append-all(settings, serve.settings())
+    let all-exits = if list.length(g.exits) == 0
+        exits()
+    else
+        g.exits
+    let docs = list.append-all(g.documents, _guide-documents())
+    let files = list.append-all(g.files, _guide-files(definition))
+    guide.Guide(
+        name: name,
+        purpose: g.purpose,
+        when-not: g.when-not,
+        wait: g.wait,
+        owner: g.owner,
+        never: g.never,
+        reads: g.reads,
+        commands: picks,
+        settings: all-settings,
+        exits: all-exits,
+        documents: docs,
+        files: files,
+        methods: serve.methods(),
+        session-options: serve.settings(),
+        example: g.example,
+        serves: true,
+        json: true,
+        state: _guide-state(definition, _))
 
 word _keep(state: State) -> Result<State, Error>
     ok(state)
@@ -310,13 +434,35 @@ word command(definition: Agent, home: String, args: List<String>) -> Result<Unit
     elif action == "tell"
         if list.length(args) < 2
             return err(error.new("usage", "expected tell <words>"))
-    elif (action != "init" and action != "status") or list.length(args) != 1
+    elif action == "status"
+        if list.length(args) > 2 or (list.length(args) == 2 and args[1] != "--json")
+            return err(error.new("usage", "expected status [--json]"))
+    elif action != "init" or list.length(args) != 1
         return err(error.new("usage", "expected init, tell <words>, run or status"))
     file.make-folder(home, true) try
     if action == "status"
         # A reader takes no lock: state.json is replaced whole, so it sees the
         # old state or the new one while a run is going.
         let state = _load(definition, home) try
+        if list.length(args) == 2
+            let items: List<Json> = []
+            for item in state.items
+                list.append(items, Json.Object({
+                    "id": Json.Number(int.to-string(item.id)),
+                    "words": Json.Text(item.words),
+                    "status": Json.Text(item.status),
+                    "result": Json.Text(item.result)
+                }))
+            let notes: List<Json> = []
+            for name in map.keys(state.notes)
+                list.append(notes, Json.Text(name))
+            let doc = Json.Object({
+                "version": Json.Number("1"),
+                "items": Json.List(items),
+                "notes": Json.List(notes)
+            })
+            print(json.encode(doc) try)
+            return ok()
         for item in state.items
             print(_show(item))
         for name in map.keys(state.notes)
@@ -341,8 +487,19 @@ word _default-home(name: String) -> String
             pass
     console.fail("set HOME or give --home <folder>")
 
+word _all-args() -> List<String>
+    let out: List<String> = []
+    for i in range(0, console.args-count())
+        list.append(out, console.arg(i) catch "")
+    out
+
 ## The entry point for an agent program.
 word start(definition: Agent) -> Unit
+    let all = _all-args()
+    let answered = guide.answer(_effective-guide(definition), all) catch problem
+        console.fail(error.message(problem))
+    if answered
+        return
     let args: List<String> = []
     var home = ""
     var i = 0

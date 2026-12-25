@@ -4,10 +4,93 @@
 # Exit status: 0 for review, 2 for blocked, 1 when the run could not go on.
 
 use doctor
+use guide
 use install
 use loop
 use remote
+use task
 use usage
+
+## The commands runner takes.
+word commands() -> List<guide.Command>
+    [
+        guide.Command("task", "<task.md>", "zhex run runner.zhex task.md", "Runs one task file; prints review or blocked and exits 0, 2 or 1."),
+        guide.Command("remote", "remote", "runner remote", "Remote side: reads one JSON line with a task and runs its copy."),
+        guide.Command("remote-log", "remote-log", "runner remote-log", "Formats remote log lines from standard input as JSON lines."),
+        guide.Command("usage", "usage", "zhex run runner.zhex usage", "Prints turns, dollars and last plan by agent for 24 hours and 5 hours."),
+        guide.Command("doctor", "doctor [--machine <host>] [--request]", "zhex run runner.zhex doctor", "Prints JSON facts about this machine or another."),
+        guide.Command("machine", "machine install <host>", "./runner-native machine install sidian", "Sends the compiled runner to another machine."),
+        guide.Command("--llm", "--llm [config|serve|json|files]", "zhex run runner.zhex llm config", "Prints one guide page; under zhex run use llm.")
+    ]
+
+## The environment variables runner reads.
+word environment() -> List<guide.Field>
+    [
+        guide.Field("HOME", "none", "Holds ~/.zhex-agents for usage, remote copies and the runner.", "owner", "/home/you", "environment"),
+        guide.Field("ZHEX_USAGE_DIR", "~/.zhex-agents", "Folder for usage.jsonl instead of HOME.", "owner", "/work/usage", "environment"),
+        guide.Field("ZHEX_SSH", "ssh", "Program used to reach another machine.", "owner", "/usr/bin/ssh", "environment"),
+        guide.Field("OPENROUTER_API_KEY", "none", "Key for agent zhex, read from the environment or .env.", "owner", "set in .env", "environment")
+    ]
+
+## The command options runner takes.
+word options() -> List<guide.Field>
+    [
+        guide.Field("--machine <host>", "none", "With doctor, show another machine's facts.", "owner", "runner doctor --machine sidian", "option"),
+        guide.Field("--request", "off", "With doctor, check a task's agent and worktree from one JSON line on stdin.", "owner", "runner doctor --request", "option")
+    ]
+
+## What each exit status means for runner.
+word exits() -> List<guide.Exit>
+    [
+        guide.Exit("0", "every check passed and the task is review", "review the branch; the runner never merges"),
+        guide.Exit("2", "the task is blocked; reason says why", "read reason in the task file, fix or answer, then set status: next"),
+        guide.Exit("1", "could not go on, bad usage, wrong status or a turn failed", "read stderr; the task keeps building or stays as it was; fix and run again")
+    ]
+
+word _guide-state(hint: String) -> List<String>
+    let path = usage.path() catch ""
+    if path == ""
+        return ["No usage file yet."]
+    if not file.exists(path)
+        return ["No usage file yet at " + path + "."]
+    let raw = file.read(path) catch problem
+        return ["Usage file unreadable at " + path + "."]
+    var count = 0
+    for line in text.split(raw, "\n")
+        if text.trim(line) != ""
+            count = count + 1
+    ["Usage file: " + path + " (" + count + " turns recorded)."]
+
+word _manual() -> guide.Guide
+    guide.Guide(
+        name: "runner",
+        purpose: "Run one task file through a coding agent until its checks pass, the agent blocks, or a turn fails.",
+        when-not: "Not for tickets with review rounds; use ticket. Not for interactive chat; use chat.",
+        wait: "A run can take long; start it in the background and wait for its exit. It writes the task file after every step, so read status from the file at any time. Exit 0, 2 or 1 tells it is done; a killed run continues at the next run and repeats nothing finished.",
+        owner: "The owner sets the task file, its limits and permissions, and decides when to accept or merge the branch. The runner never merges or pushes.",
+        never: "It never merges, pushes, writes to an issue or board, edits your instruction or settings, or runs a task whose status is not next or building.",
+        reads: ["the task Markdown file named on the command line"],
+        commands: commands(),
+        settings: list.append-all(task.fields(), list.append-all(environment(), options())),
+        exits: exits(),
+        documents: [
+            guide.Doc("task.md", "none", "reads and writes", "frontmatter fields in --llm config; body is the instruction and Done when list"),
+            guide.Doc("usage.jsonl", "none", "appends lines", "time, agent, model, cost, plan"),
+            guide.Doc("doctor output", int.to-string(remote.protocol), "prints", "version, git, bwrap, agents{name: command}, available{name: bool}")
+        ],
+        files: [
+            guide.Place("the task.md path given", "frontmatter and instruction", "owner edits; runner changes only its own fields"),
+            guide.Place("~/.zhex-agents/usage.jsonl or ZHEX_USAGE_DIR/usage.jsonl", "one line per turn", "runner appends; owner-readable only"),
+            guide.Place("~/.zhex-agents/remote/<id>.md", "copy of a task on the machine it runs on", "remote runner only"),
+            guide.Place("~/.zhex-agents/bin/runner", "the compiled runner on another machine", "installed by machine install; owner"),
+            guide.Place("the task's linked worktree", "the agent's edits and checks", "agent edits; never merged or pushed"),
+            guide.Place("~/.zhex-agents/zhex-sessions/<id>/", "a zhex session's transcript, outputs, tmp and meter", "program and harness"),
+            guide.Place(".env", "OPENROUTER_API_KEY for agent zhex", "read only; never written or loaded into commands")
+        ],
+        example: "---\nid: empty-case\ntitle: Test the empty case\nstatus: next\nworkdir: /work/app-trees/empty-case\n---\n\nAdd a test for the empty list to the parser tests, and fix what it finds.\n\n## Done when\n\n- just check\n- just test\n\nThen run: zhex run runner.zhex task.md",
+        serves: false,
+        json: false,
+        state: _guide-state(_))
 
 word _far-run(path: String, on-write: (String) -> Unit) -> remote.Ended
     let outcome = loop.run-watch(path, on-write) catch problem
@@ -22,6 +105,10 @@ word _args() -> List<String>
 
 word main()
     let args = _args()
+    let answered = guide.answer(_manual(), args) catch problem
+        console.fail(error.message(problem))
+    if answered
+        return
     if list.length(args) == 0
         console.fail("usage: zhex run runner.zhex <task.md>")
     let first = args[0]

@@ -152,6 +152,48 @@ word test-other-states()
     check.equal(at-limit.reason, limited-why)
     check.equal(at-limit.round, 2)
 
+## status --json has a version, instants and decimal dollars.
+word test-json-document()
+    let row = status.Row(
+        project: "app",
+        id: 1,
+        number: "12",
+        state: "waiting for you",
+        round: 2,
+        elapsed: "3 min",
+        cost: "$0.93",
+        title: "Greet people",
+        reason: "",
+        since: "2026-12-24T12:00:00Z")
+    let doc = json.parse(status.json-document([row])) try
+    check.equal(json.int(doc, "version") try, 1)
+    let tickets = json.list(doc, "tickets") try
+    check.equal(list.length(tickets), 1)
+    check.equal(json.text(tickets[0], "project") try, "app")
+    check.equal(json.text(tickets[0], "cost") try, "0.93")
+    check.equal(json.text(tickets[0], "since") try, "2026-12-24T12:00:00Z")
+    let _when = instant.parse(json.text(tickets[0], "since") try) try
+    let bare = status.Row(project: "p", id: 2, number: "13", state: "done")
+    let other = (json.list(json.parse(status.json-document([bare])) try, "tickets") try)[0]
+    match json.field(other, "cost")
+        case Option.Some(value)
+            match value
+                case Json.Null
+                    pass
+                case _
+                    check.fail("cost is not null")
+        case Option.None
+            check.fail("cost is missing")
+    match json.field(other, "since")
+        case Option.Some(value)
+            match value
+                case Json.Null
+                    pass
+                case _
+                    check.fail("since is not null")
+        case Option.None
+            check.fail("since is missing")
+
 ## Newer tickets come first.
 word test-newest-first()
     let root = _sh(["mktemp", "-d"]) try
