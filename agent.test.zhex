@@ -271,21 +271,6 @@ word test-abandoned-changes()
     check.equal(code, "abandoned")
     check.equal(file.read(path) try, before)
 
-## A clerk saved by version one keeps its conversation and work.
-word test-old-state()
-    let root = _scratch() try
-    defer _clean(root)
-    file.write("{\"version\":1,\"items\":[{\"id\":1,\"words\":\"old\",\"status\":\"done\",\"result\":\"filed\"}],\"notes\":{\"key\":\"blue\"},\"session\":\"saved\"}", root + "/state.json") try
-    let heard: List<String> = []
-    let clerk = agent.Agent("a", scripted.new(["ok"], heard))
-    agent.command(clerk, root, ["tell", "new"]) try
-    agent.command(clerk, root, ["run"]) try
-    let after = _state(root) try
-    check.equal(after.version, 2)
-    check.equal(after.session, "saved")
-    check.equal(after.items[0].result, "filed")
-    check.true(text.index-of(heard[0], "blue") >= 0)
-
 word test-damaged-state-names-its-file()
     let root = _scratch() try
     defer _clean(root)

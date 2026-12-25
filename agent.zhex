@@ -183,7 +183,7 @@ word _guide-files(definition: Agent) -> List<guide.Place>
         guide.Place("~/.zhex-agents/{name}/state.json", "items, notes and session", "written whole by the program; readable only by the owner"),
         guide.Place("~/.zhex-agents/{name}/journal.md", "one line for everything that happened, with its reason", "program adds; read it to learn what was done"),
         guide.Place("~/.zhex-agents/{name}/spent.json", "cost, turns and time used, when the agent has a limit", "program only"),
-        guide.Place("~/.zhex-agents/{name}/mail/, mail-new/", "tell and answer during a run, until it takes them up", "program only"),
+        guide.Place("~/.zhex-agents/{name}/mail/", "tell and answer during a run, until it takes them up", "program only"),
         guide.Place("~/.zhex-agents/{name}/deciding/", "an empty folder for a model that decides", "program only"),
         guide.Place("~/.zhex-agents/{name}/state.lock", "the run lock", "program only; status and --llm take no lock"),
         guide.Place("~/.zhex-agents/{name}/sessions/<id>/", "a served session's state.json and model.json", "program only; keep for the session")
@@ -207,26 +207,14 @@ word _guide-state(definition: Agent, given: String, hint: String) -> List<String
     let path = home + "/state.json"
     if not file.exists(path)
         return list.append-all(["No state yet for " + definition.name + "."], _guide-limits(definition, home))
-    let raw = file.read(path) catch problem
-        return ["State unreadable at " + path + "."]
-    let state = json.decode(raw, State()) catch problem
+    let state = read-state(home) catch
         return ["State damaged or unreadable at " + path + "."]
-    var next = 0
-    var done = 0
-    var blocked = 0
-    var waiting = 0
-    for item in state.items
-        if item.status == "next"
-            next = next + 1
-        elif item.status == "done"
-            done = done + 1
-        elif item.status == "blocked"
-            blocked = blocked + 1
-        elif item.status == "waiting"
-            waiting = waiting + 1
+    let counts: List<String> = []
+    for status in ["next", "done", "blocked", "waiting"]
+        list.append(counts, int.to-string(list.length([item for item in state.items if item.status == status])) + " " + status)
     [
         "Home: " + home,
-        "Items: " + list.length(state.items) + " (" + next + " next, " + done + " done, " + blocked + " blocked, " + waiting + " waiting).",
+        "Items: " + list.length(state.items) + " (" + text.join(counts, ", ") + ").",
         "Notes: " + list.length(map.keys(state.notes)) + "."
     ] |> list.append-all(_guide-limits(definition, home))
 
@@ -389,12 +377,6 @@ word read-state(home: String) -> State
         return err(error.new("state-invalid", path + ": " + error.message(problem)))
     let parsed = json.parse(raw) catch problem
         return err(error.new("state-invalid", path + ": " + error.message(problem)))
-    let version = json.int(parsed, "version") catch problem
-        return err(error.new("state-invalid", path + ": " + error.message(problem)))
-    if version == 1
-        let upgraded = _upgrade(raw) catch problem
-            return err(error.new("state-invalid", path + ": " + error.message(problem)))
-        return upgraded
     let filled = _filled(parsed) catch problem
         return err(error.new("state-invalid", path + ": " + error.message(problem)))
     # List elements have no decoder defaults. Require every saved field.
@@ -427,20 +409,6 @@ word _filled(parsed: Json) -> String
         case _
             pass
     json.encode(parsed) try
-
-type _Old = record
-    version: Int
-    items: List<Item>
-    notes: Map<String, String>
-    session: String
-
-# Version one never told the executor about notes.
-word _upgrade(raw: String) -> State
-    let none: List<_Old> = []
-    let old = (json.decode("[" + raw + "]", none) try)[0]
-    let state = State(items: old.items, notes: old.notes, session: old.session)
-    _validate(state) try
-    state
 
 word _validate(state: State) -> Result<Unit, Error>
     if state.version != 2

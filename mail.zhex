@@ -13,19 +13,14 @@ type Letter = record
 word _folder(home: String) -> String
     file.join(home, "mail")
 
-## Leave a letter for the run.
+## Leave a letter for the run. A reader takes no notice of one that is still
+## being written, as its name does not end in .json yet.
 word send(home: String, letter: Letter) -> Unit
     let folder = _folder(home)
     file.make-folder-private(folder, true) try
     let now = duration.to-milliseconds(duration.between(instant.parse("2020-01-01T00:00:00Z") try, instant.now()))
     let name = text.pad-left(int.to-string(now), 15, "0") + "-" + random.uuid() try + ".json"
-    basics.write(file.join(folder, name), json.encode(letter) try, _staging(home) try) try
-
-# A reader lists the folder, so a letter is prepared outside it.
-word _staging(home: String) -> String
-    let folder = file.join(home, "mail-new")
-    file.make-folder-private(folder, true) try
-    folder
+    basics.write(file.join(folder, name), json.encode(letter) try) try
 
 ## The names of the letters that wait, oldest first.
 word waiting(home: String) -> List<String>

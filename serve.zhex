@@ -1,3 +1,4 @@
+use basics
 use executor
 use guide
 use memory
@@ -222,11 +223,8 @@ word _among(offered: List<executor.Choice>, value: String) -> Bool
 word _kept(host: _Host, id: String) -> _Kept
     let raw = file.read(file.join(host.root, id + "/model.json")) catch ""
     if raw == ""
-        return _Kept(_state-session(host, id), "", "", "")
-    json.decode(raw, _no-kept()) catch _no-kept()
-
-word _no-kept() -> _Kept
-    _Kept("", "", "", "")
+        return _Kept(_state-session(host, id))
+    json.decode(raw, _Kept()) catch _Kept()
 
 word _state-session(host: _Host, id: String) -> String
     let raw = file.read(file.join(host.root, id + "/state.json")) catch ""
@@ -236,12 +234,7 @@ word _state-session(host: _Host, id: String) -> String
     json.text(doc, "session") catch ""
 
 word _write-kept(host: _Host, id: String, kept: _Kept) -> Result<Unit, Error>
-    let path = file.join(host.root, id + "/model.json")
-    let next = path + ".next"
-    file.write-private(json.encode(kept) try, next) try
-    file.sync(next) try
-    file.move(next, path, true) try
-    file.sync(file.join(host.root, id)) try
+    basics.write(file.join(host.root, id + "/model.json"), json.encode(kept) try) try
     ok()
 
 # The handler for a change of the model or thinking level, when the program

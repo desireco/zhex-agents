@@ -284,16 +284,6 @@ word test-damaged-state()
         check.false(text.contains(ran.stdout, "skip "), ran.stdout)
         check.false(file.exists(root + "/gh.log"), bad)
 
-## A version 1 state is upgraded and validated as agent._load does.
-word test-old-state()
-    let root = test-support.scratch() try
-    defer test-support.clean(root)
-    _setup(root, [_node("11")]) try
-    file.make-folder(root + "/home", true) try
-    file.write("{\"version\":1,\"items\":[{\"id\":1,\"words\":\"11\",\"status\":\"done\",\"result\":\"\"}],\"notes\":{},\"session\":\"\"}", root + "/home/state.json") try
-    let lines = _lines(_call(root, ["board"]) try)
-    check.equal(lines, ["skip #11 Fix 11: issue #11 is already in this project"])
-
 ## A failed gh call, such as a missing project scope, names the command to run.
 word test-missing-scope()
     let root = test-support.scratch() try
