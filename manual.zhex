@@ -121,7 +121,7 @@ word _guide-ready(root: String, name: String) -> String
     let tell = text.trim("ticket tell " + name) + " <file or number>"
     $"{label} is set up and ready: repository {p.repository}, builder {p.builder.name}, reviewer {p.reviewer.name}. Hand over with `{tell}`, then `ticket run`."
 
-word _guide-state(one: Bool, home: String, hint: String) -> List<String>
+word _guide-state(one: Bool, home: String, _hint: String) -> List<String>
     if one
         let lines = [_guide-ready("", ""), "It is the only project here, set by PROJECT or --home: leave the project's name out of every command; `add` and `projects` are not for it."]
         if home == ""

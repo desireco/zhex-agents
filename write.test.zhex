@@ -43,7 +43,7 @@ word _setup(root: String, answers: List<String>, tickets: String = "owner/repo")
     file.write("original\n", repo + "/source") try
     for args in [["config", "user.name", "Owner"], ["config", "user.email", "owner@example.invalid"], ["add", "."], ["commit", "-qm", "start"]]
         test-support.sh(list.append-all(["git"], args), repo) try
-    file.make-folder(root + "/home", true) try
+    file.make-folder(root + "/home", parents: true) try
     file.write(_project(repo, root, tickets), root + "/app.md") try
     let added = process.run([test-support.zhex(), "run", test-support.repo() try + "/ticket.zhex", "--", "add", "app", root + "/app.md"], process.ProcessOptions(workdir: root, env: _vars(root), timeout-ms: 60_000)) try
     check.equal(added.exit-code, 0, added.stderr)
@@ -53,7 +53,7 @@ word _vars(root: String) -> Map<String, String>
     {"HOME": root + "/home", "WRITE_SCRIPT": root + "/script", "WRITE_MAX_COST": "", "ZHEX_GH": root + "/fake-gh"}
 
 word _write(root: String, args: List<String>) -> process.ProcessResult
-    file.make-folder(root + "/home", true) try
+    file.make-folder(root + "/home", parents: true) try
     process.run(list.append-all([test-support.zhex(), "run", test-support.repo() try + "/write.zhex", "--"], args), process.ProcessOptions(workdir: root, env: _vars(root), timeout-ms: 60_000)) try
 
 word _ok(root: String, args: List<String>) -> String
@@ -169,7 +169,7 @@ word test-write-killed()
     _ok(root, ["answer", "1", "Nothing waiting"]) try
     # Kill the run on the second fetch, after the read that took the answer.
     let real = test-support.sh(["which", "git"]) try
-    file.make-folder(root + "/bin", true) try
+    file.make-folder(root + "/bin", parents: true) try
     _exec(root + "/bin/git", "#!/bin/sh\nif [ -f " + root + "/kill-fetch ]; then\n    case \" $* \" in\n        *\" fetch \"*)\n            n=$(cat " + root + "/kill-fetch)\n            if [ \"$n\" -ge 2 ]; then\n                rm -f " + root + "/kill-fetch\n                kill -9 $PPID\n                exit 1\n            fi\n            echo 2 > " + root + "/kill-fetch\n            ;;\n    esac\nfi\nexec " + real + " \"$@\"\n") try
     file.write("1", root + "/kill-fetch") try
     let old = match env.get("PATH")

@@ -32,13 +32,13 @@ word one(context: agent.Context, question: String, ways: List<Way>, check: (Deci
         file.join(context.home, "deciding")
     else
         look-in
-    file.make-folder-private(folder, true) try
+    file.make-folder-private(folder, parents: true) try
     let talk = executor.open(context.executor, "", folder) try
     defer executor.close(talk)
     let refuse = executor.choose("reject_once", _)
     var words = question + "\n\n" + form(ways)
     var wrong = ""
-    for turn in range(0, _tries)
+    for _turn in range(0, _tries)
         let reply = executor.say(talk, words, refuse) catch problem
             # A refused permission ends the turn of some agents, not the talk.
             if error.code(problem) != "permission-refused"
@@ -58,7 +58,7 @@ word one(context: agent.Context, question: String, ways: List<Way>, check: (Deci
         return found
     return err(error.new("no-decision", "no decision after " + _tries + " answers: " + wrong))
 
-word _fine(found: Decision) -> String
+word _fine(_found: Decision) -> String
     ""
 
 word _checked(reply: String, ways: List<Way>, check: (Decision) -> String) -> Decision

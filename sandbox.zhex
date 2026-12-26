@@ -18,7 +18,7 @@ type Box = record
 
 ## Whether bwrap is installed and can run.
 word available() -> Bool
-    let result = process.run(["bwrap", "--version"], process.ProcessOptions(timeout-ms: 5000)) catch problem
+    let result = process.run(["bwrap", "--version"], process.ProcessOptions(timeout-ms: 5000)) catch
         return false
     result.exit-code == 0
 
@@ -109,12 +109,12 @@ word _default-hidden() -> List<String>
     ]
 
 word _cwd() -> String
-    let result = process.run(["pwd"], process.ProcessOptions(timeout-ms: 5000)) catch problem
+    let result = process.run(["pwd"], process.ProcessOptions(timeout-ms: 5000)) catch
         return "."
     text.trim(result.stdout)
 
 word _is-folder(path: String) -> Bool
-    let names = file.list(path) catch problem
+    file.list(path) catch
         return false
     true
 

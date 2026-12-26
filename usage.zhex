@@ -97,13 +97,13 @@ word before-turn(track: List<Track>) -> String
 
 ## Why a limit stopped the present turn, or "" to go on. Given as `stop` to a
 ## live agent, it cancels the turn as soon as a report crosses a limit.
-word stop-reason(track: List<Track>, event: executor.Event) -> String
+word stop-reason(track: List<Track>, _event: executor.Event) -> String
     track[0].turn.over
 
 ## Take one report from the agent while it works.
 word on-event(track: List<Track>, event: executor.Event) -> Unit
     match event
-        case executor.Event.Usage(context, tokens, cost, elapsed-ms)
+        case executor.Event.Usage(_context, _tokens, cost, _elapsed-ms)
             if cost != ""
                 _on-cost(track, cost)
         case executor.Event.Plan(plan, share, resets)
@@ -209,7 +209,7 @@ word path() -> Result<String, Error>
 
 word _append(job: task.Task, track: List<Track>) -> Result<Unit, Error>
     let path = path() try
-    file.make-folder-private(file.directory-of(path), true) try
+    file.make-folder-private(file.directory-of(path), parents: true) try
     let t = track[0]
     let cost = if t.turn.saw-cost
         money.dollars(t.turn.cost)
@@ -224,7 +224,7 @@ word _append(job: task.Task, track: List<Track>) -> Result<Unit, Error>
         "resets": Json.Text(t.session.resets)
     })
     file.write(json.encode(doc) try + "\n", path, true) try
-    file.set-mode(path, 0o600) catch problem
+    file.set-mode(path, 0o600) catch
         pass
     ok()
 

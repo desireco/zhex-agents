@@ -56,7 +56,7 @@ word _id-text(id: Json) -> String
         case Json.Number(literal)
             literal
         case Json.Text(shown)
-            json.encode(shown) catch problem
+            json.encode(shown) catch
                 "null"
         case _
             "null"
@@ -65,18 +65,18 @@ word _write(line: String) -> Unit
     console.write(line)
 
 word _send-result(id: Json, result: Json) -> Unit
-    let body = json.encode(result) catch problem
+    let body = json.encode(result) catch
         return
     _write("{\"jsonrpc\":\"2.0\",\"id\":" + _id-text(id) + ",\"result\":" + body + "}\n")
 
 word _send-error(id: Json, code: Int, message: String) -> Unit
-    let body = json.encode(message) catch problem
+    let body = json.encode(message) catch
         return
     _write("{\"jsonrpc\":\"2.0\",\"id\":" + _id-text(id) + ",\"error\":{\"code\":" + int.to-string(code) + ",\"message\":" + body + "}}\n")
 
 word _emit(update: Json) -> Unit
     let params = Json.Object({"sessionId": Json.Text("quota-1"), "update": update})
-    let body = json.encode(params) catch problem
+    let body = json.encode(params) catch
         return
     _write("{\"jsonrpc\":\"2.0\",\"method\":\"session/update\",\"params\":" + body + "}\n")
 
@@ -169,7 +169,7 @@ word main()
     while true
         let line = read-line("") catch
             console.exit(0)
-        let doc = json.parse(line) catch problem
+        let doc = json.parse(line) catch
             continue
         let method = json.text(doc, "method") catch ""
         let id = match json.field(doc, "id")

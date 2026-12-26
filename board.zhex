@@ -290,7 +290,7 @@ word take(p: project.Project, home: String, tell: (String) -> Result<Unit, Error
     if p.board == ""
         return false
     # Two runs that begin together: the second sees what the first has taken.
-    file.make-folder-private(home, true) try
+    file.make-folder-private(home, parents: true) try
     let lock = file.lock(home + "/board.lock", false, true) try
     defer file.unlock(lock)
     let found = cards(p) try
@@ -301,7 +301,7 @@ word take(p: project.Project, home: String, tell: (String) -> Result<Unit, Error
             for item in saved.every(home) try
                 if item.words == card.number
                     let ticket = saved.folder(home, item.id)
-                    file.make-folder-private(ticket, true) try
+                    file.make-folder-private(ticket, parents: true) try
                     saved.save-board(ticket, saved.Board(id: card.id, column: card.column, number: card.number)) try
             return true
     false
@@ -333,7 +333,7 @@ word start(p: project.Project, home: String, item: agent.Item) -> String
         if card.number == item.words and list.contains([p.board-from, p.board-working], card.column) and _card-problem(p, card) == ""
             if card.column == p.board-from
                 _move(p, read, card, p.board-working) try
-            file.make-folder-private(ticket, true) try
+            file.make-folder-private(ticket, parents: true) try
             saved.save-board(ticket, saved.Board(id: card.id, column: p.board-working, number: card.number)) try
             return ""
     if taken

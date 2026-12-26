@@ -24,7 +24,7 @@ type _Plan = record
     share: Int
     resets: String = ""
 
-word _never(event: executor.Event) -> String
+word _never(_event: executor.Event) -> String
     ""
 
 ## An executor named `name` that starts `command` and gives each turn
@@ -88,7 +88,7 @@ word _say(client: acp.Client, session: String, timeout-ms: Int, events: (executo
     events(executor.Event.Usage(tokens, tokens, watch.last-cost[0], elapsed))
     ok(executor.Reply(words: _tidy(buffer.to-text(watch.reply) try), tokens: tokens, session-cost: watch.last-cost[0]))
 
-word _close(client: acp.Client, reason: String) -> Unit
+word _close(client: acp.Client, _reason: String) -> Unit
     acp.close(client)
 
 word _timeout(what: String, limit-ms: Int) -> Error
@@ -345,8 +345,8 @@ word _stop-watch(watch: _Watch, event: executor.Event, session: String) -> Unit
 # Ask the agent for its plan when no turn is going, as Codex reports it only
 # when asked. An agent that answers an error, or with no pool, has said
 # nothing. The answer arrives as a plan report.
-word _ask-quota(client: acp.Client, events: (executor.Event) -> Unit, session: String) -> Unit
-    let answer = acp.request(client, "quota/status", Json.Object({})) catch problem
+word _ask-quota(client: acp.Client, events: (executor.Event) -> Unit, _session: String) -> Unit
+    let answer = acp.request(client, "quota/status", Json.Object({})) catch
         return
     match _pools-of(answer)
         case Option.Some(plan)
@@ -427,7 +427,7 @@ word _window-label(window: String) -> String
 word _instant-shown(raw: String) -> String
     if raw == ""
         return ""
-    let when = instant.parse(raw) catch problem
+    let when = instant.parse(raw) catch
         return ""
     instant.to-string(when)
 
@@ -436,7 +436,7 @@ word _instant-of-seconds(seconds: Int) -> String
     let ms = seconds * 1000
     if seconds < 0 or ms > 9_223_372_036_854
         return ""
-    let start = instant.parse("1970-01-01T00:00:00Z") catch problem
+    let start = instant.parse("1970-01-01T00:00:00Z") catch
         return ""
     instant.to-string(instant.add-duration(start, duration.from-milliseconds(ms)))
 

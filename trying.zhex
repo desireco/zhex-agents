@@ -341,7 +341,7 @@ word repeat(found: List<Finding>, folder: String, home: String) -> List<Finding>
         for line in f.commands
             let one = _command-and-status(line) try
             let argv = sandbox.argv(box, ["sh", "-c", one.command])
-            let ran = process.run(argv, process.ProcessOptions(workdir: again, timeout-ms: _timeout-ms, inherit-env: false, env: vars, max-bytes: 1_000_000)) catch problem
+            let ran = process.run(argv, process.ProcessOptions(workdir: again, timeout-ms: _timeout-ms, inherit-env: false, env: vars, max-bytes: 1_000_000)) catch
                 same = false
                 continue
             if ran.exit-code != one.status
@@ -356,7 +356,7 @@ word repeat(found: List<Finding>, folder: String, home: String) -> List<Finding>
 ## says why. The next try asks again.
 word failed(home: String, reason: String) -> String
     let line = "the try failed: " + reason
-    file.make-folder-private(home, true) try
+    file.make-folder-private(home, parents: true) try
     let report = Report(line, [])
     basics.replace(home + "/findings.json", json.encode(report) try) try
     line
@@ -369,7 +369,7 @@ word _aside(home: String) -> Unit
     if file.exists(home + "/findings.json")
         file.move(home + "/findings.json", home + "/findings.old.json", true) try
     if file.exists(home + "/again")
-        file.delete-tree(home + "/again") catch problem
+        file.delete-tree(home + "/again") catch
             pass
 
 word _diff(folder: String, range: String) -> String
@@ -398,16 +398,16 @@ word _clip(words: String) -> String
 ## stop before the answer goes on at the next run; the report is written whole
 ## when it is finished. A report that says the answer could not be read or
 ## that the try failed is put aside, so the next try asks again.
-word run(who: executor.Executor, job: task.Task, track: List<usage.Track>, home: String, folder: String, range: String, try-list: List<String>, ticket: String) -> Report
-    file.make-folder-private(home, true) try
+word run(who: executor.Executor, _job: task.Task, track: List<usage.Track>, home: String, folder: String, range: String, try-list: List<String>, ticket: String) -> Report
+    file.make-folder-private(home, parents: true) try
     let path = home + "/findings.json"
     if file.exists(path)
         let saved = _load(path) try
         if saved.note == ""
             return saved
         _aside(home) try
-    file.make-folder-private(home + "/place/home", true) try
-    file.make-folder-private(home + "/place/tmp", true) try
+    file.make-folder-private(home + "/place/home", parents: true) try
+    file.make-folder-private(home + "/place/tmp", parents: true) try
     let answer = home + "/answer"
     var reply = ""
     if file.exists(answer)

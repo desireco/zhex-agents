@@ -154,7 +154,7 @@ word _shown(steps: List<Step>) -> String
     text.join(rows, "\n")
 
 # What the leader knows whenever it is asked. Nothing of it is a conversation.
-word _known(context: agent.Context, folder: String, goal: Goal, steps: List<Step>, mind: Mind) -> String
+word _known(context: agent.Context, folder: String, goal: Goal, steps: List<Step>, _mind: Mind) -> String
     let notes = file.read(folder + "/notes.md") catch ""
     let plan = if list.length(steps) == 0
         "There is no plan yet."
@@ -179,7 +179,7 @@ word _save(mind: Mind) -> String
 
 # Write new steps after the ones that are there, and ask the owner about them.
 word _propose(state: agent.State, folder: String, count: Int, words: String, mind: Mind) -> agent.Step
-    file.make-folder(folder, true) try
+    file.make-folder(folder, parents: true) try
     let drafts = decide.parts(words)
     for at in range(0, list.length(drafts))
         basics.replace(_path(folder, count + at + 1), text.trim(drafts[at]) + "\n") try
@@ -190,7 +190,7 @@ word _plan(context: agent.Context, state: agent.State, folder: String, goal: Goa
     let found = _decide(context, folder, goal, question, [decide.Way("plan", "the steps to the goal", {"steps": _form})], _good-plan(0, _)) try
     _propose(state, folder, 0, decide.field(found, "steps"), Mind()) try
 
-word _any(found: decide.Decision) -> String
+word _any(_found: decide.Decision) -> String
     ""
 
 word _good-plan(count: Int, found: decide.Decision) -> String

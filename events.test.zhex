@@ -5,10 +5,9 @@ use endpoint
 use executor
 use harness
 use known
-use std/process
 use test-support
 
-word no(question: executor.Question) -> String
+word no(_question: executor.Question) -> String
     ""
 
 word _describe(event: executor.Event) -> String
@@ -19,7 +18,7 @@ word _describe(event: executor.Event) -> String
             "start:" + command
         case executor.Event.CommandEnded(command, status, output)
             "end:" + command + "|" + status + "|" + output
-        case executor.Event.Usage(context, tokens, cost, elapsed-ms)
+        case executor.Event.Usage(context, tokens, cost, _elapsed-ms)
             "usage:" + context + ":" + tokens + ":" + cost
         case executor.Event.Plan(plan, share, resets)
             "plan:" + plan + ":" + share + ":" + resets
@@ -35,19 +34,6 @@ word _starts(prefix: String, line: String) -> Bool
 
 word _has(needle: String, line: String) -> Bool
     text.index-of(line, needle) >= 0
-
-word _setup(address: String, root: String) -> endpoint.Setup
-    endpoint.Setup(
-        name: "test-endpoint",
-        address: address,
-        model: "test-model",
-        key-name: "",
-        folder: root + "/chats",
-        timeout-ms: 3000,
-        max-tokens: 64,
-        run-tokens: 200_000,
-        retries: 0,
-        retry-ms: 1)
 
 word test-endpoint-text-arrives-as-it-streams()
     let root = test-support.scratch() try

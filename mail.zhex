@@ -17,7 +17,7 @@ word _folder(home: String) -> String
 ## being written, as its name does not end in .json yet.
 word send(home: String, letter: Letter) -> Unit
     let folder = _folder(home)
-    file.make-folder-private(folder, true) try
+    file.make-folder-private(folder, parents: true) try
     let now = duration.to-milliseconds(duration.between(instant.parse("2020-01-01T00:00:00Z") try, instant.now()))
     let name = text.pad-left(int.to-string(now), 15, "0") + "-" + random.uuid() try + ".json"
     basics.write(file.join(folder, name), json.encode(letter) try) try

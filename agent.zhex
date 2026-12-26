@@ -178,7 +178,7 @@ word _guide-documents() -> List<guide.Doc>
         guide.Doc("sessions/<id>/model.json", "none", "serve reads and writes", "session, model, thinking, note")
     ]
 
-word _guide-files(definition: Agent) -> List<guide.Place>
+word _guide-files(_definition: Agent) -> List<guide.Place>
     [
         guide.Place("~/.zhex-agents/{name}/state.json", "items, notes and session", "written whole by the program; readable only by the owner"),
         guide.Place("~/.zhex-agents/{name}/journal.md", "one line for everything that happened, with its reason", "program adds; read it to learn what was done"),
@@ -197,7 +197,7 @@ word _guide-home(name: String) -> String
             pass
     ""
 
-word _guide-state(definition: Agent, given: String, hint: String) -> List<String>
+word _guide-state(definition: Agent, given: String, _hint: String) -> List<String>
     let home = if given == ""
         _guide-home(definition.name)
     else
@@ -267,7 +267,7 @@ word add(state: State, words: String) -> State
 word _receive(state: State, words: String) -> Result<State, Error>
     ok(add(state, words))
 
-word _failed(state: State, item: Item, problem: Error) -> Unit
+word _failed(_state: State, item: Item, problem: Error) -> Unit
     console.err("item " + item.id + " failed: " + error.message(problem))
 
 ## The default step. Continue the conversation and keep its session.
@@ -322,7 +322,7 @@ word _converse(talk: executor.Talk, context: Context, state: State, item: Item, 
         catalog = skills.catalog(context.skills, context.executor.edits-files)
     let words = memory.prompt(first, context.instructions, catalog, state.notes, stamp != state.told, context.note-limit, item.words)
     var answer = _ask(talk, choose, state, words) try
-    for turn in range(0, memory.requests)
+    for _turn in range(0, memory.requests)
         if answer.kind == ""
             break
         let extra = if answer.kind == "skill"
@@ -891,7 +891,7 @@ word command(definition: Agent, home: String, args: List<String>) -> Result<Unit
     let own = [one for one in definition.commands if one.name == action]
     if not list.contains(["init", "tell", "run", "answer", "status"], action) and list.length(own) == 0
         return err(error.new("usage", "expected one of " + names))
-    file.make-folder(home, true) try
+    file.make-folder(home, parents: true) try
     if action == "status"
         _status(definition, home, count == 2) try
     elif action == "tell"

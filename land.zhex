@@ -5,7 +5,6 @@ use checkout
 use checks
 use project
 use saved
-use std/process
 use task
 
 ## What landing has done so far for one ticket.
@@ -43,7 +42,7 @@ word read(home: String, id: Int) -> Option<Land>
     Option.Some(at)
 
 word _save(path: String, at: Land) -> Unit
-    file.make-folder-private(file.directory-of(path), true) try
+    file.make-folder-private(file.directory-of(path), parents: true) try
     basics.replace(path, json.encode(at) try) try
 
 ## The first seven characters of a commit.
@@ -96,7 +95,7 @@ word _fetch(p: project.Project, remote: _Remote) -> Unit
 word _base-commit(p: project.Project) -> String
     checkout.git-output(p.repository, ["rev-parse", "--verify", p.base + "^{commit}"]) try
 
-word _contains(p: project.Project, remote: _Remote, commit: String) -> Bool
+word _contains(p: project.Project, _remote: _Remote, commit: String) -> Bool
     let result = checkout.run(p.repository, ["merge-base", "--is-ancestor", commit, p.base]) try
     if result.exit-code == 0
         return true
@@ -222,7 +221,7 @@ word _unmerged(folder: String) -> List<String>
         return [name for name in text.split(listed, "\n") if name != ""]
     checkout.changed-paths(folder) catch []
 
-word _ready(p: project.Project, home: String, item: agent.Item, at: Land, tree: checkout.Tree) -> Land
+word _ready(_p: project.Project, home: String, item: agent.Item, at: Land, tree: checkout.Tree) -> Land
     let progress = saved.progress(saved.folder(home, item.id)) catch saved.Progress(phase: "")
     if progress.phase != "done"
         return _stop(at, "ready", "ticket " + item.words + " is not approved (phase " + progress.phase + ")")
@@ -308,7 +307,7 @@ word _rebase(p: project.Project, home: String, item: agent.Item, at: Land, tree:
     _align(tree, home, item, head2, target) try
     _to(_for(at, head2, target), "checks")
 
-word _checks(p: project.Project, home: String, item: agent.Item, at: Land, tree: checkout.Tree) -> Land
+word _checks(p: project.Project, _home: String, item: agent.Item, at: Land, tree: checkout.Tree) -> Land
     let commands: List<String> = []
     for command in p.checks
         list.append(commands, command)
@@ -327,7 +326,7 @@ word _checks(p: project.Project, home: String, item: agent.Item, at: Land, tree:
         return _with(_stop(at, "checks", why + _ways(tree, item)), untracked, at.moves)
     _with(_to(at, "moved"), untracked, at.moves)
 
-word _moved(p: project.Project, home: String, item: agent.Item, at: Land, tree: checkout.Tree) -> Land
+word _moved(p: project.Project, _home: String, item: agent.Item, at: Land, tree: checkout.Tree) -> Land
     let head = checkout.git-output(tree.folder, ["rev-parse", "HEAD"]) try
     let ref = checkout.git-output(tree.repository, ["rev-parse", "refs/heads/" + tree.branch]) try
     if head != at.commit or ref != at.commit
@@ -349,7 +348,7 @@ word _moved(p: project.Project, home: String, item: agent.Item, at: Land, tree: 
         return _with(_to(at, "rebase"), untracked, at.moves + 1)
     _with(_to(at, "push"), untracked, at.moves)
 
-word _push(p: project.Project, home: String, item: agent.Item, at: Land, tree: checkout.Tree) -> Land
+word _push(p: project.Project, _home: String, _item: agent.Item, at: Land, tree: checkout.Tree) -> Land
     let remote = _remote(p) try
     _fetch(p, remote) try
     if _contains(p, remote, at.commit) try
@@ -368,7 +367,7 @@ word _push(p: project.Project, home: String, item: agent.Item, at: Land, tree: c
     let said = text.trim(pushed.stderr + " " + pushed.stdout)
     return _stop(at, "push", "push failed: " + said)
 
-word _verify(p: project.Project, home: String, item: agent.Item, at: Land, tree: checkout.Tree) -> Land
+word _verify(p: project.Project, _home: String, _item: agent.Item, at: Land, _tree: checkout.Tree) -> Land
     let remote = _remote(p) try
     _fetch(p, remote) try
     if not _contains(p, remote, at.commit) try
@@ -390,7 +389,7 @@ word _open-boxes(body: String) -> List<String>
             list.append(found, line)
     found
 
-word _ticket(p: project.Project, home: String, item: agent.Item, at: Land, tree: checkout.Tree) -> Land
+word _ticket(p: project.Project, home: String, item: agent.Item, at: Land, _tree: checkout.Tree) -> Land
     if p.land-close != "yes"
         return _to(at, "clean")
     if not _is-number(item.words)
@@ -421,7 +420,7 @@ word _keep-new(home: String, item: agent.Item, tree: checkout.Tree, untracked: L
     let new = [path for path in untracked if not list.contains(known, path)]
     let aside = saved.folder(home, item.id) + "/left"
     for path in new
-        file.make-folder(file.directory-of(aside + "/" + path), true) try
+        file.make-folder(file.directory-of(aside + "/" + path), parents: true) try
         file.move(tree.folder + "/" + path, aside + "/" + path, true) try
     if list.length(new) > 0
         print("put aside in " + aside + ": " + text.join(new, ", "))
@@ -500,7 +499,7 @@ word command(p: project.Project, home: String, args: List<String>) -> Unit
     let ticket = saved.folder(home, item.id)
     let path = _path(home, item.id)
     let _early = read(home, item.id) try
-    file.make-folder-private(ticket, true) try
+    file.make-folder-private(ticket, parents: true) try
     let lock = file.lock(ticket + "/land.lock", false, false) catch problem
         if error.code(problem) == "file-lock" and error.detail(problem, "reason") == "busy"
             return err(error.new("land", "another land is going for " + item.words))

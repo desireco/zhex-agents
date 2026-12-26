@@ -147,12 +147,12 @@ word verify(tree: Tree, reviewing: Bool = false) -> Unit
 
 ## A locked worktree carries the id across a stop before the owner file is saved.
 word create(tree: Tree) -> Unit
-    file.make-folder(file.directory-of(tree.folder), true) try
+    file.make-folder(file.directory-of(tree.folder), parents: true) try
     let exists = list.contains(file.list(file.directory-of(tree.folder)) try, tree.branch)
     if not exists
         _branch(tree, true) try
         git-output(tree.repository, ["worktree", "add", "--lock", "--reason", tree.owner, tree.folder, tree.branch]) try
-    let admin = _admin(tree) catch problem
+    let admin = _admin(tree) catch
         return err(_foreign(tree.folder))
     if text.trim(file.read(admin + "/locked") catch "") == tree.owner
         file.write-private(tree.owner, admin + "/ticket-owner") try

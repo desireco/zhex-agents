@@ -7,7 +7,7 @@ word test-linked-task-file-is-refused()
     check.equal(made-root.exit-code, 0, made-root.stderr)
     let resolved = process.run(["realpath", text.trim(made-root.stdout)], process.ProcessOptions()) try
     let root = text.trim(resolved.stdout)
-    defer file.delete-tree(root) catch problem
+    defer file.delete-tree(root) catch
         pass
     let target = root + "/target.md"
     let link = root + "/task.md"

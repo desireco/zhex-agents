@@ -37,8 +37,8 @@ word test-confined-check-hides-paths-and-sets-cache()
     let work = root + "/work"
     let cache = root + "/.cache/go-build"
     file.make-folder(work) try
-    file.make-folder(root + "/.ssh", true) try
-    file.make-folder(cache, true) try
+    file.make-folder(root + "/.ssh", parents: true) try
+    file.make-folder(cache, parents: true) try
     file.write("hidden-ssh-secret", root + "/.ssh/secret") try
     file.write("hidden-dotenv-secret", root + "/.env") try
     let probe = "#!/bin/sh\nset -eu\nif cat \"" + root + "/.env\" 2>/dev/null; then\n    echo read-env\n    exit 9\nfi\nif cat \"" + root + "/.ssh/secret\" 2>/dev/null; then\n    echo read-ssh\n    exit 8\nfi\nif [ -n \"${ZHEX_CHECK_SECRET_TEST:-}\" ]; then\n    echo leaked-env\n    exit 7\nfi\nif [ \"$GOCACHE\" != \"/tmp/.cache/go-build\" ]; then\n    echo \"gocache=$GOCACHE\"\n    exit 6\nfi\necho ok > /tmp/probe.txt\n"

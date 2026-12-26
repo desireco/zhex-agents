@@ -72,7 +72,7 @@ word _maybe-task(path: String, name: String) -> Option<Item>
 ## Group tasks by their worktree root. The runner reports a bad workdir.
 word item(path: String, job: task.Task) -> Item
     let tree = if job.machine == ""
-        git.worktree(job.workdir) catch problem
+        git.worktree(job.workdir) catch
             ""
     elif job.workdir == ""
         ""
@@ -158,7 +158,7 @@ word _stop-all(running: List<_Running>, show: Bool) -> Unit
         _show-end(r.item, show)
 
 word _state(path: String) -> _Shown
-    let contents = file.read(path) catch problem
+    let contents = file.read(path) catch
         return _Shown("unreadable", "")
     let job = task.parse(contents) catch problem
         return _Shown("invalid", error.message(problem))
@@ -172,7 +172,7 @@ word _show-end(item: Item, show: Bool) -> Unit
 
 ## The last line of a runner log, or empty if it printed nothing.
 word last-line(path: String) -> String
-    let linked = process.run(["test", "-L", path]) catch problem
+    let linked = process.run(["test", "-L", path]) catch
         return ""
     if linked.exit-code == 0
         return ""
@@ -185,7 +185,7 @@ word last-line(path: String) -> String
 
 word _end(running: _Running, show: Bool) -> Bool
     var cancelled = false
-    let code = proc.wait(running.child) catch problem
+    let _code = proc.wait(running.child) catch problem
         if error.code(problem) == "cancelled"
             cancelled = true
         else

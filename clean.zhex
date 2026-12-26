@@ -60,7 +60,7 @@ word finish(home: String, item: agent.Item) -> Unit
 word _size(path: String) -> Int
     if not file.exists(path)
         return 0
-    let ran = process.run(["du", "-s", "-B1", "--", path]) catch problem
+    let ran = process.run(["du", "-s", "-B1", "--", path]) catch
         return 0
     if ran.exit-code != 0 or ran.truncated
         return 0
@@ -199,7 +199,7 @@ word command(p: project.Project, home: String, args: List<String>) -> Unit
         if not file.exists(tree.folder) or not _inside(tree.folder, p.worktrees)
             continue
         var ours = true
-        checkout.verify(tree, true) catch problem
+        checkout.verify(tree, true) catch
             ours = false
         if not ours
             list.append(others, tree.folder + " (not ours)")

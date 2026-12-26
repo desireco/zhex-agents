@@ -76,7 +76,7 @@ word run-argv(argv: List<String>, folder: String, timeout-ms: Int, rules: Rules 
 word _scratch() -> String
     let id = random.uuid() try
     let path = file.join(_temp-root(), "zhex-checks-" + id)
-    file.make-folder-private(path, true) try
+    file.make-folder-private(path, parents: true) try
     path
 
 word _temp-root() -> String
@@ -91,12 +91,12 @@ word _clean(root: String) -> Unit
 
 word _box(root: String, folder: String, rules: Rules) -> sandbox.Box
     let temp = file.join(root, "tmp")
-    file.make-folder-private(temp, true) try
+    file.make-folder-private(temp, parents: true) try
     let placeholder = file.join(root, ".hidden-file")
     sandbox.make-placeholder(placeholder) try
     for path in rules.writable
         if not file.exists(path)
-            file.make-folder(path, true) try
+            file.make-folder(path, parents: true) try
     sandbox.Box(
         work: folder,
         temp: temp,

@@ -113,7 +113,7 @@ word test-the-key-stays-private()
     test-support.copy-modules(root) try
     file.write(file.read(test-support.repo() try + "/testdata/ask-probe.zhex.in") try, root + "/probe.zhex") try
     let folder = root + "/home/.zhex-agents/sources"
-    file.make-folder(folder, true) try
+    file.make-folder(folder, parents: true) try
     file.write("---\nagent: opencode\nask: opencode-go\nask-key: ZHEX_TEST_ASK_D\n---\n", folder + "/go.md") try
     let go = _service(root, "quiet") try
     defer test-support.stop(go)

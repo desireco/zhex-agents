@@ -64,7 +64,7 @@ word command(agent: String) -> List<String>
 word asks(agent: String) -> Bool
     agent != "pi"
 
-word _never-stop(event: executor.Event) -> String
+word _never-stop(_event: executor.Event) -> String
     ""
 
 ## Choices for a known agent: the turn's time limit, the model and thinking

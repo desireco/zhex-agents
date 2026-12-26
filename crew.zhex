@@ -39,7 +39,7 @@ const _script = "end=$1; shift; \"$@\"; echo $? > \"$end.next\" && mv \"$end.nex
 
 word _start(p: project.Project, home: String, crew: Crew, item: agent.Item) -> Unit
     let folder = saved.folder(home, item.id)
-    file.make-folder-private(folder, true) try
+    file.make-folder-private(folder, parents: true) try
     file.delete(_ended(home, item.id)) catch
         pass
     let program = basics.words(basics.setting("TICKET_PROGRAM", "ticket"))

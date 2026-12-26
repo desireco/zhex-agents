@@ -139,7 +139,7 @@ word _definition(p: Option<project.Project>) -> agent.Agent
         case Option.None
             agent.Agent(name: "ticket", executor: building.nobody(), step: _no-step(_, _, _))
 
-word _no-step(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+word _no-step(_context: agent.Context, _state: agent.State, _item: agent.Item) -> Result<agent.Step, Error>
     return err(error.new("ticket", "a ticket is only told here"))
 
 # A run may start in another folder, so a ticket's file is kept with its whole

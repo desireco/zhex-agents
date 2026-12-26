@@ -1,10 +1,10 @@
 use executor
 use scripted
 
-word no(question: executor.Question) -> String
+word no(_question: executor.Question) -> String
     ""
 
-word _outside-open(seen: List<String>, session: String, folder: String) -> Result<executor.Talk, Error>
+word _outside-open(seen: List<String>, session: String, _folder: String) -> Result<executor.Talk, Error>
     let say = _outside-say(seen, _, _)
     let close = _outside-close(_)
     var id = session
@@ -19,7 +19,7 @@ word _outside-say(seen: List<String>, words: String, answer: (executor.Question)
         return ok(executor.Reply("you said " + answer(question), "done", 2))
     ok(executor.Reply(words + "!", "done", 2))
 
-word _outside-close(reason: String) -> Unit
+word _outside-close(_reason: String) -> Unit
     pass
 
 word test-an-executor-from-outside()

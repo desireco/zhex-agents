@@ -5,13 +5,13 @@ const _holder = "use test-support\n\nword main()\n    let root = console.arg(0) 
 
 word _port-open(port: String) -> Bool
     let script = "exec 3<>/dev/tcp/127.0.0.1/" + port + " || exit 1\nprintf 'GET / HTTP/1.1\\r\\nHost: 127.0.0.1\\r\\nConnection: close\\r\\n\\r\\n' >&3\ncat <&3 >/dev/null\n"
-    let ran = process.run(["bash", "-c", script], process.ProcessOptions()) catch problem
+    let ran = process.run(["bash", "-c", script], process.ProcessOptions()) catch
         return false
     ran.exit-code == 0
 
 word _stop-pid(pid: String) -> Unit
     if pid != ""
-        let _out = test-support.sh(["kill", "-9", pid]) catch problem
+        let _out = test-support.sh(["kill", "-9", pid]) catch
             ""
     pass
 

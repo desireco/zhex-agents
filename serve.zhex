@@ -62,7 +62,7 @@ type _Host = record
 ## model and thinking level.
 word start(name: String, home: String, who: executor.Executor, choose-model: Bool, open: (String) -> Result<Unit, Error>, run: (String, Turn, String) -> Result<Answer, Error>) -> Result<Unit, Error>
     let root = file.join(home, "sessions")
-    file.make-folder-private(root, true) try
+    file.make-folder-private(root, parents: true) try
     let folders: Map<String, String> = {}
     let talks: Map<String, executor.Talk> = {}
     let shown: Map<String, executor.Choices> = {}
@@ -109,7 +109,7 @@ word _failure(problem: Error) -> acp.Reply
         return acp.Reply.Failure(-32603, "This session is already running. Wait for it to finish, then try again.")
     acp.Reply.Failure(-32603, error.code(problem) + ": " + error.message(problem))
 
-word _new(host: _Host, conn: acp.Conn, params: Json) -> acp.Reply
+word _new(host: _Host, _conn: acp.Conn, params: Json) -> acp.Reply
     let id = random.uuid() catch problem
         return _failure(problem)
     file.make-folder-private(file.join(host.root, id)) catch problem
@@ -180,7 +180,7 @@ word _open-talk(host: _Host, id: String, session: String, cwd: String) -> Option
             return Option.Some(found)
         case Option.None
             pass
-    let talk = executor.open(host.who, session, cwd) catch problem
+    let talk = executor.open(host.who, session, cwd) catch
         return Option.None
     Option.Some(talk)
 

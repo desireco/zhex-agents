@@ -154,7 +154,7 @@ word _clean-tree(tree: checkout.Tree, item: agent.Item) -> Unit
 
 # During a run only the answer is saved, for the round that waits; the run
 # takes it up.
-word _answer-later(p: project.Project, ticket: String, item: agent.Item, at: saved.Progress, verdict: String, words: String) -> Unit
+word _answer-later(_p: project.Project, ticket: String, item: agent.Item, at: saved.Progress, verdict: String, words: String) -> Unit
     if at.phase != "waiting"
         return err(error.new("ticket", item.words + " is " + at.phase + " and a run is going; send the words again when the run has ended"))
     let tree = saved.tree(ticket) try

@@ -34,7 +34,7 @@ word test-only-named-lines-change()
 
 word test-replace-if-keeps-an-owner-change()
     let path = "task-replace-if.test"
-    defer file.delete(path) catch problem
+    defer file.delete(path) catch
         pass
     file.write("owner version", path) try
     var code = ""

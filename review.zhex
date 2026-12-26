@@ -31,7 +31,7 @@ word verdict(words: String) -> String
 ## Save an owner's verdict in the same result.json a review uses.
 word answer(path: String, decision: String, words: String) -> Unit
     let home = basics.absolute(path) try
-    file.make-folder-private(home, true) try
+    file.make-folder-private(home, parents: true) try
     match saved(home)
         case Option.Some(_)
             return err(error.new("review", "the round at " + home + " was already answered"))
@@ -47,7 +47,7 @@ word saved(path: String) -> Option<ResultOfReview>
         return Option.None
     let one: List<ResultOfReview> = []
     let raw = file.read(result) catch ""
-    let values = json.decode("[" + raw + "]", one) catch problem
+    let values = json.decode("[" + raw + "]", one) catch
         return Option.None
     if list.length(values) != 1
         return Option.None
@@ -78,7 +78,7 @@ word run(who: executor.Executor, path: String, folder: String, base: String, det
     let home = basics.absolute(path) try
     if text.starts-with(home + "/", folder + "/") or text.starts-with(folder + "/", home + "/")
         return err(error.new("review", "keep the review folder outside the worktree"))
-    file.make-folder-private(home, true) try
+    file.make-folder-private(home, parents: true) try
     match saved(home)
         case Option.Some(found)
             _drop(home) try

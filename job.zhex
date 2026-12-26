@@ -158,7 +158,7 @@ word _save(entry: _File) -> Unit
     if entry.original == entry.updated
         return
     if entry.original == ""
-        file.make-folder-private(file.directory-of(entry.path), true) try
+        file.make-folder-private(file.directory-of(entry.path), parents: true) try
     let lock = file.lock(entry.path + ".lock") try
     defer file.unlock(lock)
     let changed = if entry.original == ""
@@ -227,7 +227,7 @@ word run-all(context: agent.Context, item: agent.Item, jobs: List<Job>, at-most:
         return err(error.new("cancelled", "job run cancelled"))
     [_pooled(_after(entry) try, entry.path, runner) for entry in entries]
 
-word _pooled(saved: task.Task, path: String, runner: List<String>) -> End
+word _pooled(saved: task.Task, path: String, _runner: List<String>) -> End
     if _finished(saved)
         return _end(saved, "")
     let last = pool.last-line(path + ".log")

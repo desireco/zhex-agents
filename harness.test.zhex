@@ -19,7 +19,7 @@ word wait-contains(path: String, needle: String, timeout-ms: Int) -> Unit
             return err(error.new("test-timeout", path + " did not hold " + needle))
         test-support.pause(20)
 
-word no(question: executor.Question) -> String
+word no(_question: executor.Question) -> String
     ""
 
 word setup(address: String, root: String, key-name: String = "") -> endpoint.Setup
@@ -172,7 +172,7 @@ word test-damaged-meter-refuses-with-path()
     let work = root + "/work"
     let session = root + "/sessions/session-a"
     file.make-folder(work) try
-    file.make-folder(session + "/context", true) try
+    file.make-folder(session + "/context", parents: true) try
     file.write("[]", session + "/context/transcript.json") try
     file.write("not json", session + "/meter.json") try
     let config = endpoint.Setup(name: "bad-meter", address: "http://127.0.0.1:1", model: "test-model", key-name: "", folder: root + "/chats")
@@ -198,10 +198,10 @@ word test-session-outside-sessions-folder-is-refused()
         executor.Talk(session: "", say: _fail-say(_, _), close: _close-talk(_))
     check.true(text.index-of(message, "outside the sessions folder") >= 0, message)
 
-word _fail-say(words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+word _fail-say(_words: String, _answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
     err(error.new("test", "unused"))
 
-word _close-talk(reason: String) -> Unit
+word _close-talk(_reason: String) -> Unit
     pass
 
 word test-open-session-cache-is-used-when-unconfined()

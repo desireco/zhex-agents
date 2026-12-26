@@ -29,7 +29,7 @@ word test-link-in-the-place()
     let root = test-support.scratch() try
     defer test-support.clean(root)
     file.make-folder(root + "/files") try
-    file.make-folder(root + "/try/place/home", true) try
+    file.make-folder(root + "/try/place/home", parents: true) try
     file.make-folder(root + "/private") try
     test-support.sh(["ln", "-s", root + "/private", root + "/try/place/tmp"]) try
     let found = [trying.Finding(1, "a", "b", "seen", ["exit 0: touch /tmp/out"])]

@@ -87,7 +87,7 @@ const _rules = """
     Look at the change before its report. Try the edges of the ticket and one it does not name. When it is wrong, ask first what the ticket did not say: send that back, not only the fault.
     """
 
-word _fine(found: decide.Decision) -> String
+word _fine(_found: decide.Decision) -> String
     ""
 
 word _project(name: String) -> project.Project
@@ -171,9 +171,9 @@ word _read(context: agent.Context, state: agent.State, folder: String, mind: Min
     let next = mind.with(ticket: text.trim(decide.field(found, "ticket")))
     agent.next(state, "check", json.encode(next) try)
 
-word _finish(context: agent.Context, state: agent.State, folder: String, mind: Mind, open: String) -> agent.Step
+word _finish(_context: agent.Context, state: agent.State, folder: String, mind: Mind, open: String) -> agent.Step
     let path = folder + "/ticket.md"
-    file.make-folder(folder, true) try
+    file.make-folder(folder, parents: true) try
     var page = mind.ticket
     if open != ""
         page = page + "\n\n## Still open\n\n" + text.trim(open)
@@ -235,7 +235,7 @@ word _post(context: agent.Context, state: agent.State, args: List<String>) -> Re
         return err(error.new("write", "item " + id + " is not done; it is " + item.status))
     let folder = context.home + "/tickets/" + id
     let issue = folder + "/issue"
-    file.make-folder(folder, true) try
+    file.make-folder(folder, parents: true) try
     let lock = file.lock(folder + "/post.lock") catch
         return err(error.new("write", "item " + id + " is being posted by another run"))
     defer file.unlock(lock)

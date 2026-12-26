@@ -1,6 +1,5 @@
 use frontmatter
 use agent
-use checkout
 use checks
 use mail
 use review
@@ -230,7 +229,7 @@ word test-foreign()
     defer _clean(root)
     _setup(root, "build", "approve") try
     _sh(["git", "branch", "ticket-1"], root + "/repo") try
-    file.make-folder(root + "/trees/ticket-2", true) try
+    file.make-folder(root + "/trees/ticket-2", parents: true) try
     let items = _run(root, ["1", "2"]) try
     check.equal([item.status for item in items], ["blocked", "blocked"])
     check.false(file.exists(root + "/trees/ticket-1"))
@@ -241,7 +240,7 @@ word test-foreign()
 word _kill(root: String, marker: String) -> Unit
     let child = proc.spawn(list.append(_command(root) try, "run"), root, true, _env(root), "inherit") try
     defer proc.kill(child)
-    for i in range(0, 400)
+    for _i in range(0, 400)
         if file.exists(root + "/" + marker)
             proc.kill(child)
             return
@@ -397,7 +396,7 @@ word test-builders-approve-meanwhile()
     let run = proc.spawn(list.append(_command(root) try, "run"), root, true, vars, "inherit") try
     defer proc.kill(run)
     test-support.wait-file(root + "/started-1", 10_000) try
-    for i in range(0, 1000)
+    for _i in range(0, 1000)
         if _status-of(root, 2) try == "waiting"
             break
         duration.sleep(duration.from-milliseconds(20)) try
@@ -1142,7 +1141,7 @@ word test-owner-refused()
     check.equal(file.read(state) try, sent)
     _call(root, ["run"]) try
     let answered = root + "/home/tickets/1/review-2/result.json"
-    file.make-folder(root + "/home/tickets/1/review-2", true) try
+    file.make-folder(root + "/home/tickets/1/review-2", parents: true) try
     file.write(json.encode(review.ResultOfReview("approve", "stale")) try, answered) try
     let stale = file.read(state) try
     let late = _try(root, ["approve", "51"]) try
@@ -1179,7 +1178,7 @@ word test-owner-answered-crash()
     _call(root, ["tell", "34"]) try
     _call(root, ["run"]) try
     let review = root + "/home/tickets/1/review-1"
-    file.make-folder(review, true) try
+    file.make-folder(review, parents: true) try
     file.write(json.encode(review.ResultOfReview("approve", "Approved by owner.\nverdict: approve")) try, review + "/result.json") try
     _call(root, ["run"]) try
     let item = (_items(root) try)[0]
@@ -1193,7 +1192,7 @@ word test-owner-number-name()
     let root = _sh(["mktemp", "-d"]) try
     defer _clean(root)
     _setup-me(root, "build") try
-    file.make-folder(root + "/notes", true) try
+    file.make-folder(root + "/notes", parents: true) try
     file.write("# Keep the parser\nDo nothing.", root + "/notes/469.md") try
     _call(root, ["tell", "notes/469.md"]) try
     _call(root, ["run"]) try
@@ -1208,8 +1207,8 @@ word test-owner-twice-named()
     let root = _sh(["mktemp", "-d"]) try
     defer _clean(root)
     _setup-me(root, "build\nbuild") try
-    file.make-folder(root + "/notes", true) try
-    file.make-folder(root + "/more", true) try
+    file.make-folder(root + "/notes", parents: true) try
+    file.make-folder(root + "/more", parents: true) try
     file.write("# One\nDo nothing.", root + "/notes/469.md") try
     file.write("# Two\nDo nothing.", root + "/more/469.md") try
     _call(root, ["tell", "notes/469.md"]) try
@@ -1246,21 +1245,12 @@ word test-owner-prepare-failed()
     check.equal((_items(root) try)[0].status, "done")
 
 word _until(root: String, marker: String) -> Unit
-    for i in range(0, 500)
+    for _i in range(0, 500)
         if file.exists(root + "/" + marker)
             return
         duration.sleep(duration.from-milliseconds(10)) catch problem
             console.err(error.message(problem))
     check.fail("never reached " + marker)
-
-word _until-file(root: String, path: String, value: String) -> Unit
-    for i in range(0, 500)
-        let contents = file.read(root + "/" + path) catch ""
-        if contents == value
-            return
-        duration.sleep(duration.from-milliseconds(10)) catch problem
-            console.err(error.message(problem))
-    check.fail("never saw " + value + " in " + path)
 
 ## While a run builds the second ticket, the owner answers the first at once.
 word test-owner-busy-approve()
@@ -1481,7 +1471,7 @@ word test-stop-before-commit()
     file.write("#!/bin/sh\necho stray >> stray.log\n", root + "/check") try
     file.write("- sh " + root + "/check\n", root + "/project.md", true) try
     # A git that takes its time over add, so the stop lands in the commit.
-    file.make-folder(root + "/bin", true) try
+    file.make-folder(root + "/bin", parents: true) try
     let git-bin = _sh(["sh", "-c", "command -v git"]) try
     file.write("#!/bin/sh\nfor a in \"$@\"; do\n  case $a in add) sleep 2;; esac\ndone\nexec " + git-bin + " \"$@\"\n", root + "/bin/git") try
     file.set-mode(root + "/bin/git", 0o700) try
@@ -1489,7 +1479,7 @@ word test-stop-before-commit()
     let child = proc.spawn(list.append(_command(root) try, "run"), root, true, _path-env(root), "inherit") try
     defer proc.kill(child)
     var stopped = false
-    for i in range(0, 2000)
+    for _i in range(0, 2000)
         let progress = file.read(root + "/home/tickets/1/progress.json") catch ""
         if text.contains(progress, "\"phase\":\"commit\"")
             stopped = true
@@ -1521,10 +1511,10 @@ word test-done-empties-cache()
     _call(root, ["run"]) try
     check.equal((_items(root) try)[0].status, "waiting")
     let session = root + "/home/.zhex-agents/zhex-sessions/s-491"
-    file.make-folder(session + "/context", true) try
+    file.make-folder(session + "/context", parents: true) try
     file.write("turns", session + "/context/transcript.json") try
     file.write("cost", session + "/meter.json") try
-    file.make-folder(session + "/tmp/cache", true) try
+    file.make-folder(session + "/tmp/cache", parents: true) try
     file.write("object", session + "/tmp/cache/blob") try
     _name-session(root, 1, session) try
     # Work that only waits keeps its cache.
@@ -1561,8 +1551,8 @@ word test-clean-without-home()
     _call(root, ["run"]) try
     _call(root, ["approve", "606"]) try
     let mine = root + "/mine"
-    file.make-folder(mine + "/context", true) try
-    file.make-folder(mine + "/tmp", true) try
+    file.make-folder(mine + "/context", parents: true) try
+    file.make-folder(mine + "/tmp", parents: true) try
     file.write("turns", mine + "/context/transcript.json") try
     file.write("cost", mine + "/meter.json") try
     file.write("keep me", mine + "/tmp/file") try
@@ -1593,36 +1583,36 @@ word test-clean()
     # 603 changes after the merge.
     file.write("late\n", root + "/trees/ticket-603/late") try
     # A folder in the worktrees folder that this program did not make.
-    file.make-folder(root + "/trees/not-ours", true) try
+    file.make-folder(root + "/trees/not-ours", parents: true) try
     file.write("keep", root + "/trees/not-ours/mine") try
     # 601 built in a zhex session with a cache, and its review copy is a link
     # that leads out. 603 built in one whose cache is a link that leads out.
     # 604 names a folder that looks like its session but is not; 601 also has
     # a job whose session is another agent's id.
     let out = root + "/outside"
-    file.make-folder(out + "/cache", true) try
+    file.make-folder(out + "/cache", parents: true) try
     file.write("keep me", out + "/cache/blob") try
-    file.make-folder(out + "/precious", true) try
+    file.make-folder(out + "/precious", parents: true) try
     file.write("keep me", out + "/precious/file") try
     let own = root + "/home/.zhex-agents/zhex-sessions/s-601"
-    file.make-folder(own + "/context", true) try
+    file.make-folder(own + "/context", parents: true) try
     file.write("turns", own + "/context/transcript.json") try
     file.write("cost", own + "/meter.json") try
-    file.make-folder(own + "/tmp/cache", true) try
+    file.make-folder(own + "/tmp/cache", parents: true) try
     file.write("object", own + "/tmp/cache/blob") try
     _name-session(root, 1, own) try
     file.write("---\nstatus: review\nsession: ses_abc123\n---\n\nx\n", root + "/home/jobs/1-review.md") try
     let linked = root + "/home/.zhex-agents/zhex-sessions/s-603"
-    file.make-folder(linked + "/context", true) try
+    file.make-folder(linked + "/context", parents: true) try
     file.write("turns", linked + "/context/transcript.json") try
     file.write("cost", linked + "/meter.json") try
     _name-session(root, 3, linked) try
     _sh(["ln", "-s", out + "/cache", linked + "/tmp"]) try
     let fake = root + "/home/.zhex-agents/zhex-sessions/s-604"
-    file.make-folder(fake, true) try
+    file.make-folder(fake, parents: true) try
     file.write("keep me", fake + "/file") try
     _name-session(root, 4, fake) try
-    file.make-folder(root + "/home/tickets/1/review-1/1", true) try
+    file.make-folder(root + "/home/tickets/1/review-1/1", parents: true) try
     _sh(["ln", "-s", out + "/precious", root + "/home/tickets/1/review-1/files"]) try
     # Nothing changes without --yes.
     let listed = _call(root, ["clean"]) try
@@ -1666,13 +1656,13 @@ word test-clean-links()
     _call(root, ["run"]) try
     _call(root, ["approve", "495"]) try
     let out = root + "/outside"
-    file.make-folder(out + "/big", true) try
+    file.make-folder(out + "/big", parents: true) try
     file.write(text.repeat("x", 2_000_000), out + "/big/blob") try
     let session = root + "/home/.zhex-agents/zhex-sessions/s-495"
-    file.make-folder(session + "/context", true) try
+    file.make-folder(session + "/context", parents: true) try
     file.write("turns", session + "/context/transcript.json") try
     file.write("cost", session + "/meter.json") try
-    file.make-folder(session + "/tmp/cache", true) try
+    file.make-folder(session + "/tmp/cache", parents: true) try
     file.write("small", session + "/tmp/cache/own") try
     _sh(["ln", "-s", session + "/tmp/cache", session + "/tmp/cache/loop"]) try
     _sh(["ln", "-s", out + "/big", session + "/tmp/cache/big"]) try
@@ -1712,7 +1702,7 @@ word test-owner-markdown-name()
     let root = _sh(["mktemp", "-d"]) try
     defer _clean(root)
     _setup-me(root, "build") try
-    file.make-folder(root + "/notes", true) try
+    file.make-folder(root + "/notes", parents: true) try
     file.write("# Keep the parser\nDo nothing.", root + "/notes/idea.md") try
     _call(root, ["tell", "notes/idea.md"]) try
     _call(root, ["run"]) try
@@ -1744,7 +1734,7 @@ word test-named-project()
     _ncall(root, ["add", "agents", root + "/project.md"]) try
     check.equal(text.trim(_ncall(root, ["projects"]) try), "agents")
     check.true(file.exists(root + "/home/.zhex-agents/projects/agents.md"))
-    file.make-folder(root + "/notes", true) try
+    file.make-folder(root + "/notes", parents: true) try
     file.write("# Named ticket\nDo nothing.", root + "/notes/470.md") try
     _ncall(root, ["tell", "agents", root + "/notes/470.md"]) try
     let state = root + "/home/.zhex-agents/projects/agents/state.json"
@@ -1772,7 +1762,7 @@ word test-tell-during-run()
     let child = proc.spawn(list.append(_command(root) try, "run"), root, true, _env(root), "inherit") try
     defer proc.kill(child)
     _until(root, "build.slow")
-    file.make-folder(root + "/notes", true) try
+    file.make-folder(root + "/notes", parents: true) try
     file.write("# Added during run\nDo nothing.", root + "/notes/472.md") try
     _call(root, ["tell", "notes/472.md"]) try
     check.equal(list.length(file.list(root + "/home/mail") try), 1)
@@ -2028,7 +2018,7 @@ word test-install()
     let root = _sh(["mktemp", "-d"]) try
     defer _clean(root)
     let here = _sh(["pwd"]) try
-    file.make-folder(root + "/home", true) try
+    file.make-folder(root + "/home", parents: true) try
     let env1 = {"HOME": root + "/home", "ZHEX": _zhex()}
     let ran = process.run(["sh", here + "/install.sh"], process.ProcessOptions(env: env1, timeout-ms: 120000)) try
     check.equal(ran.exit-code, 0, ran.stderr)
@@ -2038,7 +2028,7 @@ word test-install()
     check.equal(help.exit-code, 0, help.stderr)
     for part in ["tell", "run", "show", "approve", "change", "add", "projects"]
         check.true(text.contains(help.stdout, part), help.stdout)
-    file.make-folder(root + "/other/home", true) try
+    file.make-folder(root + "/other/home", parents: true) try
     let env2 = {"HOME": root + "/other/home", "ZHEX": _zhex()}
     let ran2 = process.run(["sh", here + "/install.sh", root + "/other/bin"], process.ProcessOptions(env: env2, timeout-ms: 120000)) try
     check.equal(ran2.exit-code, 0, ran2.stderr)
@@ -2050,7 +2040,7 @@ word test-install()
 word _setup-order(root: String, project: String) -> Unit
     _setup-me(root, "") try
     let folder = root + "/home/.zhex-agents/sources"
-    file.make-folder(folder, true) try
+    file.make-folder(folder, parents: true) try
     let here = _zhex() + " run " + _sh(["pwd"]) try + "/testdata/"
     file.write("write:begun\nrpc:-32003:You have used up your plan.\n", root + "/luna-orders") try
     file.write("build\n", root + "/nexus-orders") try
@@ -2415,7 +2405,7 @@ word test-try-answer-kept()
     _call(root, ["tell", "498"]) try
     _call(root, ["run"]) try
     let try-home = root + "/home/tickets/1/try-1"
-    file.make-folder(try-home, true) try
+    file.make-folder(try-home, parents: true) try
     file.write("finding\nexpected: the guide opens\nhappened: it does not\nsure: seen\ncommands:\n- exit 0: test -f cache", try-home + "/answer") try
     _call(root, ["try", "498"]) try
     check.false(file.exists(root + "/try.taken"))
@@ -2446,7 +2436,6 @@ word test-try-auto()
     let root = _sh(["mktemp", "-d"]) try
     defer _clean(root)
     _setup-me(root, "build") try
-    let config = root + "/project.md"
     _trier-on(root, "try\n", "\ntrier-auto: yes") try
     _call(root, ["tell", "497"]) try
     _call(root, ["run"]) try
@@ -2483,7 +2472,7 @@ word test-try-repeat-confined()
     let port = text.slice(srv.address, text.length("http://127.0.0.1:"))
     _setup-me(root, "build") try
     _trier-on(root, "try-file\n") try
-    file.make-folder(root + "/home/.ssh", true) try
+    file.make-folder(root + "/home/.ssh", parents: true) try
     file.write("ssh-secret", root + "/home/.ssh/secret") try
     var reply = "finding\nexpected: the copy is sealed\nhappened: it is not\nsure: seen\ncommands:\n"
     reply = reply + "- exit 1: sh -c 'echo x > " + root + "/escaped || exit 1'\n"
@@ -2513,7 +2502,7 @@ word test-try-repeat-without-bwrap()
     file.write("finding\nexpected: it runs\nhappened: it does not\nsure: seen\ncommands:\n- exit 0: sh -c 'touch ran'", root + "/try.reply") try
     _call(root, ["tell", "503"]) try
     _call(root, ["run"]) try
-    file.make-folder(root + "/bin", true) try
+    file.make-folder(root + "/bin", parents: true) try
     for tool in ["realpath", "git", "rsync", "env", "zhex"]
         let where = _sh(["sh", "-c", "command -v " + tool]) try
         _sh(["ln", "-s", where, root + "/bin/" + tool]) try
@@ -2759,7 +2748,7 @@ word test-damaged-answer()
     _setup-me(root, "build") try
     _call(root, ["tell", "71"]) try
     _call(root, ["run"]) try
-    file.make-folder(root + "/home/tickets/1/review-1", true) try
+    file.make-folder(root + "/home/tickets/1/review-1", parents: true) try
     file.write("{\"verd", root + "/home/tickets/1/review-1/result.json") try
     _call(root, ["approve", "71"]) try
     check.equal((_items(root) try)[0].status, "done")

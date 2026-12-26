@@ -142,7 +142,7 @@ word _full-path(path: String) -> String
     text.trim(result.stdout)
 
 word _machine-name() -> String
-    let result = process.run(["hostname"], process.ProcessOptions(timeout-ms: 5000)) catch problem
+    let result = process.run(["hostname"], process.ProcessOptions(timeout-ms: 5000)) catch
         return "localhost"
     if result.exit-code == 0 and text.trim(result.stdout) != ""
         return text.trim(result.stdout)
@@ -203,8 +203,8 @@ word _protocol-line(line: String) -> String
             pass
     line
 
-word _emit-state(copy: String, changed: String) -> Unit
-    file.set-mode(copy, 0o600) catch problem
+word _emit-state(copy: String, _changed: String) -> Unit
+    file.set-mode(copy, 0o600) catch
         pass
     let contents = file.read(copy) catch ""
     if contents == ""
@@ -350,7 +350,7 @@ word _read-run(path: String, job: task.Task, child: Proc) -> Ended
 
 word _close-child(child: Proc) -> Unit
     proc.close-stdin(child)
-    let _code = proc.wait(child, 3000) catch problem
+    let _code = proc.wait(child, 3000) catch
         proc.kill(child)
         let _reaped = proc.wait(child, 1000) catch -1
         -1
@@ -402,7 +402,7 @@ word remote-main(run: (String, (String) -> Unit) -> Ended) -> Result<Unit, Error
     if not _valid-id(id)
         return err(error.new("remote", "invalid task id"))
     let folder = basics.app(_home() try, "remote")
-    file.make-folder-private(folder, true) try
+    file.make-folder-private(folder, parents: true) try
     let copy = file.join(folder, id + ".md")
     file.write-private(task-text, copy) try
     let on-write = _emit-state(copy, _)

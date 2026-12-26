@@ -1,5 +1,4 @@
 use picking
-use sources
 use test-support
 use usage
 

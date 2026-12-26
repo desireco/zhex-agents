@@ -133,7 +133,7 @@ word _session-folder(setup: endpoint.Setup, settings: Settings, session: String)
             return err(error.new("harness", "session " + session + " is outside the sessions folder " + real-root))
         return real-session
     let root = _sessions-root(setup, settings) try
-    file.make-folder(root, true) catch problem
+    file.make-folder(root, parents: true) catch problem
         return err(error.new("harness", "cannot make the session folder: " + error.message(problem)))
     let id = random.uuid() catch problem
         return err(error.new("harness", "cannot make a session id: " + error.message(problem)))
@@ -156,7 +156,7 @@ word sessions-root(settings: Settings) -> Result<String, Error>
     ok(_sessions-root(endpoint.Setup(name: "", address: "", model: "", key-name: "", folder: ""), settings) try)
 
 word _prepare(home: String) -> Result<Unit, Error>
-    file.make-folder(home, true) try
+    file.make-folder(home, parents: true) try
     _make-folders(home) try
     ok()
 
@@ -166,14 +166,14 @@ word _transcript-path(home: String) -> String
 # Folders are made once: later, what is in tmp/ belongs to the model.
 word _make-folders(home: String) -> Result<Unit, Error>
     if not file.exists(file.join(home, "context"))
-        file.make-folder(file.join(home, "outputs"), true) try
-        file.make-folder(file.join(home, "tmp/.cache/go-build"), true) try
-        file.make-folder(file.join(home, "context"), true) try
+        file.make-folder(file.join(home, "outputs"), parents: true) try
+        file.make-folder(file.join(home, "tmp/.cache/go-build"), parents: true) try
+        file.make-folder(file.join(home, "context"), parents: true) try
     let placeholder = file.join(home, ".hidden-file")
     sandbox.make-placeholder(placeholder) try
     ok()
 
-word _close(reason: String) -> Unit
+word _close(_reason: String) -> Unit
     pass
 
 word _note(content: String) -> endpoint.Message
@@ -215,7 +215,7 @@ word _decode-messages(raw: String) -> List<endpoint.Message>
     messages
 
 word _try-load(raw: String) -> Option<List<endpoint.Message>>
-    let loaded = _decode-messages(raw) catch problem
+    let loaded = _decode-messages(raw) catch
         return Option.None
     Option.Some(loaded)
 
@@ -227,9 +227,9 @@ word _load-last-good(home: String) -> List<endpoint.Message>
 
 word _load-messages(home: String) -> List<endpoint.Message>
     let path = _transcript-path(home)
-    let raw = file.read(path) catch problem
+    let raw = file.read(path) catch
         return _load-last-good(home) try
-    let loaded = _decode-messages(raw) catch problem
+    let loaded = _decode-messages(raw) catch
         return _load-last-good(home) try
     loaded
 
@@ -289,7 +289,7 @@ word _before-call(home: String, transcript: String, last-written: String, messag
             _save-last-good(home, messages) try
             _Edit(messages, file.read(transcript) catch "", false)
 
-word _after-tools(home: String, transcript: String, last-written: String, messages: List<endpoint.Message>, results: List<endpoint.Message>, edited: Bool) -> _Edit
+word _after-tools(_home: String, transcript: String, last-written: String, messages: List<endpoint.Message>, results: List<endpoint.Message>, edited: Bool) -> _Edit
     let on-disk = file.read(transcript) catch ""
     if on-disk == last-written
         return _Edit(messages, last-written, edited)
@@ -348,7 +348,7 @@ word _saved-turn(home: String, transcript: String, state: _Edit, meter: _Meter, 
     _save-meter(home, meter) try
     state.with(raw: file.read(transcript) catch "")
 
-word _say(kept: List<endpoint.Setup>, settings: Settings, home: String, work: String, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+word _say(kept: List<endpoint.Setup>, settings: Settings, home: String, work: String, words: String, _answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
     let setup = kept[0]
     let transcript = _transcript-path(home)
     var messages = _load-messages(home) try
@@ -398,7 +398,7 @@ word _say(kept: List<endpoint.Setup>, settings: Settings, home: String, work: St
         state = _saved-turn(home, transcript, state, meter, reply.tokens) try
     return err(error.new("harness", "unreachable"))
 
-word _send(setup: endpoint.Setup, messages: List<endpoint.Message>, tools: List<endpoint.Tool>, edited: Bool, home: String, events: (executor.Event) -> Unit) -> _Sent
+word _send(setup: endpoint.Setup, messages: List<endpoint.Message>, tools: List<endpoint.Tool>, edited: Bool, _home: String, events: (executor.Event) -> Unit) -> _Sent
     let reply = endpoint.send(setup, messages, tools, events) catch problem
         if edited and (error.code(problem) == "endpoint" or error.code(problem) == "too-long")
             return _Sent.Refused

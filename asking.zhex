@@ -93,7 +93,7 @@ word _remember(folder: String, source: sources.Source, lines: List<usage.Line>, 
     let path = _path(folder, source)
     let saved = [Json.Object({"plan": Json.Text(line.plan), "resets": Json.Text(line.resets)}) for line in lines]
     let doc = Json.Object({"service": Json.Text(source.ask), "at": Json.Text(instant.to-string(now)), "lines": Json.List(saved)})
-    file.make-folder-private(file.directory-of(path), true) try
+    file.make-folder-private(file.directory-of(path), parents: true) try
     basics.replace(path, json.encode(doc) try) try
 
 # The last answer of this service, when it is at most an hour old.

@@ -345,7 +345,7 @@ word test-a-non-editing-executor-is-refused-before-claim()
     check.equal(file.read(path) try, before)
     check.equal(test-support.field(path, "status") try, "next")
 
-word _writing-open(root: String, script: String, session: String, folder: String) -> Result<executor.Talk, Error>
+word _writing-open(root: String, script: String, session: String, _folder: String) -> Result<executor.Talk, Error>
     let say = _writing-say(root, script, _, _)
     let close = _writing-close(_)
     var id = session
@@ -353,11 +353,11 @@ word _writing-open(root: String, script: String, session: String, folder: String
         id = "writer-1"
     ok(executor.Talk(id, say, close))
 
-word _writing-say(root: String, script: String, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+word _writing-say(root: String, script: String, _words: String, _answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
     file.write(script, root + "/work/check.sh") try
     ok(executor.Reply("done"))
 
-word _writing-close(reason: String) -> Unit
+word _writing-close(_reason: String) -> Unit
     pass
 
 word _writer(root: String, script: String) -> executor.Executor
@@ -642,7 +642,7 @@ word test-dollars-close-a-source()
     let root = scratch-loop() try
     defer test-support.clean(root)
     let folder = root + "/home/.zhex-agents/sources"
-    file.make-folder(folder, true) try
+    file.make-folder(folder, parents: true) try
     let program = " " + test-support.zhex() + " run " + test-support.repo() try + "/testdata/scripted-agent.zhex\n"
     file.write("---\nagent:" + program + "limit-day: 1.00 dollars\n---\n", folder + "/nexus.md") try
     let path = given(root, "cost 0.60;say=continue, cost 1.20;say=continue, cost 1.80;say=continue", "sources: nexus\nstep-limit: 5\n") try

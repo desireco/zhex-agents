@@ -116,7 +116,7 @@ word _fake(root: String) -> Unit
     _exec(root + "/fake", body)
 
 word _setup(root: String, nodes: List<Json>, open: String = "5", extra: String = "") -> Unit
-    file.make-folder(root + "/repo", true) try
+    file.make-folder(root + "/repo", parents: true) try
     _write-board(root, nodes) try
     _fake(root)
     let config = "---\nrepository: " + root + "/repo\nbase: main\nworktrees: " + root + "/trees\nbuilder: codex\nreviewer: me\nboard: owner/8\ntickets: owner/repo\nboard-label: ready\nboard-open: " + open + "\n" + extra + "---\nKeep this.\n## Done when\n- true\n"
@@ -173,7 +173,7 @@ word _flow-fake(root: String) -> Unit
 
 word _flow-add(root: String, number: String, column: String = "opt-ready") -> Unit
     let folder = root + "/gh-state/cards/card-" + number
-    file.make-folder(folder, true) try
+    file.make-folder(folder, parents: true) try
     file.write(number, folder + "/number") try
     file.write("Fix " + number, folder + "/title") try
     file.write(column, folder + "/column") try
@@ -287,7 +287,7 @@ word test-board-rules()
         _node("23", "Ready", "owner", "OPEN", ["ready"], "OWNER", "", "owner/repo", true)
     ]
     _setup(root, nodes, "5") try
-    file.make-folder(root + "/home", true) try
+    file.make-folder(root + "/home", parents: true) try
     file.write("{\"version\":2,\"items\":[{\"id\":1,\"words\":\"17\",\"status\":\"next\",\"result\":\"\"}],\"notes\":{},\"session\":\"\",\"told\":\"\",\"more\":{},\"taken\":[]}", root + "/home/state.json") try
     mail.send(root + "/home", mail.Letter(words: "18")) try
     let out = _call(root, ["board"]) try
@@ -386,7 +386,7 @@ word test-repository()
 word test-no-board()
     let root = test-support.scratch() try
     defer test-support.clean(root)
-    file.make-folder(root + "/repo", true) try
+    file.make-folder(root + "/repo", parents: true) try
     _fake(root)
     let config = "---\nrepository: " + root + "/repo\nbase: main\nworktrees: " + root + "/trees\nbuilder: codex\nreviewer: me\nboard-label: ready\nboard-from: Todo\nboard-working: Doing\nboard-done: Finished\nboard-open: 0\ntickets: not a repo\n---\nKeep this.\n## Done when\n- true\n"
     file.write(config, root + "/project.md") try
@@ -399,7 +399,7 @@ word test-damaged-state()
     let root = test-support.scratch() try
     defer test-support.clean(root)
     _setup(root, [_node("11")]) try
-    file.make-folder(root + "/home", true) try
+    file.make-folder(root + "/home", parents: true) try
     let path = root + "/home/state.json"
     let empty = "\"notes\":{},\"session\":\"\",\"told\":\"\",\"more\":{},\"taken\":[]"
     let damaged = [
@@ -519,7 +519,7 @@ word test-guide-length()
     defer test-support.clean(root)
     let home = root + "/home"
     let projects = home + "/.zhex-agents/projects"
-    file.make-folder(projects + "/demo", true) try
+    file.make-folder(projects + "/demo", parents: true) try
     file.write(_sample(), projects + "/demo.md") try
     let vars = {"HOME": home, "ZHEX_USAGE_DIR": root + "/usage"}
     for part in ["", "config", "serve", "json", "files"]
@@ -681,7 +681,7 @@ word test-run-unnamed-board-card()
     _flow-setup(root) try
     _flow-add(root, "11") try
     let projects = root + "/home/.zhex-agents/projects"
-    file.make-folder(projects + "/demo", true) try
+    file.make-folder(projects + "/demo", parents: true) try
     file.write(file.read(root + "/project.md") try, projects + "/demo.md") try
     let vars = {"HOME": root + "/home", "ZHEX_GH": root + "/fake"}
     let ran = process.run([test-support.zhex(), "run", test-support.repo() try + "/ticket.zhex", "run"], process.ProcessOptions(workdir: root, env: vars, timeout-ms: 30000)) try
@@ -703,7 +703,7 @@ word test-run-unnamed-no-board()
     let raw = text.replace(file.read(path) try, "board: owner/8\n", "")
     file.write(raw, path) try
     let projects = root + "/home/.zhex-agents/projects"
-    file.make-folder(projects + "/demo", true) try
+    file.make-folder(projects + "/demo", parents: true) try
     file.write(raw, projects + "/demo.md") try
     let vars = {"HOME": root + "/home", "ZHEX_GH": root + "/fake"}
     let ran = process.run([test-support.zhex(), "run", test-support.repo() try + "/ticket.zhex", "run"], process.ProcessOptions(workdir: root, env: vars, timeout-ms: 30000)) try
@@ -771,7 +771,7 @@ word test-run-tell-during-read()
     let child = proc.spawn(list.append(_command(root) try, "run"), root, true, _env(root), "inherit") try
     defer proc.kill(child)
     var started = false
-    for i in range(0, 3000)
+    for _i in range(0, 3000)
         if file.exists(root + "/gh-state/read-started")
             started = true
             break
@@ -800,7 +800,7 @@ word test-run-two-at-once()
     defer proc.kill(first)
     let second = proc.spawn(list.append(_command(root) try, "run"), root, true, _env(root), "inherit") try
     defer proc.kill(second)
-    for i in range(0, 3000)
+    for _i in range(0, 3000)
         if file.exists(root + "/gh-state/read-started")
             break
         duration.sleep(duration.from-milliseconds(10)) try
@@ -821,7 +821,7 @@ word test-run-orphan-board-file()
     _flow-add(root, "11") try
     _call(root, ["tell", "12"]) try
     let ticket = root + "/home/tickets/1"
-    file.make-folder(ticket, true) try
+    file.make-folder(ticket, parents: true) try
     file.write("{\"id\":\"card-11\",\"column\":\"Ready\"}", ticket + "/board.json") try
     let ran = _run(root, ["run"]) try
     check.equal(ran.exit-code, 0, ran.stderr)
@@ -998,7 +998,7 @@ word test-board-comment-orphan()
     _flow-add(root, "11") try
     _call(root, ["tell", "12"]) try
     let ticket = root + "/home/tickets/1"
-    file.make-folder(ticket, true) try
+    file.make-folder(ticket, parents: true) try
     let orphan = "{\"id\":\"card-11\",\"column\":\"Ready\"}"
     file.write(orphan, ticket + "/board.json") try
     let ran = _run(root, ["run"]) try
@@ -1014,7 +1014,7 @@ word test-board-comment-long-comments()
     _flow-setup(root) try
     _flow-add(root, "11") try
     let folder = root + "/gh-state/comments"
-    file.make-folder(folder, true) try
+    file.make-folder(folder, parents: true) try
     file.write(text.repeat("x", 4_200_000), folder + "/0001") try
     let ran = _run(root, ["run"]) try
     check.equal(ran.exit-code, 0, ran.stderr)

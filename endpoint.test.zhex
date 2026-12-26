@@ -11,7 +11,7 @@ type _Failure = record
     code: String
     message: String
 
-word no(question: executor.Question) -> String
+word no(_question: executor.Question) -> String
     ""
 
 word setup(address: String, root: String, model: String = "test-model", key-name: String = "", timeout-ms: Int = 2000, max-tokens: Int = 64, retries: Int = 0, retry-ms: Int = 1, name: String = "test-endpoint", run-tokens: Int = 200_000, thinking: String = "") -> endpoint.Setup
@@ -62,10 +62,10 @@ word has-field(doc: Json, name: String) -> Bool
         case Option.None
             false
 
-word _never-say(words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+word _never-say(_words: String, _answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
     ok(executor.Reply(""))
 
-word _never-close(reason: String) -> Unit
+word _never-close(_reason: String) -> Unit
     pass
 
 word fail-open(config: endpoint.Setup, session: String) -> _Failure

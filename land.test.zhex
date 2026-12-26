@@ -256,7 +256,7 @@ word test-base-moves-during-checks()
     let root = test-support.scratch() try
     defer test-support.clean(root)
     _setup(root) try
-    let head = _approved(root) try
+    _approved(root) try
     let other = _other(root) try
     _exec(root + "/check", "#!/bin/sh\necho x >> " + root + "/runs\nif [ ! -f " + root + "/moved ]; then\n  touch " + root + "/moved\n  printf 'moved\\n' >> " + other + "/source\n  git -C " + other + " -c core.hooksPath=/dev/null commit -qam moved\n  git -C " + other + " push -q origin main\nfi\ntest -f source\n")
     let path = root + "/project.md"
@@ -419,7 +419,7 @@ word test-base-moves-at-push()
     let _head = _approved(root) try
     let other = _other(root) try
     let git-bin = test-support.sh(["sh", "-c", "command -v git"]) try
-    file.make-folder(root + "/bin", true) try
+    file.make-folder(root + "/bin", parents: true) try
     _exec(root + "/bin/git", "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = push ] && [ ! -f " + root + "/moved-at-push ]; then\n    touch " + root + "/moved-at-push\n    printf 'moved\\n' >> " + other + "/source\n    " + git-bin + " -C " + other + " -c core.hooksPath=/dev/null commit -qam moved\n    " + git-bin + " -C " + other + " push -q origin main\n  fi\ndone\nexec " + git-bin + " \"$@\"\n")
     let child = proc.spawn(list.append-all(_command(root) try, ["land", "12"]), root, true, _path-env(root), "inherit") try
     let ran = proc.wait(child) try
@@ -463,7 +463,6 @@ word test-builder-mends-red-check()
     let _head = _approved(root) try
     _move-base(root, "remote change\n") try
     let base = _remote-head(root) try
-    let tree = root + "/trees/ticket-12"
     let ran = _try(root, ["land", "12"]) try
     check.not-equal(ran.exit-code, 0)
     let said = ran.stdout + ran.stderr
@@ -666,12 +665,12 @@ word test-killed-between-rebase-and-save()
     let _head = _approved(root) try
     _move-base(root, "remote change\n") try
     let git-bin = test-support.sh(["sh", "-c", "command -v git"]) try
-    file.make-folder(root + "/bin", true) try
+    file.make-folder(root + "/bin", parents: true) try
     _exec(root + "/bin/git", "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = rebase ]; then\n    " + git-bin + " \"$@\"\n    code=$?\n    touch " + root + "/rebased\n    sleep 0.5\n    exit $code\n  fi\ndone\nexec " + git-bin + " \"$@\"\n")
     let child = proc.spawn(list.append-all(_command(root) try, ["land", "12"]), root, true, _path-env(root), "inherit") try
     defer proc.kill(child)
     var reached = false
-    for i in range(0, 800)
+    for _i in range(0, 800)
         if file.exists(root + "/rebased")
             reached = true
             proc.kill(child)
@@ -696,12 +695,12 @@ word test-killed-during-conflict-rebase()
     let head = _approved(root) try
     _move-base(root, "remote change\n") try
     let git-bin = test-support.sh(["sh", "-c", "command -v git"]) try
-    file.make-folder(root + "/bin", true) try
+    file.make-folder(root + "/bin", parents: true) try
     _exec(root + "/bin/git", "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = rebase ]; then\n    " + git-bin + " \"$@\"\n    code=$?\n    touch " + root + "/rebased\n    sleep 0.5\n    exit $code\n  fi\ndone\nexec " + git-bin + " \"$@\"\n")
     let child = proc.spawn(list.append-all(_command(root) try, ["land", "12"]), root, true, _path-env(root), "inherit") try
     defer proc.kill(child)
     var reached = false
-    for i in range(0, 800)
+    for _i in range(0, 800)
         if file.exists(root + "/rebased")
             reached = true
             proc.kill(child)
@@ -858,7 +857,7 @@ word test-damaged-land()
 word _kill-at(root: String, phase: String) -> Unit
     let child = proc.spawn(list.append-all(_command(root) try, ["land", "12"]), root, true, _path-env(root), "inherit") try
     defer proc.kill(child)
-    for i in range(0, 800)
+    for _i in range(0, 800)
         let raw = file.read(root + "/home/tickets/1/land.json") catch ""
         if raw != ""
             let doc = json.parse(raw) catch (Json.Null)
@@ -884,12 +883,12 @@ word test-stopped-after-each-step()
         defer test-support.clean(root)
         _setup(root) try
         let head = _approved(root) try
-        let other = _other(root) try
+        _other(root) try
         _exec(root + "/check", "#!/bin/sh\necho x >> " + root + "/runs\nsleep 0.2\ntest -f source\n")
         let path = root + "/project.md"
         file.write(file.read(path) try + "\n## Before landing\n- sh " + root + "/check\n", path) try
         let git-bin = test-support.sh(["sh", "-c", "command -v git"]) try
-        file.make-folder(root + "/bin", true) try
+        file.make-folder(root + "/bin", parents: true) try
         _exec(root + "/bin/git", "#!/bin/sh\nfor a in \"$@\"; do\n  case $a in fetch|push) sleep 0.2;; esac\ndone\nexec " + git-bin + " \"$@\"\n")
         _kill-at(root, phase) try
         let out = _call(root, ["land", "12"]) try
@@ -909,12 +908,12 @@ word test-stop-after-push()
     _setup(root) try
     let head = _approved(root) try
     let git-bin = test-support.sh(["sh", "-c", "command -v git"]) try
-    file.make-folder(root + "/bin", true) try
+    file.make-folder(root + "/bin", parents: true) try
     _exec(root + "/bin/git", "#!/bin/sh\nfor a in \"$@\"; do\n  if [ \"$a\" = push ]; then\n    " + git-bin + " \"$@\"\n    code=$?\n    sleep 0.5\n    exit $code\n  fi\ndone\nexec " + git-bin + " \"$@\"\n")
     let child = proc.spawn(list.append-all(_command(root) try, ["land", "12"]), root, true, _path-env(root), "inherit") try
     defer proc.kill(child)
     var pushed = false
-    for i in range(0, 800)
+    for _i in range(0, 800)
         let now = _remote-head(root) catch ""
         if now == head
             pushed = true

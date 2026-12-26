@@ -49,7 +49,7 @@ word _show(notes: Map<String, String>, budget: Int) -> String
     if list.length(names) == 0
         return "Notes: none."
     var size = 0
-    for name, value in notes
+    for _name, value in notes
         size = size + text.length(value)
         if size > budget
             return "Notes by name. Reply with recall <name> for the text.\n" + text.join(names, "\n")

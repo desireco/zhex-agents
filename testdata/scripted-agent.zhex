@@ -2,7 +2,6 @@
 # account.
 
 use std/acp
-use std/process
 
 const _default-model = "openai/gpt-6.2-astra"
 const _default-thinking = "medium"
@@ -64,7 +63,7 @@ word _options(conn: acp.Conn) -> List<Json>
     let mode-option = acp.config-option("permissions", "Mode", "mode", _mode(conn), _values(["auto", "careful"]))
     [model-option, thinking-option, mode-option]
 
-word on-new(conn: acp.Conn, params: Json) -> acp.Reply
+word on-new(conn: acp.Conn, _params: Json) -> acp.Reply
     map.put(conn.state, "model", Json.Text(_default-model))
     map.put(conn.state, "thinking", Json.Text(_default-thinking))
     acp.Reply.Ok(acp.new-session-result-with-options("scripted-1", _options(conn)))
@@ -94,7 +93,7 @@ word on-set-config-option(turn: acp.Turn, params: Json) -> acp.Reply
         acp.Reply.Failure(-32602, "no such config option")
 
 # Resuming replays old text, as real agents do. It must not reach the reply.
-word on-load(turn: acp.Turn, params: Json) -> acp.Reply
+word on-load(turn: acp.Turn, _params: Json) -> acp.Reply
     if turn.session-id != "scripted-1"
         return acp.Reply.Failure(acp.resource-not-found, "no such session")
     say(turn, "old text")
@@ -218,7 +217,7 @@ word _usage-order(turn: acp.Turn, tokens: List<String>, fallback: String) -> Uni
 # leaves the file out.
 word _linger(turn: acp.Turn) -> Unit
     _usage-order(turn, ["cost=0.75"], "done")
-    for n in range(0, 24)
+    for _n in range(0, 24)
         say(turn, "still going ")
         if ask(turn) == "cancelled"
             return
@@ -264,7 +263,7 @@ word on-prompt(turn: acp.Turn, params: Json) -> acp.Reply
     elif order == "mode"
         say(turn, _mode(turn.conn))
     elif order == "chatter"
-        for n in range(0, 40)
+        for _n in range(0, 40)
             say(turn, "still going ")
             duration.sleep(duration.from-milliseconds(50)) catch problem
                 console.err(error.message(problem))
@@ -272,7 +271,7 @@ word on-prompt(turn: acp.Turn, params: Json) -> acp.Reply
         _linger(turn)
     elif order == "silent"
         while true
-            let line = read-line("") catch
+            read-line("") catch
                 console.exit(0)
     elif order == "long"
         say(turn, text.repeat("a", 30_000) + "\ndone")
@@ -399,7 +398,7 @@ word _ticket(turn: acp.Turn, path: String, words: String) -> String
     if order == "chatter" or order == "edit-chatter"
         if order == "edit-chatter"
             file.write(text.repeat("x", n + 1), "timed") try
-        for step in range(0, 40)
+        for _step in range(0, 40)
             say(turn, "still going ")
             duration.sleep(duration.from-milliseconds(50)) catch problem
                 console.err(error.message(problem))

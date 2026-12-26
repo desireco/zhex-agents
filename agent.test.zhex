@@ -20,10 +20,10 @@ word _mark(name: String, state: agent.State) -> Result<agent.State, Error>
 word _note(state: agent.State, words: String) -> Result<agent.State, Error>
     ok(_mark(words, state) try)
 
-word _block(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+word _block(context: agent.Context, state: agent.State, _item: agent.Item) -> Result<agent.Step, Error>
     ok(agent.Step(state, context.instructions, "blocked"))
 
-word _record(seen: List<String>, state: agent.State, item: agent.Item, problem: Error) -> Unit
+word _record(seen: List<String>, _state: agent.State, item: agent.Item, problem: Error) -> Unit
     list.append(seen, item.words + error.message(problem))
 
 word _who() -> executor.Executor
@@ -187,7 +187,7 @@ word test-interrupted()
     _call(root, ["tell", "second"]) try
     let child = proc.spawn(list.append(_example(root), "run"), ".", true, {"CLERK_SCRIPT": "saved\nwait"}, "inherit") try
     defer proc.kill(child)
-    for i in range(0, 200)
+    for _i in range(0, 200)
         if file.exists(root + "/waiting")
             break
         duration.sleep(duration.from-milliseconds(10)) try
@@ -219,10 +219,10 @@ word _ask(words: String, answer: (executor.Question) -> String) -> Result<execut
     let fallback = answer(executor.Question(words, ["yes"], ["allow_once"]))
     ok(executor.Reply(picked + "/" + fallback))
 
-word _closed(log: List<String>, reason: String) -> Unit
+word _closed(log: List<String>, _reason: String) -> Unit
     list.append(log, "closed")
 
-word _open(log: List<String>, session: String, folder: String) -> Result<executor.Talk, Error>
+word _open(log: List<String>, _session: String, _folder: String) -> Result<executor.Talk, Error>
     let say = _ask(_, _)
     let close = _closed(log, _)
     ok(executor.Talk("test", say, close))
@@ -250,7 +250,7 @@ word test-instructions()
     check.true(text.starts-with(heard[0], "Be brief.\n\n"))
     check.equal(heard[1], "second")
 
-word _abandon(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+word _abandon(_context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
     map.put(state.notes, "draft", item.words)
     list.append(state.items, agent.Item(2, "extra"))
     return err(error.new("abandoned", "unfinished"))
@@ -285,7 +285,7 @@ word test-bad-skill-names-its-skill-file()
     let root = _scratch() try
     defer _clean(root)
     let path = root + "/bad/SKILL.md"
-    file.make-folder(root + "/bad", true) try
+    file.make-folder(root + "/bad", parents: true) try
     file.write("---\nname: bad\ndescription: broken\n---\n", path) try
     var message = ""
     skills.read(root, "bad") catch problem
@@ -335,7 +335,7 @@ word test-skill()
     let root = _scratch() try
     defer _clean(root)
     let folder = root + "/skills"
-    file.make-folder(folder + "/file-it", true) try
+    file.make-folder(folder + "/file-it", parents: true) try
     file.make-folder(folder + "/bad") try
     file.write("---\nname: file-it\ndescription: File receipts\n---\nUse drawer seven.", folder + "/file-it/SKILL.md") try
     file.write("---\nname: wrong\ndescription: Never show\n---\nsecret", folder + "/bad/SKILL.md") try

@@ -2,12 +2,11 @@ use agent
 use basics
 use choose
 use saved
-use std/process
 
 use test-support
 
 word _tell(home: String, words: String) -> Unit
-    file.make-folder(home, true) try
+    file.make-folder(home, parents: true) try
     let now = saved.state(home) try
     list.append(now.items, agent.Item(list.length(now.items) + 1, words))
     saved.save-state(home, now) try
@@ -46,7 +45,7 @@ word test-add-and-names()
 
 word _two(root: String) -> Unit
     let projects = root + "/projects"
-    file.make-folder(projects, true) try
+    file.make-folder(projects, parents: true) try
     file.write(_project(root + "/a/repo", root + "/a/trees"), projects + "/alpha.md") try
     file.write(_project(root + "/b/repo", root + "/b/trees"), projects + "/beta.md") try
 
@@ -61,16 +60,16 @@ word test-pick-rules()
     check.equal(choose.pick-ticket-at(projects, "show", "11", root) try, "alpha")
     check.equal(choose.pick-ticket-at(projects, "show", "12", root) try, "beta")
     # The folder holds one project even when no ticket names one.
-    file.make-folder(root + "/b/trees/ticket-1", true) try
+    file.make-folder(root + "/b/trees/ticket-1", parents: true) try
     check.equal(choose.pick-ticket-at(projects, "tell", "99", root + "/b/trees/ticket-1") try, "beta")
     # Two projects with the ticket: the present folder chooses.
     _tell(projects + "/alpha", "99") try
     _tell(projects + "/beta", "99") try
-    file.make-folder(root + "/a/repo/sub", true) try
+    file.make-folder(root + "/a/repo/sub", parents: true) try
     check.equal(choose.pick-ticket-at(projects, "show", "99", root + "/a/repo/sub") try, "alpha")
     # The only project there is, even without a ticket or a folder.
     let one = root + "/one"
-    file.make-folder(one, true) try
+    file.make-folder(one, parents: true) try
     file.write(_project("/x/repo", "/x/trees"), one + "/only.md") try
     check.equal(choose.pick-ticket-at(one, "tell", "77", root) try, "only")
 
@@ -104,5 +103,5 @@ word test-pick-one-folder()
     defer test-support.clean(root)
     _two(root) try
     let projects = root + "/projects"
-    file.make-folder(root + "/a/trees/ticket-3", true) try
+    file.make-folder(root + "/a/trees/ticket-3", parents: true) try
     check.equal(choose.pick-one-at(projects, "clean", root + "/a/trees/ticket-3") try, "alpha")

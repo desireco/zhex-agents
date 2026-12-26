@@ -65,7 +65,7 @@ word remark(repository: String, base: String, head: String, files: String, comma
     let untried: List<String> = []
     if list.length(tests) > 0
         let folder = root + "/files"
-        file.make-folder-private(root, true) try
+        file.make-folder-private(root, parents: true) try
         git.copy(repository, base, folder) try
         # Git puts a file in the place of a link, and never writes through one.
         _git(repository, list.append-all(["--work-tree=" + folder, "checkout", head, "--"], tests), root + "/index") try

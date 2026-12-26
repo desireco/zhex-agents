@@ -19,7 +19,7 @@ word add-worktree(root: String, name: String) -> Unit
 
 word make-remote-home(root: String) -> String
     let home = root + "/remote"
-    file.make-folder(home, true) try
+    file.make-folder(home, parents: true) try
     home
 
 word compile-runner(root: String) -> String
@@ -86,7 +86,7 @@ word write-standin(root: String, remote-home: String) -> String
     file.set-mode(path, 0o755) try
     path
 
-word task-text(root: String, agent: String, workdir: String, more: String, script: String, ends: String) -> String
+word task-text(_root: String, agent: String, workdir: String, more: String, script: String, ends: String) -> String
     "---\ntitle: Try\nstatus: next\nmachine: sidian\nagent: " + agent + "\nworkdir: " + workdir + "\n" + more + "---\n\nscript: " + script + "\n" + ends
 
 word write-task(path: String, root: String, script: String, more: String = "", ends: String = "\n## Done when\n\n- true\n") -> String
@@ -141,7 +141,7 @@ word kill-int(pid: String) -> Unit
 
 word fake-runner(remote-home: String, body: String) -> Unit
     let folder = remote-home + "/.zhex-agents/bin"
-    file.make-folder(folder, true) try
+    file.make-folder(folder, parents: true) try
     let path = folder + "/runner"
     file.write("#!/bin/sh\nprintf '%s\\n' '" + body + "'\n", path) try
     file.set-mode(path, 0o755) try

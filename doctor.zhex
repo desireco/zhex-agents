@@ -90,11 +90,11 @@ word _program(argv: List<String>) -> String
 word _executable(path: String) -> Bool
     if not file.exists(path)
         return false
-    let regular = process.run(["test", "-f", path], process.ProcessOptions(timeout-ms: 5000)) catch problem
+    let regular = process.run(["test", "-f", path], process.ProcessOptions(timeout-ms: 5000)) catch
         return false
     if regular.exit-code != 0
         return false
-    let executable = process.run(["test", "-x", path], process.ProcessOptions(timeout-ms: 5000)) catch problem
+    let executable = process.run(["test", "-x", path], process.ProcessOptions(timeout-ms: 5000)) catch
         return false
     executable.exit-code == 0
 

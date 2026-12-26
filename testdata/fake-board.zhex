@@ -1,8 +1,6 @@
 # A fake gh for the board run tests: it keeps each card's column in a file, so
 # a move is seen by the next read. The test wrapper names the state folder.
 
-use std/process
-
 word _args() -> List<String>
     let out: List<String> = []
     var i = 0
@@ -33,7 +31,7 @@ word _column(option: String) -> String
         return "Done"
     option
 
-word _read(state: String, args: List<String>) -> Unit
+word _read(state: String, _args: List<String>) -> Unit
     let count-path = state + "/reads"
     let count = (text.to-int(text.trim(file.read(count-path) catch "0")) catch 0) + 1
     file.write(int.to-string(count), count-path) try
@@ -163,7 +161,7 @@ word main()
                 body = args[i + 1]
             i = i + 1
         let folder = state + "/comments"
-        file.make-folder(folder, true) try
+        file.make-folder(folder, parents: true) try
         let count = list.length(file.list(folder) catch [])
         let name = text.pad-left(int.to-string(count + 1), 4, "0")
         file.write(body, folder + "/" + name) try

@@ -75,7 +75,7 @@ word test-invalid()
         return
     check.fail("builder-timeout: 0")
     for missing in ["repository: /repo", "base: main", "worktrees: /trees", "builder: codex", "reviewer: opencode", "- true"]
-        project.parse(text.replace(_sample, missing, "")) catch problem
+        project.parse(text.replace(_sample, missing, "")) catch
             continue
         check.fail(missing)
 

@@ -95,7 +95,7 @@ word test-two-deep()
     check.equal((executor.say(talk, "again", no) try).words, "filed")
     check.equal(list.length(file.list(root + "/inner/sessions") try), 1)
 
-word _cancel(client: acp.Client, id: String, request: acp.PermissionRequest) -> acp.PermissionOutcome
+word _cancel(client: acp.Client, id: String, _request: acp.PermissionRequest) -> acp.PermissionOutcome
     acp.cancel(client, id) catch problem
         console.err(error.message(problem))
     acp.PermissionOutcome.Cancelled
@@ -182,7 +182,7 @@ word _observe(root: String, seen: List<String>, update: acp.SessionUpdate) -> Un
         let content = json.object(update.update, "content") catch (Json.Null)
         list.append(seen, json.text(content, "text") catch "")
 
-word _allow(request: acp.PermissionRequest) -> acp.PermissionOutcome
+word _allow(_request: acp.PermissionRequest) -> acp.PermissionOutcome
     acp.PermissionOutcome.Selected("yes")
 
 ## Report both saved steps, then answer with the first item's result.
@@ -404,7 +404,7 @@ word test-served-busy()
 
 word _note-event(seen: List<String>, event: executor.Event) -> Unit
     match event
-        case executor.Event.Usage(context, tokens, cost, elapsed-ms)
+        case executor.Event.Usage(_context, _tokens, cost, _elapsed-ms)
             list.append(seen, "cost:" + cost)
         case executor.Event.Plan(plan, share, resets)
             list.append(seen, "plan:" + plan + ":" + share + ":" + resets)
@@ -499,7 +499,7 @@ word test-usage-without-cost-stays-unreported()
 
 word _stop-at-eighty(event: executor.Event) -> String
     match event
-        case executor.Event.Plan(plan, share, resets)
+        case executor.Event.Plan(_plan, share, _resets)
             if share >= 80
                 "plan limit 80%"
             else

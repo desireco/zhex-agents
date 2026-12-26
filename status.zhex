@@ -62,7 +62,7 @@ word _read-job(home: String, id: Int) -> Option<_Job>
     if not file.exists(path)
         return Option.None
     let raw = file.read(path) catch ""
-    let parts = frontmatter.split(raw) catch problem
+    let parts = frontmatter.split(raw) catch
         return Option.None
     Option.Some(_Job(_field(parts.fields, "status", ""), _field(parts.fields, "checks", ""), _field(parts.fields, "cost", ""), _field(parts.fields, "source", "")))
 
@@ -149,12 +149,12 @@ word _doing(phase: String, job: _Job) -> String
 word _stat(path: String) -> (secs: Int, order: Int)
     if not file.exists(path)
         return (secs: 0, order: 0)
-    let one = process.run(["stat", "-c", "%Y", "--", path]) catch problem
+    let one = process.run(["stat", "-c", "%Y", "--", path]) catch
         return (secs: 0, order: 0)
     if one.exit-code != 0 or one.truncated
         return (secs: 0, order: 0)
     let secs = text.to-int(text.trim(one.stdout)) catch 0
-    let two = process.run(["date", "-r", path, "+%s%N"]) catch problem
+    let two = process.run(["date", "-r", path, "+%s%N"]) catch
         return (secs: secs, order: secs * 1_000_000_000)
     if two.exit-code != 0 or two.truncated
         return (secs: secs, order: secs * 1_000_000_000)
@@ -162,7 +162,7 @@ word _stat(path: String) -> (secs: Int, order: Int)
     (secs: secs, order: order)
 
 word _now-secs() -> Int
-    let ran = process.run(["date", "+%s"]) catch problem
+    let ran = process.run(["date", "+%s"]) catch
         return 0
     if ran.exit-code != 0 or ran.truncated
         return 0
@@ -171,7 +171,7 @@ word _now-secs() -> Int
 word _since-ms(raw: String) -> Int
     if raw == ""
         return -1
-    let when = instant.parse(raw) catch problem
+    let when = instant.parse(raw) catch
         return -1
     let ms = duration.to-milliseconds(duration.between(when, instant.now()))
     if ms < 0
@@ -221,7 +221,7 @@ word _cost(home: String, id: Int) -> String
     var have = false
     for path in _job-files(home, id)
         let raw = file.read(path) catch ""
-        let parts = frontmatter.split(raw) catch problem
+        let parts = frontmatter.split(raw) catch
             continue
         let cost = _field(parts.fields, "cost", "")
         if cost != "" and cost != "not reported"
@@ -441,5 +441,5 @@ word json-document(rows: List<Row>, projects: List<Place> = []) -> String
         "tickets": Json.List(tickets),
         "projects": Json.List([Json.Object({"name": Json.Text(one.name), "repository": Json.Text(one.repository), "base": Json.Text(one.base)}) for one in projects])
     })
-    json.encode(doc) catch problem
+    json.encode(doc) catch
         "{\"version\":1,\"tickets\":[]}"

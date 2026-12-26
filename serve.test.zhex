@@ -3,9 +3,7 @@
 # scripted executor. They need mktemp, and Zhex on the PATH or named by the
 # ZHEX environment variable.
 
-use executor
 use std/acp
-use std/process
 
 use test-support
 
@@ -169,7 +167,7 @@ word _note-updates(seen: List<String>, update: acp.SessionUpdate) -> Unit
         let content = json.object(update.update, "content") catch (Json.Null)
         list.append(seen, json.text(content, "text") catch "")
 
-word _refuse(request: acp.PermissionRequest) -> acp.PermissionOutcome
+word _refuse(_request: acp.PermissionRequest) -> acp.PermissionOutcome
     acp.PermissionOutcome.Cancelled
 
 word set-failure(client: acp.Client, id: String, config: String, value: String) -> String

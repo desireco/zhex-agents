@@ -65,7 +65,7 @@ type Guide = record
     json: Bool = false
     state: (String) -> List<String> = _no-state(_)
 
-word _no-state(hint: String) -> List<String>
+word _no-state(_hint: String) -> List<String>
     ["No state yet."]
 
 word _name(g: Guide) -> String

@@ -56,13 +56,13 @@ word _subject(p: project.Project, issue: saved.Issue) -> String
     text.replace(text.replace(p.subject, "{number}", issue.number), "{title}", title)
 
 word _now() -> String
-    let ran = process.run(["date", "-u", "+%Y-%m-%dT%H:%M:%SZ"]) catch problem
+    let ran = process.run(["date", "-u", "+%Y-%m-%dT%H:%M:%SZ"]) catch
         return ""
     if ran.exit-code != 0
         return ""
     text.trim(ran.stdout)
 
-word _owner-open(session: String, folder: String) -> Result<executor.Talk, Error>
+word _owner-open(_session: String, _folder: String) -> Result<executor.Talk, Error>
     return err(error.new("owner", "the owner is the reviewer; no reviewer agent is started"))
 
 ## An executor for the owner, who is no agent.
@@ -132,7 +132,7 @@ word _asked(instructions: String, issue: saved.Issue) -> String
 
 ## Read the ticket and plan its branch, once, and give what its phases need.
 word work(p: project.Project, home: String, item: agent.Item, at: saved.Progress) -> Work
-    file.make-folder-private(home, true) try
+    file.make-folder-private(home, parents: true) try
     let source = home + "/issue.json"
     if not file.exists(source)
         let issue = _read(p, item) catch problem
@@ -193,7 +193,7 @@ word head(work: Work) -> String
 
 # The task file that keeps what the reviewer or the trier of this ticket has
 # used, over all its rounds, beside the builder's job file.
-word _side-job(context: agent.Context, p: project.Project, item: agent.Item, name: String, who: project.Role) -> task.Task
+word _side-job(context: agent.Context, _p: project.Project, item: agent.Item, name: String, who: project.Role) -> task.Task
     let path = file.join(context.home, "jobs/" + int.to-string(item.id) + "-" + name + ".md")
     var contents = if file.exists(path)
         file.read(path) try
@@ -210,7 +210,7 @@ word _side-job(context: agent.Context, p: project.Project, item: agent.Item, nam
     if who.max-plan != ""
         map.put(fields, "max-plan", frontmatter.quoted(who.max-plan) try)
     contents = frontmatter.with-fields(contents, fields) try
-    file.make-folder-private(file.directory-of(path), true) try
+    file.make-folder-private(file.directory-of(path), parents: true) try
     basics.replace(path, contents) try
     task.parse(contents) try
 
@@ -259,7 +259,7 @@ word _after(context: agent.Context, item: agent.Item, work: Work, at: saved.Prog
     _to(at, "blocked", reply.words, reply.words)
 
 # One attempt of the try: the trier the project names, watched like a reviewer.
-word _try-attempt(p: project.Project, role: project.Role, track: List<usage.Track>, try-job: task.Task, home: String, work: Work, at: saved.Progress) -> trying.Report
+word _try-attempt(p: project.Project, role: project.Role, track: List<usage.Track>, try-job: task.Task, home: String, work: Work, _at: saved.Progress) -> trying.Report
     let who = _trier(role, track) try
     trying.run(usage.watching(who, try-job, track), try-job, track, home, work.tree.folder, work.tree.base + ".." + work.tree.branch, p.try-list, work.issue.title + "\n" + work.issue.body) try
 
@@ -479,19 +479,11 @@ word _step(p: project.Project, context: agent.Context, state: agent.State, item:
             console.err("note: " + error.message(problem))
     agent.Step(state, report(current.tree, at), at.phase)
 
-# True when a ticket has come to its end, and only the queue does not say so.
-word _over(home: String, item: agent.Item) -> Bool
-    let ticket = saved.folder(home, item.id)
-    if not saved.begun(ticket)
-        return false
-    let at = saved.progress(ticket) try
-    at.phase == "done" or at.phase == "blocked"
-
 # A worker writes only its own ticket. The parent alone finishes queue entries.
 word _one(p: project.Project, context: agent.Context, state: agent.State, item: agent.Item) -> agent.Step
     let home = saved.folder(context.home, item.id)
-    file.make-folder-private(home, true) try
-    let lock = file.lock(home + "/lock", false, false) catch problem
+    file.make-folder-private(home, parents: true) try
+    let lock = file.lock(home + "/lock", false, false) catch
         return err(error.new("worker", "another run still works on " + item.words))
     defer file.unlock(lock)
     _step(p, context, state, item) try

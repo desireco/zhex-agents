@@ -208,7 +208,7 @@ word test-command()
     let none = process.run(ask, options) try
     check.equal(none.exit-code, 0, none.stderr)
     check.true(text.contains(none.stdout, "no sources yet"), none.stdout)
-    file.make-folder(folder, true) try
+    file.make-folder(folder, parents: true) try
     file.write("---\nagent: codex\n---\n", folder + "/a.md") try
     file.write("---\nagent: codex\nlimit-day: lots\n---\n", folder + "/b.md") try
     file.write("---\nagent: codex\nlimit-turns-day: 5\n---\n", folder + "/c.md") try

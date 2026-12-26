@@ -61,7 +61,7 @@ word replace(path: String, contents: String, expected: String = "") -> Result<Un
         let next = prepare(path, contents) try
         let again = file.read(path) catch ""
         if again != before or file.exists(path) != existed
-            file.delete(next) catch problem
+            file.delete(next) catch
                 pass
             continue
         place(next, path) try

@@ -32,7 +32,7 @@ word _replies() -> List<String>
             text.split(script, "\n")
         case Option.None
             let replies: List<String> = []
-            for i in range(0, 20)
+            for _i in range(0, 20)
                 list.append(replies, "filed")
             replies
 

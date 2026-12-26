@@ -34,7 +34,7 @@ word _vars(root: String) -> Map<String, String>
     {"HOME": root + "/home", "LEAD_SCRIPT": root + "/decisions", "LEAD_MAX_COST": "", "LEAD_TICKET": test-support.zhex() + " run " + test-support.repo() try + "/ticket.zhex --"}
 
 word _program(root: String, name: String, args: List<String>) -> process.ProcessResult
-    file.make-folder(root + "/home", true) try
+    file.make-folder(root + "/home", parents: true) try
     process.run(list.append-all([test-support.zhex(), "run", test-support.repo() try + "/" + name + ".zhex", "--"], args), process.ProcessOptions(workdir: root, env: _vars(root) try, timeout-ms: 60_000)) try
 
 word _ticket(root: String, args: List<String>) -> String
@@ -300,7 +300,7 @@ word test-killed()
     _lead(root, ["tell", "goal.md"]) try
     _lead(root, ["run"]) try
     _lead(root, ["answer", "1", "yes"]) try
-    for i in range(0, 6)
+    for _i in range(0, 6)
         process.run([test-support.zhex(), "run", test-support.repo() try + "/lead.zhex", "run"], process.ProcessOptions(workdir: root, env: vars, timeout-ms: 60_000)) try
     for one in ["tell", "run", "show", "change"]
         check.true(file.exists(root + "/killed-" + one), one)

@@ -16,7 +16,7 @@ word new(replies: List<String>, heard: List<String>, events: (executor.Event) ->
 word from-file(path: String) -> executor.Executor
     executor.Executor("scripted", false, _open-file(path, _, _))
 
-word _open-file(path: String, session: String, folder: String) -> Result<executor.Talk, Error>
+word _open-file(path: String, _session: String, _folder: String) -> Result<executor.Talk, Error>
     ok(executor.Talk("scripted-1", _say-file(path, _, _), _close(_)))
 
 word _say-file(path: String, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
@@ -34,7 +34,7 @@ word with-models(replies: List<String>, heard: List<String>, models: (String) ->
     let open = _open-with(replies, heard, models, pick, _, _)
     executor.Executor("scripted", false, open)
 
-word _open-with(replies: List<String>, heard: List<String>, models: (String) -> executor.Choices, pick: (String, String, String) -> Result<executor.Choices, Error>, session: String, folder: String) -> Result<executor.Talk, Error>
+word _open-with(replies: List<String>, heard: List<String>, models: (String) -> executor.Choices, pick: (String, String, String) -> Result<executor.Choices, Error>, session: String, _folder: String) -> Result<executor.Talk, Error>
     let say = _say(replies, heard, executor.ignore(_), _, _)
     var id = session
     if session == ""
@@ -44,7 +44,7 @@ word _open-with(replies: List<String>, heard: List<String>, models: (String) -> 
 word _pick-of(id: String, pick: (String, String, String) -> Result<executor.Choices, Error>, model: String, thinking: String) -> Result<executor.Choices, Error>
     ok(pick(id, model, thinking) try)
 
-word _open(replies: List<String>, heard: List<String>, events: (executor.Event) -> Unit, session: String, folder: String) -> Result<executor.Talk, Error>
+word _open(replies: List<String>, heard: List<String>, events: (executor.Event) -> Unit, session: String, _folder: String) -> Result<executor.Talk, Error>
     let say = _say(replies, heard, events, _, _)
     let close = _close(_)
     var id = session
@@ -52,7 +52,7 @@ word _open(replies: List<String>, heard: List<String>, events: (executor.Event) 
         id = "scripted-1"
     ok(executor.Talk(id, say, close))
 
-word _say(replies: List<String>, heard: List<String>, events: (executor.Event) -> Unit, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+word _say(replies: List<String>, heard: List<String>, events: (executor.Event) -> Unit, words: String, _answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
     if list.length(replies) == 0
         return err(error.new("script-ended", "the script has no more replies"))
     list.append(heard, words)
@@ -71,5 +71,5 @@ word _say(replies: List<String>, heard: List<String>, events: (executor.Event) -
         events(executor.Event.Text(next))
     ok(executor.Reply(next))
 
-word _close(reason: String) -> Unit
+word _close(_reason: String) -> Unit
     pass

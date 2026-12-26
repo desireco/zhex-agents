@@ -5,7 +5,6 @@ use checks
 use guide
 use known
 use picking
-use std/process
 
 ## One side of a ticket. An empty model or thinking level uses the agent's
 ## own; an empty limit is none.

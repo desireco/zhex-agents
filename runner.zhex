@@ -47,13 +47,13 @@ word exits() -> List<guide.Exit>
         guide.Exit("1", "could not go on, bad usage, wrong status or a turn failed", "read stderr; the task keeps building or stays as it was; fix and run again")
     ]
 
-word _guide-state(hint: String) -> List<String>
+word _guide-state(_hint: String) -> List<String>
     let path = usage.path() catch ""
     if path == ""
         return ["No usage file yet."]
     if not file.exists(path)
         return ["No usage file yet at " + path + "."]
-    let raw = file.read(path) catch problem
+    let raw = file.read(path) catch
         return ["Usage file unreadable at " + path + "."]
     var count = 0
     for line in text.split(raw, "\n")

@@ -38,7 +38,7 @@ const _go-on = """>
     nothing.
     """
 
-word _ignore(path: String) -> Unit
+word _ignore(_path: String) -> Unit
     pass
 
 ## Run the task at path until it goes to review, is blocked, or a turn fails.
@@ -410,7 +410,7 @@ word _write(path: String, changes: Map<String, String>, on-write: (String) -> Un
         if now.status != expected
             return err(error.new("taken-back", "the task was changed to \"" + now.status + "\" during the run; nothing more was written"))
         let updated = frontmatter.with-fields(contents, changes) try
-        let saved = basics.replace(path, updated, contents) catch problem
+        basics.replace(path, updated, contents) catch problem
             if error.code(problem) == "file-changed"
                 continue
             return err(problem)

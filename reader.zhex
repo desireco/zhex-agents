@@ -45,7 +45,7 @@ word _topics(home: String) -> List<String>
 # A step can run twice, so a line that is there already is not added again.
 word _file(home: String, topic: String, name: String, line: String) -> Unit
     let path = home + "/topics/" + slug(topic) + ".md"
-    file.make-folder(home + "/topics", true) try
+    file.make-folder(home + "/topics", parents: true) try
     let row = "- " + name + ": " + text.replace(line, "\n", " ") + "\n"
     if not text.contains(file.read(path) catch "", row)
         file.write(row, path, true) try

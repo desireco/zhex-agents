@@ -7,7 +7,7 @@ word test-words()
 word test-copy-file()
     let made = process.run(["mktemp", "-d"], process.ProcessOptions()) try
     let root = text.trim(made.stdout)
-    defer file.delete-tree(root) catch problem
+    defer file.delete-tree(root) catch
         pass
     file.make-folder(root + "/from") try
     file.write("x", root + "/from/file") try
@@ -32,7 +32,7 @@ word test-secret-name()
 word test-write-whole()
     let made = process.run(["mktemp", "-d"], process.ProcessOptions()) try
     let root = text.trim(made.stdout)
-    defer file.delete-tree(root) catch problem
+    defer file.delete-tree(root) catch
         pass
     let path = root + "/state"
     basics.write(path, "new") try
@@ -45,7 +45,7 @@ word test-write-whole()
 word test-staging-folder-keeps-a-planted-link-safe()
     let made = process.run(["mktemp", "-d"], process.ProcessOptions()) try
     let root = text.trim(made.stdout)
-    defer file.delete-tree(root) catch problem
+    defer file.delete-tree(root) catch
         pass
     file.make-folder(root + "/context") try
     let path = root + "/context/transcript.json"

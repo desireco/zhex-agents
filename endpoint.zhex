@@ -102,10 +102,10 @@ word send(setup: Setup, messages: List<Message>, tools: List<Tool>, events: (exe
     let started = instant.now()
     _complete(setup, key, messages, tools, started, events) try
 
-word _open(setup: Setup, used: List<Int>, session: String, folder: String) -> Result<executor.Talk, Error>
+word _open(setup: Setup, used: List<Int>, session: String, _folder: String) -> Result<executor.Talk, Error>
     if session != "" and not _valid-session(session)
         return err(error.new("endpoint", "the session id may only hold letters, digits and hyphens"))
-    file.make-folder(setup.folder, true) catch problem
+    file.make-folder(setup.folder, parents: true) catch problem
         return err(error.new("endpoint", "cannot make the conversation folder: " + error.message(problem)))
     let id = if session == ""
         _new-id() try
@@ -137,7 +137,7 @@ word _new-id() -> String
         return err(error.new("endpoint", "cannot make a session id: " + error.message(problem)))
     id
 
-word _say(kept: List<Setup>, used: List<Int>, path: String, messages: List<Message>, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+word _say(kept: List<Setup>, used: List<Int>, path: String, messages: List<Message>, words: String, _answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
     let setup = kept[0]
     if setup.run-tokens > 0 and used[0] >= setup.run-tokens
         return err(error.new("limit-reached", $"the executor has used {used[0]} of its {setup.run-tokens} run tokens"))
@@ -158,10 +158,10 @@ word _say(kept: List<Setup>, used: List<Int>, path: String, messages: List<Messa
     events(executor.Event.Usage(reply.tokens, reply.tokens, reply.cost, spent))
     ok(reply)
 
-word _close(reason: String) -> Unit
+word _close(_reason: String) -> Unit
     pass
 
-word _save(folder: String, path: String, messages: List<Message>) -> Result<Unit, Error>
+word _save(_folder: String, path: String, messages: List<Message>) -> Result<Unit, Error>
     basics.write(path, json.encode(messages) try) try
     ok()
 
@@ -556,7 +556,7 @@ word _read-event(body: http.Body, setup: Setup, key: String, started: Instant) -
             let data = text.trim(event.data)
             if data == "[DONE]"
                 return Option.None
-            let doc = json.parse(data) catch problem
+            let doc = json.parse(data) catch
                 return err(error.new("endpoint", "the stream sent invalid JSON"))
             match _stream-error-in(doc, key)
                 case Option.Some(problem)

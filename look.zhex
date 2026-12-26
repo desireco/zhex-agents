@@ -183,7 +183,7 @@ word _step(context: agent.Context, state: agent.State, item: agent.Item) -> Resu
             return ok(agent.Step(state, error.message(problem), "blocked"))
         return ok(_go(state, mind) try)
     let mind = json.decode(context.data, Mind()) try
-    file.make-folder(folder, true) try
+    file.make-folder(folder, parents: true) try
     if mind.asked < list.length(mind.questions)
         return ok(_ask(context, state, folder, mind) try)
     for at in range(0, list.length(mind.found))

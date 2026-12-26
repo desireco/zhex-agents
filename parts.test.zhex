@@ -49,7 +49,7 @@ word test-ask()
     check.equal(map.length(state.more), 0)
 
 # Asks twice; while the first answer is worked on, the owner says something.
-word _twice(clerk-home: String, context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+word _twice(clerk-home: String, context: agent.Context, state: agent.State, _item: agent.Item) -> Result<agent.Step, Error>
     if context.answer == ""
         return ok(agent.ask(state, "one?"))
     if context.data == ""
@@ -100,7 +100,7 @@ word test-lock-held()
     check.equal(items[1].status, "waiting")
 
 # Three phases; `ran` counts how often each was called.
-word _phases(ran: List<String>, stop-at: String, context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+word _phases(ran: List<String>, stop-at: String, context: agent.Context, state: agent.State, _item: agent.Item) -> Result<agent.Step, Error>
     list.append(ran, context.phase + context.data)
     if context.phase == stop-at
         return err(error.new("stopped", "power went"))
@@ -123,10 +123,10 @@ word test-phases()
     check.equal(ran, ["", "b1", "c12", "c12"])
     check.equal((_state(root) try).items[0].result, "12")
 
-word _quiet(state: agent.State, item: agent.Item, problem: Error) -> Unit
+word _quiet(_state: agent.State, _item: agent.Item, _problem: Error) -> Unit
     pass
 
-word _watching(folder: String, context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+word _watching(folder: String, context: agent.Context, state: agent.State, _item: agent.Item) -> Result<agent.Step, Error>
     if context.seen == ""
         return ok(agent.until(state, watch.path(folder, 50), "kept") try)
     ok(agent.Step(state, context.seen + " " + context.data))
@@ -248,15 +248,15 @@ word test-limits()
     check.true(text.contains(_refused(_paid(["d"], budget.Limits(max-turns: 3)), root, "run") try, "its 3 turns"))
     check.true(text.contains(_refused(_paid(["d"], budget.Limits(max-cost: "5")), root, "run") try, "does not say what a turn costs"))
 
-word _total(totals: List<String>, session: String, folder: String) -> Result<executor.Talk, Error>
+word _total(totals: List<String>, _session: String, _folder: String) -> Result<executor.Talk, Error>
     ok(executor.Talk("s", _say-total(totals, _, _), _nothing(_)))
 
-word _say-total(totals: List<String>, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+word _say-total(totals: List<String>, _words: String, _answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
     let next = totals[0]
     list.remove-at(totals, 0)
     ok(executor.Reply(words: "ok", session-cost: next))
 
-word _nothing(reason: String) -> Unit
+word _nothing(_reason: String) -> Unit
     pass
 
 ## An executor that reports the total of its session is not counted twice, also
@@ -273,7 +273,7 @@ word test-session-totals()
     executor.say(later, "c", refuse) try
     check.equal(budget.shown(budget.spent(root) try), "$0.450000000, 3 turns, 0 min")
 
-word _count(context: agent.Context, state: agent.State, args: List<String>) -> Result<agent.State, Error>
+word _count(_context: agent.Context, state: agent.State, args: List<String>) -> Result<agent.State, Error>
     agent.note(state, "count", text.join(args, "+")) try
     ok(state)
 
@@ -311,7 +311,7 @@ word test-refused-letter()
     check.equal(mail.waiting(root) try, [])
     check.true(text.contains(journal.recent(root, 5) try, "not taken: gold: I do not take gold"))
 
-word _think(context: agent.Context, state: agent.State, args: List<String>) -> Result<agent.State, Error>
+word _think(context: agent.Context, state: agent.State, _args: List<String>) -> Result<agent.State, Error>
     decide.one(context, "?", _ways()) try
     ok(state)
 
@@ -323,7 +323,7 @@ word test-own-command-is-counted()
     _do(clerk, root, "think") try
     check.true(text.contains(_refused(clerk, root, "think") try, "its 1 turns"))
 
-word _timed(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+word _timed(context: agent.Context, state: agent.State, _item: agent.Item) -> Result<agent.Step, Error>
     if context.seen == ""
         return ok(agent.until(state, watch.until(instant.parse("2020-01-01T00:00:00Z") try)) try)
     ok(agent.Step(state, context.seen))
@@ -341,7 +341,7 @@ word test-news-is-never-empty()
     let silent = watch.Watch(kind: "command", target: ["false"], last: "exit 0\nx")
     check.equal(watch.look(silent), Option.Some("exit 1, nothing printed"))
 
-word _slow(words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+word _slow(_words: String, _answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
     ok(executor.Reply(words: "ok", cost: "0.10"))
 
 ## Two conversations that are open at the same time are both counted.
@@ -360,7 +360,7 @@ word test-two-at-once-are-counted()
         return
     check.fail("a fourth turn was allowed")
 
-word _odd(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+word _odd(_context: agent.Context, state: agent.State, _item: agent.Item) -> Result<agent.Step, Error>
     ok(agent.Step(state, "why", "bogus"))
 
 ## A step the framework refuses is in the journal too.
@@ -372,7 +372,7 @@ word test-refused-step-is-logged()
     _refused(clerk, root, "run") try
     check.true(text.contains(journal.recent(root, 5) try, "item 1 failed: expected done"))
 
-word _said-late(home: String, context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
+word _said-late(home: String, _context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
     if item.words == "first"
         mail.send(home, mail.Letter(words: "second")) try
     ok(agent.Step(state, "ok"))

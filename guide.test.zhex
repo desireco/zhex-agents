@@ -71,7 +71,7 @@ word _has-commands(page: String, name: String, commands: List<guide.Command>) ->
 word test-order()
     let root = test-support.scratch() try
     defer test-support.clean(root)
-    file.make-folder(root + "/home", true) try
+    file.make-folder(root + "/home", parents: true) try
     let out = _cli("ticket.zhex", ["llm"], {"HOME": root + "/home"}) try
     check.equal(out.exit-code, 0, out.stderr)
     let marks = [
@@ -99,7 +99,7 @@ word test-order()
 word test-length()
     let root = test-support.scratch() try
     defer test-support.clean(root)
-    file.make-folder(root + "/home", true) try
+    file.make-folder(root + "/home", parents: true) try
     let vars = {"HOME": root + "/home", "ZHEX_USAGE_DIR": root + "/usage"}
     for file in ["ticket.zhex", "runner.zhex", "chat.zhex", "example.zhex", "reviewer.zhex"]
         for part in ["", "config", "serve", "json", "files"]
@@ -111,7 +111,7 @@ word test-length()
             check.equal(out.exit-code, 0, file + " " + part + ": " + out.stderr)
             check.true(text.length(out.stdout) <= guide.limit(part), file + " " + part + " is " + text.length(out.stdout))
     let projects = root + "/home/.zhex-agents/projects"
-    file.make-folder(projects + "/demo", true) try
+    file.make-folder(projects + "/demo", parents: true) try
     for name in ["demo", "docs", "site"]
         file.write(file.read(_project-file(root) try) try, projects + "/" + name + ".md") try
     for part in ["", "config", "serve", "json", "files"]
@@ -128,7 +128,7 @@ word test-no-state()
     let root = test-support.scratch() try
     defer test-support.clean(root)
     let home = root + "/home"
-    file.make-folder(home, true) try
+    file.make-folder(home, parents: true) try
     let vars = {"HOME": home, "ZHEX_USAGE_DIR": root + "/usage"}
     let words = {
         "ticket.zhex": "No projects yet",
@@ -156,7 +156,7 @@ word test-given-home()
     let root = test-support.scratch() try
     defer test-support.clean(root)
     let home = root + "/mine"
-    file.make-folder(home, true) try
+    file.make-folder(home, parents: true) try
     let state = agent.State(items: [agent.Item(1, "one", "next", "")])
     file.write(json.encode(state) try, home + "/state.json") try
     let vars = {"HOME": root + "/empty", "PROJECT": root + "/none.md"}
@@ -181,7 +181,7 @@ word test-damaged-state()
     defer test-support.clean(root)
     let home = root + "/home"
     let projects = home + "/.zhex-agents/projects"
-    file.make-folder(projects + "/demo", true) try
+    file.make-folder(projects + "/demo", parents: true) try
     file.write("---\nrepository: /work/app\nbase: main\nworktrees: /work/app-tickets\nbuilder: opencode\nreviewer: me\n---\n\nDo it.\n\n## Done when\n\n- just test\n", projects + "/demo.md") try
     let state = agent.State(items: [agent.Item(1, "SECRET-TICKET-TEXT", "done", "SECRET-REPLY")])
     file.write(json.encode(state) try, projects + "/demo/state.json") try
@@ -197,7 +197,7 @@ word test-damaged-state()
     check.equal(bad.exit-code, 0, bad.stderr)
     check.true(text.contains(bad.stdout, "damaged or unreadable"), bad.stdout)
     check.false(text.contains(bad.stdout, "{bad"))
-    file.make-folder(home + "/.zhex-agents/clerk", true) try
+    file.make-folder(home + "/.zhex-agents/clerk", parents: true) try
     file.write(json.encode(state) try, home + "/.zhex-agents/clerk/state.json") try
     let clerk = _cli("example.zhex", ["llm"], vars) try
     check.equal(clerk.exit-code, 0, clerk.stderr)
@@ -207,7 +207,7 @@ word test-damaged-state()
     let broken = _cli("example.zhex", ["llm"], vars) try
     check.equal(broken.exit-code, 0, broken.stderr)
     check.true(text.contains(broken.stdout, "damaged or unreadable"), broken.stdout)
-    file.make-folder(home + "/.zhex-agents/chat", true) try
+    file.make-folder(home + "/.zhex-agents/chat", parents: true) try
     # Without its list the conversations are still there.
     file.write("{bad", home + "/.zhex-agents/chat/index.json") try
     file.write("{}", home + "/.zhex-agents/chat/one.json") try
@@ -220,8 +220,8 @@ word test-status-json()
     let root = test-support.scratch() try
     defer test-support.clean(root)
     let home = root + "/home"
-    file.make-folder(home + "/tickets/1", true) try
-    file.make-folder(home + "/jobs", true) try
+    file.make-folder(home + "/tickets/1", parents: true) try
+    file.make-folder(home + "/jobs", parents: true) try
     let project-file = _project-file(root) try
     let state = agent.State(items: [agent.Item(1, "12", "waiting", "report")])
     file.write(json.encode(state) try, home + "/state.json") try
@@ -249,7 +249,7 @@ word test-status-json()
     check.equal(json.text(one, "words") try, "12")
     # No state yet and a damaged state still answer.
     let empty = root + "/empty"
-    file.make-folder(empty, true) try
+    file.make-folder(empty, parents: true) try
     let fresh = _cli("ticket.zhex", ["-home", empty, "status", "--", "--json"], vars) try
     check.equal(fresh.exit-code, 0, fresh.stderr)
     let fresh-doc = json.parse(fresh.stdout) try
@@ -264,7 +264,7 @@ word test-status-json()
     check.equal(list.length(json.list(damaged-doc, "tickets") try), 0)
     # A named project uses its own name.
     let named = root + "/named-home"
-    file.make-folder(named + "/.zhex-agents/projects/app", true) try
+    file.make-folder(named + "/.zhex-agents/projects/app", parents: true) try
     file.write(file.read(project-file) try, named + "/.zhex-agents/projects/app.md") try
     let app-state = agent.State(items: [agent.Item(1, "77")])
     file.write(json.encode(app-state) try, named + "/.zhex-agents/projects/app/state.json") try
@@ -281,7 +281,7 @@ word test-tables-on-pages()
     let root = test-support.scratch() try
     defer test-support.clean(root)
     let home = root + "/home"
-    file.make-folder(home, true) try
+    file.make-folder(home, parents: true) try
     let vars = {"HOME": home, "ZHEX_USAGE_DIR": root + "/usage"}
     let ticket-config = _cli("ticket.zhex", ["llm", "config"], vars) try
     check.equal(ticket-config.exit-code, 0, ticket-config.stderr)
@@ -351,7 +351,7 @@ word test-tables-on-pages()
 word test-no-guide()
     let root = test-support.scratch() try
     defer test-support.clean(root)
-    file.make-folder(root + "/home", true) try
+    file.make-folder(root + "/home", parents: true) try
     let staged = _run(["sh", "testdata/stage-editor.sh", root]) try
     check.equal(staged.exit-code, 0, staged.stderr)
     file.write("use agent\nuse scripted\n\nword main()\n    agent.start(agent.Agent(name: \"plain\", executor: scripted.new([\"ok\"], [])))\n", root + "/program.zhex") try

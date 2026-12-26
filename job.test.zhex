@@ -2,7 +2,6 @@ use agent
 use checks
 use job
 use scripted
-use std/process
 use task
 use test-support
 
@@ -84,7 +83,7 @@ word test-building()
     check.true(text.contains(stopped.reason, "acp-agent-exit"), stopped.reason)
     check.equal(stopped.reply, "working")
     var refused = false
-    job.again(context, item, work, "try again") catch problem
+    job.again(context, item, work, "try again") catch
         refused = true
         stopped
     check.true(refused)
@@ -183,7 +182,7 @@ word test-same-tree()
     check.equal(ends[1].reply, "answer: no\ndone")
 
 word _wait(path: String, part: String) -> Unit
-    for i in range(0, 300)
+    for _i in range(0, 300)
         if text.contains(file.read(path) catch "", part)
             return
         duration.sleep(duration.from-milliseconds(20)) try
@@ -340,7 +339,7 @@ word test-pool-refuses-linked-task-log()
     let root = test-support.sh(["mktemp", "-d"]) try
     defer test-support.clean(root)
     _trees(root, ["work"]) try
-    file.make-folder(root + "/jobs", true) try
+    file.make-folder(root + "/jobs", parents: true) try
     let precious = root + "/precious"
     file.write("keep", precious) try
     test-support.sh(["ln", "-s", precious, root + "/jobs/1-link.md.log"]) try

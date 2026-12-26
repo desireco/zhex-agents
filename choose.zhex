@@ -62,7 +62,7 @@ word add-at(root: String, name: String, source: String) -> Unit
     let target = path-at(root, name)
     if file.exists(target)
         return err(_bad("project " + name + " already exists at " + target))
-    file.make-folder-private(root, true) try
+    file.make-folder-private(root, parents: true) try
     basics.replace(target, contents) try
 
 ## Names of the projects whose tickets answer to key.
@@ -85,7 +85,7 @@ word _inside(path: String, folder: String) -> Bool
 word holding-at(root: String, folder: String) -> List<String>
     let out: List<String> = []
     for name in names-at(root)
-        let p = project-at(root, name) catch problem
+        let p = project-at(root, name) catch
             continue
         if _inside(folder, p.repository) or _inside(folder, p.worktrees)
             list.append(out, name)

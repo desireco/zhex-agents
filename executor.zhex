@@ -44,7 +44,7 @@ type Event = choice
     Plan(plan: String, share: Int, resets: String)
 
 ## Do nothing with an event. This is the default event word.
-word ignore(event: Event) -> Unit
+word ignore(_event: Event) -> Unit
     pass
 
 ## One value offered to choose, with the name shown for it.
@@ -75,11 +75,11 @@ type Talk = record
     choose: (String, String) -> Result<Choices, Error> = _keep-own(_, _)
     ask-plan: (String) -> Unit = _quiet(_)
 
-word _keep-own(model: String, thinking: String) -> Result<Choices, Error>
+word _keep-own(_model: String, _thinking: String) -> Result<Choices, Error>
     ok(Choices(models: [], model: "", levels: [], thinking: ""))
 
 # An ask that is never made: an executor that says nothing between turns.
-word _quiet(session: String) -> Unit
+word _quiet(_session: String) -> Unit
     pass
 
 ## Ask the agent what it has used when no turn is going, for one that reports

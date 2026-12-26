@@ -56,7 +56,7 @@ word _marker(folder: String, name: String) -> String
 ## of them do not say when there is room again.
 word mark-empty(folder: String, name: String, now: Instant) -> Unit
     let path = _marker(folder, name)
-    file.make-folder-private(file.directory-of(path), true) try
+    file.make-folder-private(file.directory-of(path), parents: true) try
     basics.replace(path, instant.to-string(now)) try
 
 # "is empty" and when to try again, or "". A marker that cannot be read counts
