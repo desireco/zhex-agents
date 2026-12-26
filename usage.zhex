@@ -349,7 +349,7 @@ word _print-agent(name: String, model: String, lines: List<_Line>) -> Unit
         name
     else
         name + " (" + model + ")"
-    print(who + ": last 24 hours " + _turns(day-turns) + ", " + _money(day-cost, day-have) + ", last 5 hours " + _turns(five-turns) + ", " + _money(five-cost, five-have) + ", last plan " + _plan-shown(plan) + _resets-at(resets))
+    print($"{who}: last 24 hours {_turns(day-turns)}, {_money(day-cost, day-have)}, last 5 hours {_turns(five-turns)}, {_money(five-cost, five-have)}, last plan {_plan-shown(plan)}{_resets-at(resets)}")
 
 ## Usage lines in the last `within` milliseconds, oldest first.
 word lines(within: Int) -> List<Line>

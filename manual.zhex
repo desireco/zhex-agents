@@ -119,7 +119,7 @@ word _guide-ready(root: String, name: String) -> String
     let p = _given-project(root, name) catch problem
         return label + " cannot be used: " + error.message(problem)
     let tell = text.trim("ticket tell " + name) + " <file or number>"
-    label + " is set up and ready: repository " + p.repository + ", builder " + p.builder.name + ", reviewer " + p.reviewer.name + ". Hand over with `" + tell + "`, then `ticket run`."
+    $"{label} is set up and ready: repository {p.repository}, builder {p.builder.name}, reviewer {p.reviewer.name}. Hand over with `{tell}`, then `ticket run`."
 
 word _guide-state(one: Bool, home: String, hint: String) -> List<String>
     if one
@@ -154,7 +154,23 @@ word whole(one: Bool, home: String) -> guide.Guide
         exits: exits(),
         documents: _guide-documents(),
         files: _guide-files(),
-        example: "---\nrepository: /work/app\nbase: main\nworktrees: /work/app-tickets\nbuilder: opencode\nreviewer: me\n---\n\nRead AGENTS.md first. Write the tests before the change.\n\n## Done when\n\n- just test\n\nThen run: ticket add app project.md; ticket tell app 12; ticket run",
+        example: """
+            ---
+            repository: /work/app
+            base: main
+            worktrees: /work/app-tickets
+            builder: opencode
+            reviewer: me
+            ---
+
+            Read AGENTS.md first. Write the tests before the change.
+
+            ## Done when
+
+            - just test
+
+            Then run: ticket add app project.md; ticket tell app 12; ticket run
+            """,
         serves: false,
         json: true,
         state: _guide-state(one, home, _))

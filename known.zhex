@@ -55,7 +55,7 @@ word command(agent: String) -> List<String>
         case Option.Some(whole)
             _words(whole)
         case Option.None
-            return err(error.new("task-invalid", "the runner knows no agent \"" + words[0] + "\"; use " + text.join(map.keys(_known()), ", ") + ", or give the whole command that starts it"))
+            return err(error.new("task-invalid", $"the runner knows no agent \"{words[0]}\"; use {text.join(map.keys(_known()), ", ")}, or give the whole command that starts it"))
 
 ## Whether a known agent was seen to ask before it leaves its folder. Of an
 ## agent given by its command nothing is known, and the answer is true.

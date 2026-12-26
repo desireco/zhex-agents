@@ -87,7 +87,23 @@ word _manual() -> guide.Guide
             guide.Place("~/.zhex-agents/zhex-sessions/<id>/", "a zhex session's transcript, outputs, tmp and meter", "program and harness"),
             guide.Place(".env", "OPENROUTER_API_KEY for agent zhex", "read only; never written or loaded into commands")
         ],
-        example: "---\nid: empty-case\ntitle: Test the empty case\nstatus: next\nworkdir: /work/app-trees/empty-case\n---\n\nAdd a test for the empty list to the parser tests, and fix what it finds.\n\n## Done when\n\n- just check\n- just test\n\nThen run: zhex run runner.zhex task.md",
+        example: """
+            ---
+            id: empty-case
+            title: Test the empty case
+            status: next
+            workdir: /work/app-trees/empty-case
+            ---
+
+            Add a test for the empty list to the parser tests, and fix what it finds.
+
+            ## Done when
+
+            - just check
+            - just test
+
+            Then run: zhex run runner.zhex task.md
+            """,
         serves: false,
         json: false,
         state: _guide-state(_))

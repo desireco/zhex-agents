@@ -263,10 +263,6 @@ word test-write-post()
     check.true(text.contains(bare.stderr, "no tickets"), bare.stderr)
     check.equal(text.trim(file.read(root + "/gh-count") try), "x")
 
-word _escaped(raw: String) -> String
-    let slashes = text.replace(raw, "\\", "\\\\")
-    let quotes = text.replace(slashes, "\"", "\\\"")
-    text.replace(quotes, "\n", "\\n")
 
 ## The rules in the module are the text of the skill, without its head.
 ## A post that is killed while gh works does not make a second issue, and one
@@ -290,4 +286,7 @@ word test-write-rules()
     let here = test-support.repo() try
     let parts = frontmatter.split(file.read(here + "/skills/write-a-ticket/SKILL.md") try) try
     let source = file.read(here + "/write.zhex") try
-    check.true(text.contains(source, "\"" + _escaped(parts.body) + "\""), "write.zhex does not hold the skill text")
+    # The text stands in a block, so every line that is not empty is indented.
+    let lines = ["    " + line for line in text.split(parts.body, "\n")]
+    let block = text.replace(text.join(lines, "\n"), "\n    \n", "\n\n")
+    check.true(text.contains(source, $"\"\"\"\n{block}\n    \"\"\""), "write.zhex does not hold the skill text")

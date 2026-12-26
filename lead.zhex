@@ -202,7 +202,13 @@ word _answered(context: agent.Context, state: agent.State, folder: String, goal:
     if text.lower(text.trim(context.answer)) == "yes"
         return agent.next(state, "work", _save(mind.with(approved: [step.print for step in steps], news: "")) try)
     let kept = [step for step in steps if _begun(step) or list.contains(mind.approved, step.print)]
-    let question = _known(context, folder, goal, steps, mind) try + "\n\nThe owner was asked about the steps after " + list.length(kept) + " and said: " + context.answer + "\n\nWrite those steps anew."
+    let question = $"""
+        {_known(context, folder, goal, steps, mind) try}
+
+        The owner was asked about the steps after {list.length(kept)} and said: {context.answer}
+
+        Write those steps anew.
+        """
     let found = _decide(context, folder, goal, question, [decide.Way("plan", "the steps after " + list.length(kept), {"steps": _form})], _good-plan(list.length(kept), _)) try
     for step in steps[list.length(kept):]
         file.delete(step.path) try
@@ -225,7 +231,18 @@ word _judge(context: agent.Context, state: agent.State, folder: String, goal: Go
     if step.state == "waiting for you"
         list.append(ways, decide.Way("ready", "it does what its ticket says and you found nothing wrong", {"checked": "what you looked at, for the owner", "learned": "what later steps need to know, or none"}))
     let change = text.slice(_ticket(["show", step.path, "--diff"]) try, 0, 100_000)
-    let question = _known(context, folder, goal, steps, mind) try + "\n\nStep " + step.number + " is " + step.state + ", round " + step.round + ". " + step.reason + "\nIts checks passed if it waits for you; that is not enough. Look for what they do not show: what is deleted and where, what can reach a shell or a path, whether something can stop for good, tests that are missing or made weaker, more code than the ticket needs.\n\nThe ticket:\n" + file.read(step.path) try + "\n\nThe change:\n" + change + mind.news
+    let question = $"""
+        {_known(context, folder, goal, steps, mind) try}
+
+        Step {step.number} is {step.state}, round {step.round}. {step.reason}
+        Its checks passed if it waits for you; that is not enough. Look for what they do not show: what is deleted and where, what can reach a shell or a path, whether something can stop for good, tests that are missing or made weaker, more code than the ticket needs.
+
+        The ticket:
+        {file.read(step.path) try}
+
+        The change:
+        {change}{mind.news}
+        """
     let found = _decide(context, folder, goal, question, ways, _any(_)) try
     _learn(folder, step, found) try
     if found.name == "ask"
@@ -243,7 +260,11 @@ word _judge(context: agent.Context, state: agent.State, folder: String, goal: Go
 # Every step has landed: is that the goal?
 word _end(context: agent.Context, state: agent.State, folder: String, goal: Goal, steps: List<Step>, mind: Mind) -> agent.Step
     let count = list.length(steps)
-    let found = _decide(context, folder, goal, _known(context, folder, goal, steps, mind) try + "\n\nEvery step has landed. Is the goal reached?", [
+    let found = _decide(context, folder, goal, $"""
+        {_known(context, folder, goal, steps, mind) try}
+
+        Every step has landed. Is the goal reached?
+        """, [
         decide.Way("reached", "nothing of the goal is left"),
         decide.Way("add", "something is left", {"steps": _form})
     ], _good-plan(count, _)) try
@@ -269,7 +290,10 @@ word _work(context: agent.Context, state: agent.State, path: String, folder: Str
     let steps = _steps(folder) try
     let new = [step for step in steps if not _begun(step) and not list.contains(mind.approved, step.print)]
     if list.length(new) > 0
-        return agent.ask(state, "May this be worked on? Say yes, or what should be otherwise. You can also change the files in " + folder + " first.\n" + _shown(steps), [], _save(mind) try)
+        return agent.ask(state, $"""
+            May this be worked on? Say yes, or what should be otherwise. You can also change the files in {folder} first.
+            {_shown(steps)}
+            """, [], _save(mind) try)
     if list.length([step for step in steps if not _landed(step)]) == 0
         return _end(context, state, folder, goal, steps, mind) try
     for step in steps
@@ -306,7 +330,7 @@ word _wait(state: agent.State, path: String, folder: String, steps: List<Step>, 
     let rows = ["waits for the owner or for a run that is going:"]
     for step in steps
         if step.state == "waiting for you"
-            list.append(rows, "step " + step.number + " is ready: ticket approve " + step.path + ", then ticket land " + step.path)
+            list.append(rows, $"step {step.number} is ready: ticket approve {step.path}, then ticket land {step.path}")
         elif step.state != "todo" and not _landed(step)
             list.append(rows, "step " + step.number + " is " + step.state + " " + step.reason)
     agent.until(state, news, _save(mind) try, text.join(rows, "\n")) try
@@ -331,9 +355,18 @@ word _step(context: agent.Context, state: agent.State, item: agent.Item) -> Resu
     if context.answer != ""
         # Last in the question: a leader that read it before the change took it
         # for something the builder had been told already.
-        let news = "\n\nYou asked the owner about this change: " + context.question + "\nThe owner has now said: " + context.answer + "\nThe builder has not seen this, and the change is still the one you asked about. Do now what the owner says; when that is to send it back, give the builder all of the owner's points."
+        let news = $"""
+
+
+            You asked the owner about this change: {context.question}
+            The owner has now said: {context.answer}
+            The builder has not seen this, and the change is still the one you asked about. Do now what the owner says; when that is to send it back, give the builder all of the owner's points.
+            """
         # Later steps need to know what the owner decided.
-        let said = "- asked: " + text.slice(journal.one-line(context.question), 0, 300) + " The owner: " + text.slice(journal.one-line(context.answer), 0, 700) + "\n"
+        let said = $"""
+            - asked: {text.slice(journal.one-line(context.question), 0, 300)} The owner: {text.slice(journal.one-line(context.answer), 0, 700)}
+
+            """
         file.write(said, folder + "/notes.md", true) try
         # The step the question was about is judged again, with the answer.
         let about = text.split(text.slice(context.question, 5), ",")[0] + " "

@@ -121,8 +121,12 @@ word say-with-refusals(talk: Talk, words: String, answer: (Question) -> String, 
                 return err(problem)
             let what = text.slice(text.split(error.message(problem), "\n")[0], 0, 600)
             if turn == refusal-limit
-                return err(error.new("permission-refused", "the " + who + " was refused " + refusal-limit + " times, the last time for: " + what))
-            next = "Your last turn was stopped: " + what + "\n\nThat permission is not given. " + told + " Do not try to get the same thing by another route."
+                return err(error.new("permission-refused", $"the {who} was refused {refusal-limit} times, the last time for: {what}"))
+            next = $"""
+                Your last turn was stopped: {what}
+
+                That permission is not given. {told} Do not try to get the same thing by another route.
+                """
             continue
         return reply.words
     ""

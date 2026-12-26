@@ -97,7 +97,7 @@ word _goes-on(home: String, item: agent.Item) -> Bool
 word _rest(state: agent.State) -> Result<agent.State, Error>
     for item in state.items
         if item.status == "waiting"
-            print("built, every check passed, waiting for the owner: " + item.words + " (ticket show " + item.words + ")")
+            print($"built, every check passed, waiting for the owner: {item.words} (ticket show {item.words})")
     ok(state)
 
 word _notes(p: project.Project, home: String) -> Unit
@@ -302,7 +302,7 @@ word _tell-command(root: String, home: String, name: String, args: List<String>)
         _tell(home, said) try
         return
     if here == "" and list.length(words) == 2 and basics.valid-name(words[0]) and not file.exists(said)
-        return err(error.new("project", "no project named " + words[0] + "; projects: " + text.join(choose.names-at(root), ", ")))
+        return err(error.new("project", $"no project named {words[0]}; projects: {text.join(choose.names-at(root), ", ")}"))
     if here == ""
         here = choose.pick-ticket-at(root, "tell", words[0], basics.absolute(".") try) try
     _tell(choose.home-at(root, here), said) try

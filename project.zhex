@@ -135,7 +135,7 @@ word _role(parts: frontmatter.Parts, key: String) -> Role
         return err(_bad(key + "-permissions must be refuse or allow-once"))
     if name == "zhex"
         if model == "" or not list.contains(["", "low", "medium", "high"], thinking)
-            return err(_bad(key + " zhex needs " + key + "-model and accepts low, medium or high for " + key + "-thinking"))
+            return err(_bad($"{key} zhex needs {key}-model and accepts low, medium or high for {key}-thinking"))
     elif sources != ""
         for one in picking.names(sources)
             picking.source(picking.folder(), one) catch problem

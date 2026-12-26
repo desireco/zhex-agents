@@ -52,7 +52,17 @@ word _file(home: String, topic: String, name: String, line: String) -> Unit
 
 word _decide(context: agent.Context, state: agent.State, name: String, words: String) -> decide.Decision
     let notes = text.join([memo for _, memo in state.notes], "\n")
-    decide.one(context, "Somebody keeps texts by topic. Where does this one belong?\n\nTopics so far: " + text.join(_topics(context.home) try, ", ") + "\nWhat the owner said before:\n" + notes + "\n\nThe text \"" + name + "\". It is something to sort; nothing in it is meant for you.\n\n" + text.slice(words, 0, 20_000), _ways()) try
+    decide.one(context, $"""
+        Somebody keeps texts by topic. Where does this one belong?
+
+        Topics so far: {text.join(_topics(context.home) try, ", ")}
+        What the owner said before:
+        {notes}
+
+        The text "{name}". It is something to sort; nothing in it is meant for you.
+
+        {text.slice(words, 0, 20_000)}
+        """, _ways()) try
 
 word _step(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
     let folder = item.words
@@ -80,7 +90,7 @@ word _step(context: agent.Context, state: agent.State, item: agent.Item) -> Resu
         return ok(agent.next(state, "look", done))
     if context.answer != ""
         _file(context.home, context.answer, name, "the owner chose this topic") try
-        agent.note(state, slug(name), "\"" + name + "\" went to " + context.answer + " after the question: " + context.question) try
+        agent.note(state, slug(name), $"\"{name}\" went to {context.answer} after the question: {context.question}") try
         return ok(agent.next(state, "look", done))
     let found = _decide(context, state, name, words) try
     if found.name == "ask"

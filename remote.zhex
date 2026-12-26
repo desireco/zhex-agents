@@ -162,7 +162,7 @@ word _task-id(path: String) -> String
 word ssh-failure(host: String, result: process.ProcessResult) -> Error
     let detail = text.trim(result.stderr)
     if result.exit-code == 127 or text.index-of(detail, "runner missing") >= 0
-        return error.new("machine-missing", "the machine " + host + " has no runner at ~/.zhex-agents/bin/runner; install it with runner machine install " + host)
+        return error.new("machine-missing", $"the machine {host} has no runner at ~/.zhex-agents/bin/runner; install it with runner machine install {host}")
     if detail == ""
         return error.new("machine-unreachable", "cannot reach " + host + " (ssh exit " + result.exit-code + ")")
     let lines = text.split(detail, "\n")
@@ -310,7 +310,7 @@ word _ended(doc: Json) -> Ended
 word _take-state(path: String, job: task.Task, child: Proc, doc: Json, first: Bool) -> Result<Unit, Error>
     _apply-state(path, doc, first) try
     proc.write-line(child, "{\"type\":\"ack\"}") catch problem
-        return err(error.new("machine-connection", "the connection to " + job.machine + " broke: " + error.message(problem)))
+        return err(error.new("machine-connection", $"the connection to {job.machine} broke: {error.message(problem)}"))
     ok()
 
 word _handle-doc(path: String, job: task.Task, child: Proc, doc: Json, first: Bool) -> Option<Ended>
@@ -336,7 +336,7 @@ word _read-run(path: String, job: task.Task, child: Proc) -> Ended
             case Option.Some(shown)
                 shown
         let doc = json.parse(line) catch problem
-            return err(error.new("machine-connection", "the machine " + job.machine + " sent a line that is not JSON: " + error.message(problem)))
+            return err(error.new("machine-connection", $"the machine {job.machine} sent a line that is not JSON: {error.message(problem)}"))
         let kind = json.text(doc, "type") catch ""
         let ended = _handle-doc(path, job, child, doc, first) try
         match ended
@@ -369,7 +369,7 @@ word run-machine(path: String, job: task.Task, contents: String) -> Ended
         return err(error.new("machine-unreachable", "cannot reach " + job.machine + ": " + error.message(problem)))
     defer _close-child(child)
     proc.write-line(child, request) catch problem
-        return err(error.new("machine-connection", "the connection to " + job.machine + " broke: " + error.message(problem)))
+        return err(error.new("machine-connection", $"the connection to {job.machine} broke: {error.message(problem)}"))
     _read-run(path, job, child) try
 
 word _valid-id(id: String) -> Bool

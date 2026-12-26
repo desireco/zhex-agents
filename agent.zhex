@@ -222,7 +222,7 @@ word _guide-limits(definition: Agent, home: String) -> List<String>
     if not budget.any(definition.limits)
         return []
     let used = budget.spent(home) catch budget.Spent()
-    ["Limits over all runs and conversations: " + budget.named(definition.limits) + "; used " + budget.shown(used) + ". At a limit the command ends with limit-reached and the item stays; only the owner raises it."]
+    [$"Limits over all runs and conversations: {budget.named(definition.limits)}; used {budget.shown(used)}. At a limit the command ends with limit-reached and the item stays; only the owner raises it."]
 
 word _example(action: Action) -> String
     if action.example == ""
@@ -516,7 +516,7 @@ word _take-mail(definition: Agent, home: String, state: State) -> State
             # copy, as receive may have changed the state before it failed.
             let before = json.encode(now) try
             now = receive(now, letter.words) catch problem
-                journal.add(_kept-in(definition, home), "not taken: " + letter.words + ": " + error.message(problem)) try
+                journal.add(_kept-in(definition, home), $"not taken: {letter.words}: {error.message(problem)}") try
                 console.err("not taken: " + letter.words + ": " + error.message(problem))
                 json.decode(before, State()) try
         else
@@ -568,7 +568,7 @@ word _look(definition: Agent, home: String, state: State) -> Unit
                     case Option.Some(seen)
                         let kept = _more(state, item.id)
                         _wake-item(state, item.id, More(data: kept.data, phase: kept.phase, asked: kept.asked, seen: seen)) try
-                        journal.add(_kept-in(definition, home), "item " + item.id + " has news " + watch.shown(what)) try
+                        journal.add(_kept-in(definition, home), $"item {item.id} has news {watch.shown(what)}") try
                         news = true
                     case Option.None
                         pass
@@ -811,7 +811,7 @@ word _status(definition: Agent, home: String, as-json: Bool) -> Unit
     for name in map.keys(state.notes)
         print("note " + name)
     if budget.any(definition.limits)
-        print("used " + budget.shown(budget.spent(_kept-in(definition, home)) try) + " of " + budget.named(definition.limits))
+        print($"used {budget.shown(budget.spent(_kept-in(definition, home)) try)} of {budget.named(definition.limits)}")
 
 word _busy(problem: Error) -> Bool
     error.code(problem) == "file-lock" and error.detail(problem, "reason") == "busy"

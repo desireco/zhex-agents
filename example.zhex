@@ -18,7 +18,12 @@ word _manual() -> guide.Guide
         never: "It never contacts the network, starts a real agent, or changes anything outside its home folder.",
         reads: [],
         settings: environment(),
-        example: "zhex run example.zhex init\nzhex run example.zhex tell \"File the receipt\"\nzhex run example.zhex run\nzhex run example.zhex status",
+        example: """
+            zhex run example.zhex init
+            zhex run example.zhex tell "File the receipt"
+            zhex run example.zhex run
+            zhex run example.zhex status
+            """,
         files: [guide.Place("~/.zhex-agents/{name}/waiting", "the item words written while it waits for input", "program only")])
 
 word _replies() -> List<String>

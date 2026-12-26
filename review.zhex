@@ -87,7 +87,14 @@ word run(who: executor.Executor, path: String, folder: String, base: String, det
     let talk = executor.open(who, "", copy) try
     defer executor.close(talk)
     let refuse = executor.choose("reject_once", _)
-    let instruction = _rules + " Your folder is " + copy + ", a copy of the whole project with the change in it, for this review only. A command that leaves this folder is refused. " + _verdict + "\n\n" + details + "\n\nChange from " + base + ":\n" + change
+    let instruction = $"""
+        {_rules} Your folder is {copy}, a copy of the whole project with the change in it, for this review only. A command that leaves this folder is refused. {_verdict}
+
+        {details}
+
+        Change from {base}:
+        {change}
+        """
     let told = "A command that leaves " + copy + " is refused. Go on with what you can do there, and end with your findings and the verdict."
     var words = executor.say-with-refusals(talk, instruction, refuse, "reviewer", told) try
     if verdict(words) == ""

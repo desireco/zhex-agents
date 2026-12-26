@@ -161,7 +161,7 @@ word one(items: List<agent.Item>, key: String) -> agent.Item
             text.join(waits, ", ")
         return err(error.new("ticket", "unknown ticket " + key + "; waiting: " + names))
     if list.length(found) > 1
-        return err(error.new("ticket", "several tickets are named " + key + ": " + text.join([item.words for item in found], ", ")))
+        return err(error.new("ticket", $"several tickets are named {key}: {text.join([item.words for item in found], ", ")}"))
     found[0]
 
 ## Tickets told while a run was going, that it has not taken up yet. Their

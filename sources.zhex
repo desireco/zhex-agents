@@ -305,7 +305,7 @@ word _part(source: Source, window: Window) -> String
         case Limit.Dollars(most)
             if not window.known
                 return window.name + " not known, of " + _two(money.dollars(most)) + " dollars"
-            window.name + " " + _two(window.used) + " of " + _two(money.dollars(most)) + " dollars (" + window.percent + "%)"
+            $"{window.name} {_two(window.used)} of {_two(money.dollars(most))} dollars ({window.percent}%)"
         case Limit.Empty
             if not window.known
                 return ""

@@ -102,7 +102,7 @@ word _contains(p: project.Project, remote: _Remote, commit: String) -> Bool
         return true
     if result.exit-code == 1
         return false
-    return err(error.new("git", "cannot tell whether " + short(commit) + " is in " + p.base + ": " + text.trim(result.stderr)))
+    return err(error.new("git", $"cannot tell whether {short(commit)} is in {p.base}: {text.trim(result.stderr)}"))
 
 # The next phase, with nothing to complain about.
 word _to(at: Land, phase: String) -> Land
@@ -148,7 +148,16 @@ const _ways-start = "\n\nlet the builder mend it:\n"
 # The two ways on after a stop, as commands. By hand names what to do there.
 word _ways(tree: checkout.Tree, item: agent.Item, by-hand: String = "# mend it and commit") -> String
     let where = "cd '" + text.replace(tree.folder, "'", "'\\''") + "'"
-    _ways-start + "  ticket change " + item.words + " \"what to do\"\n  ticket run\nor mend it yourself:\n  " + where + "\n  " + by-hand + "\nthen, both ways:\n  ticket approve " + item.words + "\n  ticket land " + item.words
+    $"""
+    {_ways-start}  ticket change {item.words} "what to do"
+      ticket run
+    or mend it yourself:
+      {where}
+      {by-hand}
+    then, both ways:
+      ticket approve {item.words}
+      ticket land {item.words}
+    """
 
 ## Why landing stopped, for the builder: without the owner's commands.
 word why(at: Land) -> String
@@ -223,10 +232,10 @@ word _ready(p: project.Project, home: String, item: agent.Item, at: Land, tree: 
     checkout.verify(tree) try
     let ref = checkout.git-output(tree.repository, ["rev-parse", "refs/heads/" + tree.branch]) try
     if ref != progress.start
-        return _stop(base-at, "ready", "branch " + tree.branch + " changed after approval; expected " + short(progress.start) + ", found " + short(ref))
+        return _stop(base-at, "ready", $"branch {tree.branch} changed after approval; expected {short(progress.start)}, found {short(ref)}")
     let head = checkout.git-output(tree.folder, ["rev-parse", "HEAD"]) try
     if head != progress.start
-        return _stop(base-at, "ready", "worktree " + tree.folder + " is not at the approved commit; expected " + short(progress.start) + ", found " + short(head))
+        return _stop(base-at, "ready", $"worktree {tree.folder} is not at the approved commit; expected {short(progress.start)}, found {short(head)}")
     let tracked = _tracked-paths(tree.folder) try
     let untracked = _untracked-paths(tree.folder) try
     let known = _remembered(home, item.id) try
@@ -275,7 +284,7 @@ word _rebase(p: project.Project, home: String, item: agent.Item, at: Land, tree:
             let one = checkout.git-output(tree.folder, ["rev-parse", "HEAD"]) try
             _align(tree, home, item, one, merge) try
             return _to(_for(at, one, merge), "checks")
-        return _stop(at, "rebase", "branch " + tree.branch + " is at " + short(ref) + ", not the saved commit " + short(at.commit) + _ways(tree, item))
+        return _stop(at, "rebase", $"branch {tree.branch} is at {short(ref)}, not the saved commit {short(at.commit)}{_ways(tree, item)}")
     let before = head
     let rebased = checkout.run(tree.folder, ["rebase", target]) try
     if rebased.exit-code != 0
@@ -287,7 +296,7 @@ word _rebase(p: project.Project, home: String, item: agent.Item, at: Land, tree:
                 return _stop(at, "rebase", "cannot abort the rebase: " + text.trim(aborted.stderr))
         let now = checkout.git-output(tree.folder, ["rev-parse", "HEAD"]) try
         if now != before
-            return _stop(at, "rebase", "the branch moved while aborting the rebase; expected " + short(before) + ", found " + short(now))
+            return _stop(at, "rebase", $"the branch moved while aborting the rebase; expected {short(before)}, found {short(now)}")
         if list.length(files) > 0
             let named = text.join(files, ", ")
             let help = _ways(tree, item, "git rebase " + p.base + "\n  # resolve the conflict, git add, git rebase --continue")
@@ -326,7 +335,7 @@ word _moved(p: project.Project, home: String, item: agent.Item, at: Land, tree: 
             head
         else
             ref
-        return _stop(at, "moved", "branch moved after checks; expected " + short(at.commit) + ", found " + short(found) + _ways(tree, item))
+        return _stop(at, "moved", $"branch moved after checks; expected {short(at.commit)}, found {short(found)}{_ways(tree, item)}")
     let tracked = _tracked-paths(tree.folder) try
     let untracked = _untracked-paths(tree.folder) try
     if list.length(tracked) > 0
@@ -461,7 +470,7 @@ word _advance(p: project.Project, home: String, item: agent.Item, at: Land, tree
         let head = checkout.git-output(tree.folder, ["rev-parse", "HEAD"]) try
         let ref = checkout.git-output(tree.repository, ["rev-parse", "refs/heads/" + tree.branch]) try
         if head != at.commit or ref != at.commit
-            return _stop(at, at.phase, "branch " + tree.branch + " is at " + short(ref) + ", not the saved commit " + short(at.commit) + _ways(tree, item))
+            return _stop(at, at.phase, $"branch {tree.branch} is at {short(ref)}, not the saved commit {short(at.commit)}{_ways(tree, item)}")
     if at.phase == "ready"
         return _ready(p, home, item, at, tree) try
     if at.phase == "rebase"

@@ -161,7 +161,7 @@ word _offer(host: _Host, id: String, cwd: String) -> Result<List<Json>, Error>
     var note = saved.note
     var shown = have
     if model != "" and not _among(have.models, model)
-        note = "[the model " + model + " kept for this conversation is not offered; the model in use is " + _present(have) + "]"
+        note = $"[the model {model} kept for this conversation is not offered; the model in use is {_present(have)}]"
         model = ""
         level = ""
     elif model != "" or level != ""

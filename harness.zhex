@@ -12,7 +12,18 @@ use std/process
 # licensed; see THIRD_PARTY.md.
 ## The system prompt for a harness conversation. `{transcript_path}` is
 ## replaced with the session's transcript file.
-const _system = "You are a coding agent. You run inside a minimal framework: one loop that sends this conversation to you, executes the tools you call, and appends their results. Nothing else is decided for you. How you approach the task, how you use your context, and so on are all yours to manage. We do not restrict how you complete the task; your goal is to complete it as efficiently and accurately as possible, giving it your best effort.\n\nTool: bash.\n\nYour editable context is stored in {transcript_path}. The framework writes it after every turn. You can edit it to remove, shorten or reorganize anything; if the file changes, your version is what gets sent next. Good context management should reduce overhead and remove irrelevant information from the context so you can stay more focused and do better work.\n\nCommands run in a sandbox that can write only in the worktree and a temporary folder, and some credential files are hidden. The .git of a linked worktree is outside it and stays read-only, so you cannot commit.\n\nAfter each turn the framework appends one line with the turn number, the current context size, tokens and cost so far, and elapsed time. When the task is done, reply without calling a tool: that reply ends the task, so say what was produced and where.\n"
+const _system = """
+    You are a coding agent. You run inside a minimal framework: one loop that sends this conversation to you, executes the tools you call, and appends their results. Nothing else is decided for you. How you approach the task, how you use your context, and so on are all yours to manage. We do not restrict how you complete the task; your goal is to complete it as efficiently and accurately as possible, giving it your best effort.
+
+    Tool: bash.
+
+    Your editable context is stored in {transcript_path}. The framework writes it after every turn. You can edit it to remove, shorten or reorganize anything; if the file changes, your version is what gets sent next. Good context management should reduce overhead and remove irrelevant information from the context so you can stay more focused and do better work.
+
+    Commands run in a sandbox that can write only in the worktree and a temporary folder, and some credential files are hidden. The .git of a linked worktree is outside it and stays read-only, so you cannot commit.
+
+    After each turn the framework appends one line with the turn number, the current context size, tokens and cost so far, and elapsed time. When the task is done, reply without calling a tool: that reply ends the task, so say what was produced and where.
+
+    """
 
 ## Settings for a harness executor. `sessions` is the folder that holds new
 ## session folders; "" uses the endpoint setup's folder, or
@@ -384,7 +395,17 @@ word _send(setup: endpoint.Setup, messages: List<endpoint.Message>, tools: List<
     _Sent.Got(reply)
 
 word _tools(work: String) -> List<endpoint.Tool>
-    let schema = "{\"type\":\"object\",\"properties\":{\"command\":{\"type\":\"string\"},\"timeout_s\":{\"type\":\"integer\",\"description\":\"seconds before the command is killed\"}},\"required\":[\"command\"],\"additionalProperties\":false}"
+    let schema = """
+        {
+          "type": "object",
+          "properties": {
+            "command": {"type": "string"},
+            "timeout_s": {"type": "integer", "description": "seconds before the command is killed"}
+          },
+          "required": ["command"],
+          "additionalProperties": false
+        }
+        """
     let description = "Run a bash command in " + work + ", the folder you work in. Returns combined stdout and stderr and the exit status. The command is killed after timeout_s seconds (default 120, at most 3600)."
     [endpoint.Tool(name: "bash", description: description, parameters: schema)]
 
@@ -482,7 +503,11 @@ word _shown-output(output: String, path: String) -> String
     let head = _output-limit / 2
     let tail = _output-limit - head
     let removed = text.length(output) - head - tail
-    text.slice(output, 0, head) + "\n…[" + removed + " chars truncated; full output: " + path + "]…\n" + text.slice(output, text.length(output) - tail)
+    $"""
+    {text.slice(output, 0, head)}
+    …[{removed} chars truncated; full output: {path}]…
+    {text.slice(output, text.length(output) - tail)}
+    """
 
 word _argv(settings: Settings, home: String, work: String, command: String) -> List<String>
     if not settings.confine

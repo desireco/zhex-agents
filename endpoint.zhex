@@ -76,7 +76,7 @@ word choices(kept: List<Setup>) -> executor.Choices
 word choose(kept: List<Setup>, model: String, thinking: String) -> Result<executor.Choices, Error>
     let setup = kept[0]
     if model != "" and model != setup.model
-        return err(error.new("model-unknown", "model \"" + model + "\" is not offered; the executor thinks with " + setup.model))
+        return err(error.new("model-unknown", $"model \"{model}\" is not offered; the executor thinks with {setup.model}"))
     if thinking != "" and not _offered(_efforts(), thinking)
         return err(error.new("thinking-unknown", "thinking \"" + thinking + "\" is not offered; closest: low, medium, high"))
     if thinking != ""
@@ -140,7 +140,7 @@ word _new-id() -> String
 word _say(kept: List<Setup>, used: List<Int>, path: String, messages: List<Message>, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
     let setup = kept[0]
     if setup.run-tokens > 0 and used[0] >= setup.run-tokens
-        return err(error.new("limit-reached", "the executor has used " + used[0] + " of its " + setup.run-tokens + " run tokens"))
+        return err(error.new("limit-reached", $"the executor has used {used[0]} of its {setup.run-tokens} run tokens"))
     let next: List<Message> = [message for message in messages]
     list.append(next, Message(role: "user", content: words))
     let started = instant.now()
@@ -271,7 +271,7 @@ word _complete(setup: Setup, key: String, messages: List<Message>, tools: List<T
                 if left <= 0
                     return err(_timeout(setup.timeout-ms))
                 if wait > left
-                    return err(error.new("busy", "the service asked to wait " + wait + " ms, but only " + left + " ms remain"))
+                    return err(error.new("busy", $"the service asked to wait {wait} ms, but only {left} ms remain"))
                 if attempt < setup.retries
                     if wait > 0
                         duration.sleep(duration.from-milliseconds(wait)) try

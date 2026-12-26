@@ -23,7 +23,7 @@ word _check-head(tree: checkout.Tree, at: saved.Progress) -> Unit
     let head = checkout.git-output(tree.folder, ["rev-parse", "HEAD"]) try
     let ref = checkout.git-output(tree.repository, ["rev-parse", "refs/heads/" + tree.branch]) try
     if head != at.start or ref != at.start
-        return err(error.new("ticket", "branch " + tree.branch + " changed since the build; expected " + at.start + ", found " + ref))
+        return err(error.new("ticket", $"branch {tree.branch} changed since the build; expected {at.start}, found {ref}"))
 
 # Much of what is shown was written by an agent or by others.
 word _print(words: String) -> Unit

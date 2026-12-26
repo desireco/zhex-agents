@@ -112,7 +112,7 @@ word _write-pages(root: String, pages: List<List<Json>>) -> Unit
         file.write(_page-json(pages[i], more, cursor) try, root + "/board-" + int.to-string(i + 1) + ".json") try
 
 word _fake(root: String) -> Unit
-    let body = "#!/bin/sh\nset -eu\nprintf '%s\\n' \"$*\" >> " + root + "/gh.log\n" + "if [ \"$1 $2\" = 'api graphql' ]; then\n  page=1\n  for a in \"$@\"; do\n    case \"$a\" in\n      cursor=page-*) page=${a#cursor=page-} ;;\n    esac\n  done\n  cat " + root + "/board-$page.json\n  exit 0\nfi\n" + "echo \"unexpected gh: $*\" >&2\nexit 1\n"
+    let body = "#!/bin/sh\nset -eu\n{ printf '%s' \"$*\" | tr -s '\\n ' ' '; echo; } >> " + root + "/gh.log\n" + "if [ \"$1 $2\" = 'api graphql' ]; then\n  page=1\n  for a in \"$@\"; do\n    case \"$a\" in\n      cursor=page-*) page=${a#cursor=page-} ;;\n    esac\n  done\n  cat " + root + "/board-$page.json\n  exit 0\nfi\n" + "echo \"unexpected gh: $*\" >&2\nexit 1\n"
     _exec(root + "/fake", body)
 
 word _setup(root: String, nodes: List<Json>, open: String = "5", extra: String = "") -> Unit

@@ -76,7 +76,16 @@ word _titles(found: List<Finding>) -> String
     text.join(["- " + one.title for one in found], "\n")
 
 word _ask(context: agent.Context, state: agent.State, folder: String, mind: Mind) -> agent.Step
-    let question = _reader + "\n\nRead as much as the question needs, and look for what is true in the code, not for what could be said about any program.\n\n" + mind.questions[mind.asked] + "\n\nFound already by others, not to be said again:\n" + _titles(mind.found)
+    let question = $"""
+        {_reader}
+
+        Read as much as the question needs, and look for what is true in the code, not for what could be said about any program.
+
+        {mind.questions[mind.asked]}
+
+        Found already by others, not to be said again:
+        {_titles(mind.found)}
+        """
     let ways = [
         decide.Way("found", "there is something", {"findings": _form}),
         decide.Way("nothing", "you looked and there is nothing to say")
@@ -97,7 +106,16 @@ word _wrong(answer: decide.Decision) -> String
 word _check(context: agent.Context, state: agent.State, folder: String, mind: Mind, at: Int) -> agent.Step
     let one = mind.found[at]
     let before = [each for each in mind.found if each.state == "true"]
-    let question = _reader + "\n\nSomebody says this about it. Do not believe them: look in the code whether it is so, and try to show that it is not.\n\n" + one.words + "\n\nThese are known to be true already:\n" + _titles(before)
+    let question = $"""
+        {_reader}
+
+        Somebody says this about it. Do not believe them: look in the code whether it is so, and try to show that it is not.
+
+        {one.words}
+
+        These are known to be true already:
+        {_titles(before)}
+        """
     let ways = [
         decide.Way("true", "you saw in the code that it is so", {"shows": "the file and line, and why it happens", "weight": _weights}),
         decide.Way("false", "it is not so, or cannot happen"),
@@ -132,7 +150,16 @@ word _report(mind: Mind) -> String
     for at in range(0, list.length(good))
         let one = good[at]
         let kind = ["lost or gets out", "wrong result", "somebody is stuck", "the rest"][one.weight - 1]
-        list.append(out, "## " + (at + 1) + ". " + one.title + "\n\n" + kind + ", from the question " + decide.title(mind.questions[one.question]) + "\n\n" + text.trim(text.join(text.split(one.words, "\n")[1:], "\n")) + "\n\nSeen again: " + one.shows)
+        let shown = text.trim(text.join(text.split(one.words, "\n")[1:], "\n"))
+        list.append(out, $"""
+            ## {at + 1}. {one.title}
+
+            {kind}, from the question {decide.title(mind.questions[one.question])}
+
+            {shown}
+
+            Seen again: {one.shows}
+            """)
     for state, heading in {"known": "Said already by another one", "false": "Not so, says the second reader"}
         let rest = ["- " + one.title + " (" + one.shows + ")" for one in mind.found if one.state == state]
         if list.length(rest) > 0

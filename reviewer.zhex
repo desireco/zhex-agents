@@ -29,7 +29,11 @@ word _manual() -> guide.Guide
         settings: known.settings("REVIEWER", "reviews", "none", "codex"),
         documents: [guide.Doc("reviews/<id>/result.json", "none", "reads and writes", "verdict, words")],
         files: [guide.Place("~/.zhex-agents/{name}/reviews/<id>/", "result.json, and the copy of a review that was stopped", "program only")],
-        example: "zhex run reviewer.zhex tell \"/work/app main..fix\"\nzhex run reviewer.zhex run\nzhex run reviewer.zhex status")
+        example: """
+            zhex run reviewer.zhex tell "/work/app main..fix"
+            zhex run reviewer.zhex run
+            zhex run reviewer.zhex status
+            """)
 
 word _review(context: agent.Context, state: agent.State, item: agent.Item) -> Result<agent.Step, Error>
     let parts = basics.words(item.words)

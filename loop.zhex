@@ -132,7 +132,7 @@ word _in-order(path: String, saved: task.Task, folder: String, conditions: List<
                 return err(error.new("limit-reached", reason))
         if source.name != job.source
             if job.source != ""
-                console.err("note: goes on with " + source.name + "; " + job.source + " " + _why-left(where, job, lines, shut))
+                console.err($"note: goes on with {source.name}; {job.source} {_why-left(where, job, lines, shut)}")
                 words = first + "\n\n" + _took-over
             _change-source(path, job, source, on-write) try
             job = task.parse(file.read(path) try) try
@@ -203,7 +203,11 @@ word _steps(path: String, job: task.Task, folder: String, talk: executor.Talk, t
     var failed = ""
     var refusals = 0
     for step in range(1, job.step-limit + 1)
-        let done = _step(path, job, folder, talk, track, reply-to, words + "\n\n" + _report, job.attempts + step, on-write) try
+        let done = _step(path, job, folder, talk, track, reply-to, $"""
+            {words}
+
+            {_report}
+            """, job.attempts + step, on-write) try
         if done.refused
             refusals = refusals + 1
             if refusals < executor.refusal-limit and step < job.step-limit
@@ -231,7 +235,11 @@ word _steps(path: String, job: task.Task, folder: String, talk: executor.Talk, t
 # it is told and goes on; the third refusal in a run is the owner's to look at.
 
 word _refused(reason: String) -> String
-    "Your last turn was stopped: " + text.slice(reason, 0, 600) + "\n\nThat permission is not given. Go on without it, in a way that stays inside your work folder. Do not try to get the same thing by another route. If the task cannot be done without it, stop and report `blocked:` with what you need and why."
+    $"""
+    Your last turn was stopped: {text.slice(reason, 0, 600)}
+
+    That permission is not given. Go on without it, in a way that stays inside your work folder. Do not try to get the same thing by another route. If the task cannot be done without it, stop and report `blocked:` with what you need and why.
+    """
 
 const _checking = "running"
 
@@ -298,7 +306,13 @@ word _feedback(body: String, verdict: checks.Verdict) -> String
         "It printed nothing."
     else
         "The end of its output:\n\n" + verdict.output
-    body + "\n\n---\n\nYou reported this task as done, but a check disagrees: " + verdict.failed + ". Fix the cause, not the check. " + output
+    $"""
+    {body}
+
+    ---
+
+    You reported this task as done, but a check disagrees: {verdict.failed}. Fix the cause, not the check. {output}
+    """
 
 type _Step = record
     said: Outcome

@@ -60,11 +60,11 @@ word check(job: task.Task) -> Result<Unit, Error>
     if result.exit-code != 0
         return err(remote.ssh-failure(job.machine, result))
     let doc = json.parse(text.trim(result.stdout)) catch problem
-        return err(error.new("machine-unreachable", "the machine " + job.machine + " answered badly: " + error.message(problem)))
+        return err(error.new("machine-unreachable", $"the machine {job.machine} answered badly: {error.message(problem)}"))
     let missing: List<String> = []
     let version = json.int(doc, "version") catch 0
     if version != remote.protocol
-        list.append(missing, "runner version " + version + " (this side uses " + remote.protocol + "); fix it with runner machine install " + job.machine)
+        list.append(missing, $"runner version {version} (this side uses {remote.protocol}); fix it with runner machine install {job.machine}")
     let git = json.bool(doc, "git") catch true
     if not git and not list.contains(missing, "git is not installed")
         list.append(missing, "git is not installed")
@@ -72,7 +72,7 @@ word check(job: task.Task) -> Result<Unit, Error>
         if not list.contains(missing, shown)
             list.append(missing, shown)
     if list.length(missing) > 0
-        return err(error.new("machine-missing", "the machine " + job.machine + " is missing: " + text.join(missing, "; ")))
+        return err(error.new("machine-missing", $"the machine {job.machine} is missing: {text.join(missing, "; ")}"))
     ok()
 
 word _program(argv: List<String>) -> String
@@ -214,7 +214,7 @@ word _doctor-machine(host: String) -> Result<Unit, Error>
     if result.exit-code != 0
         return err(remote.ssh-failure(host, result))
     let doc = json.parse(text.trim(result.stdout)) catch problem
-        return err(error.new("machine-unreachable", "the machine " + host + " answered badly: " + error.message(problem)))
+        return err(error.new("machine-unreachable", $"the machine {host} answered badly: {error.message(problem)}"))
     print(json.encode(doc) try)
     ok()
 
