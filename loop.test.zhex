@@ -64,7 +64,7 @@ word test-two-turns-then-review()
     check.equal(test-support.field(path, "attempts") try, "2")
     check.equal(test-support.field(path, "reply") try, "\"done\"")
     let heard = file.read(root + "/work/heard") try
-    check.equal(heard, "script: working on it, done\nContinue the task. Its instruction has not changed.\n")
+    check.equal(heard, "script: working on it, done\nGo on with the task now. Its instruction has not changed. Do the next part of the work in this turn: read what you need, change the files, run the tests. A reply without work ends nothing.\n")
 
 word test-blocked-keeps-the-reason()
     let root = scratch-loop() try

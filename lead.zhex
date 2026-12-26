@@ -168,7 +168,11 @@ word _known(context: agent.Context, folder: String, goal: Goal, steps: List<Step
         "What happened lately:\n" + agent.recent(context) try
     ], "\n\n")
 
-const _form = "for each step a line `# title`, a line `needs: none` or `needs: 1, 2` with the numbers of steps before it, and then its ticket: what is true today, what is wanted, what is decided, and how it is tested. A builder reads only its own ticket. Few steps, each useful by itself"
+const _form = """>
+    for each step a line `# title`, a line `needs: none` or `needs: 1, 2` with the numbers of
+    steps before it, and then its ticket: what is true today, what is wanted, what is decided,
+    and how it is tested. A builder reads only its own ticket. Few steps, each useful by itself
+    """
 
 word _save(mind: Mind) -> String
     json.encode(mind) try

@@ -25,9 +25,18 @@ type Outcome = record
 
 const _reply-limit = 20_000
 
-const _report = "When you stop, end your reply with one line that says how the task stands. Write `done` if every part of it is finished. Write `blocked: ` and the reason if you cannot go on without the owner. If work remains that you can do, write `continue`."
+const _report = """>
+    When you stop, end your reply with one line that says how the task stands. Write `done` if
+    every part of it is finished. Write `blocked: ` and the reason if you cannot go on without
+    the owner. If work remains that you can do, do not stop: go on with it now. Write `continue`
+    only when you were cut off in the middle, never as the whole reply.
+    """
 
-const _go-on = "Continue the task. Its instruction has not changed."
+const _go-on = """>
+    Go on with the task now. Its instruction has not changed. Do the next part of the work in
+    this turn: read what you need, change the files, run the tests. A reply without work ends
+    nothing.
+    """
 
 word _ignore(path: String) -> Unit
     pass
@@ -235,10 +244,12 @@ word _steps(path: String, job: task.Task, folder: String, talk: executor.Talk, t
 # it is told and goes on; the third refusal in a run is the owner's to look at.
 
 word _refused(reason: String) -> String
-    $"""
+    $""">
     Your last turn was stopped: {text.slice(reason, 0, 600)}
 
-    That permission is not given. Go on without it, in a way that stays inside your work folder. Do not try to get the same thing by another route. If the task cannot be done without it, stop and report `blocked:` with what you need and why.
+    That permission is not given. Go on without it, in a way that stays inside your work folder.
+    Do not try to get the same thing by another route. If the task cannot be done without it,
+    stop and report `blocked:` with what you need and why.
     """
 
 const _checking = "running"
