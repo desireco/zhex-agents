@@ -335,8 +335,7 @@ word _on-usage-update(watch: _Watch, update: acp.SessionUpdate, events: (executo
             pass
 
 word _stop-watch(watch: _Watch, event: executor.Event, session: String) -> Unit
-    let decide = watch.decide
-    let why = decide(event)
+    let why = watch.decide(event)
     if why != "" and watch.stopped[0] == ""
         watch.stopped[0] = why
         acp.cancel(watch.client, session) catch problem

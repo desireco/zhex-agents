@@ -274,14 +274,13 @@ word test-a-talk-says-what-it-offers()
     check.equal(have.models[0].name, have.models[0].value)
     check.equal(have.thinking, "medium")
     check.equal(list.length(have.levels), 3)
-    let pick = talk.choose
-    let tiny = pick("local/tiny", "") try
+    let tiny = talk.choose("local/tiny", "") try
     check.equal(tiny.model, "local/tiny")
     check.equal(list.length(tiny.levels), 1)
     check.equal(tiny.levels[0].value, "low")
     check.equal(tiny.thinking, "low")
     var code = ""
-    let refused = pick("", "high") catch problem
+    let refused = talk.choose("", "high") catch problem
         code = error.code(problem)
         executor.Choices(models: [], model: "", levels: [], thinking: "")
     check.equal(code, "thinking-unknown")
@@ -291,8 +290,7 @@ word test-a-talk-says-what-it-offers()
     defer executor.close(clerk)
     check.equal(clerk.choices.model, "Default")
     check.equal(list.length(clerk.choices.models), 1)
-    let choose = clerk.choose
-    check.equal((choose("Default", "") try).model, "Default")
+    check.equal((clerk.choose("Default", "") try).model, "Default")
 
 word test-thinking-level-depends-on-the-model()
     let root = test-support.scratch() try

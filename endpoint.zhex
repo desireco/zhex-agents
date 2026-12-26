@@ -154,8 +154,7 @@ word _say(kept: List<Setup>, used: List<Int>, path: String, messages: List<Messa
         list.remove-at(messages, 0)
     list.append-all(messages, next)
     let spent = duration.to-milliseconds(duration.between(started, instant.now()))
-    let events = setup.events
-    events(executor.Event.Usage(reply.tokens, reply.tokens, reply.cost, spent))
+    setup.events(executor.Event.Usage(reply.tokens, reply.tokens, reply.cost, spent))
     ok(reply)
 
 word _close(_reason: String) -> Unit

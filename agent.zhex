@@ -378,8 +378,7 @@ word read-state(home: String) -> State
 word _load(definition: Agent, home: String) -> State
     let path = file.join(home, "state.json")
     if not file.exists(path)
-        let init = definition.init
-        let fresh = init(State()) try
+        let fresh = definition.init(State()) try
         _save(home, fresh) try
         return fresh
     read-state(home) try
@@ -608,12 +607,8 @@ word _result(item: Item) -> String
 const _step-limit = 20
 
 word _run(definition: Agent, home: String, before: State, limit: Int, turn: Option<serve.Turn> = Option.None, target: Int = 0) -> Result<serve.Answer, Error>
-    let wake = definition.wake
-    let step = definition.step
-    let failed = definition.failed
-    let rest = definition.rest
     let saved = json.encode(before) try
-    var state = wake(before) try
+    var state = definition.wake(before) try
     if json.encode(state) try != saved
         _save(home, state) try
     var reply = ""
@@ -644,13 +639,13 @@ word _run(definition: Agent, home: String, before: State, limit: Int, turn: Opti
             books: definition.books)
         if kept.phase == "" and kept.asked == 0 and kept.seen == ""
             journal.add(_kept-in(definition, home), "item " + item.id + " starts: " + item.words) try
-        let answer = step(context, state, item) catch problem
+        let answer = definition.step(context, state, item) catch problem
             journal.add(_kept-in(definition, home), "item " + item.id + " failed: " + error.message(problem)) try
-            failed(state, item, problem)
+            definition.failed(state, item, problem)
             return err(problem)
         let finished = _finish(answer, item) catch problem
             journal.add(_kept-in(definition, home), "item " + item.id + " failed: " + error.message(problem)) try
-            failed(state, item, problem)
+            definition.failed(state, item, problem)
             return err(problem)
         state = answer.state
         _save(home, state) try
@@ -660,7 +655,7 @@ word _run(definition: Agent, home: String, before: State, limit: Int, turn: Opti
         if _report(turn, finished) try
             return ok(serve.Answer(""))
     let limited = _next(state) >= 0
-    _save(home, rest(state) try) try
+    _save(home, definition.rest(state) try) try
     ok(serve.Answer(reply, limited))
 
 # Receive may reorder the items. Remember their ids before it changes the list.
@@ -688,8 +683,7 @@ word _prompt(definition: Agent, home: String, turn: serve.Turn, words: String) -
     let old: Set<Int> = set.new()
     for item in before.items
         set.add(old, item.id)
-    let receive = definition.receive
-    let state = receive(before, words) try
+    let state = definition.receive(before, words) try
     let id = _added(state, old, count) try
     _save(home, state) try
     ok(_run(definition, home, state, _step-limit, Option.Some(turn), id) try)
@@ -824,8 +818,7 @@ word _tell(definition: Agent, home: String, words: String) -> Unit
         print("saved; the run that is going takes it up")
         return
     defer file.unlock(lock)
-    let receive = definition.receive
-    _save(home, receive(_load(definition, home) try, words) try) try
+    _save(home, definition.receive(_load(definition, home) try, words) try) try
 
 word _answer-command(definition: Agent, home: String, args: List<String>) -> Unit
     let id = text.to-int(args[1]) catch 0
@@ -853,13 +846,12 @@ word _answer-command(definition: Agent, home: String, args: List<String>) -> Uni
 # A command of the agent's own.
 word _own(definition: Agent, home: String, action: Action, args: List<String>) -> Unit
     let context = Context(executor: _counted(definition, home) try, instructions: definition.instructions, home: home, note-limit: definition.note-limit, skills: definition.skills, runner: definition.runner, limits: definition.limits, books: definition.books)
-    let call = action.call
     if not action.writes
-        call(context, _load(definition, home) try, args) try
+        action.call(context, _load(definition, home) try, args) try
         return
     let lock = file.lock(file.join(home, "state.lock")) try
     defer file.unlock(lock)
-    _save(home, call(context, _load(definition, home) try, args) try) try
+    _save(home, action.call(context, _load(definition, home) try, args) try) try
 
 word _help(definition: Agent) -> String
     let rows = ["usage: " + definition.name + " <command>"]

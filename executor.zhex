@@ -85,8 +85,7 @@ word _quiet(_session: String) -> Unit
 ## Ask the agent what it has used when no turn is going, for one that reports
 ## its plan only when asked. The answer arrives with the executor's events.
 word ask-plan(talk: Talk) -> Unit
-    let ask = talk.ask-plan
-    ask(talk.session)
+    talk.ask-plan(talk.session)
 
 ## Something that can hold a conversation. `edits-files` is true when it can
 ## do work in a folder. `open` takes a session, "" for a new one, and a folder.
@@ -101,14 +100,12 @@ const refusal-limit = 3
 
 ## Start a conversation, or continue the one session names.
 word open(executor: Executor, session: String, folder: String) -> Talk
-    let start = executor.open
-    start(session, folder) try
+    executor.open(session, folder) try
 
 ## Send words and wait for the reply. `answer` is called with each question
 ## and returns one of its choices; any other text refuses.
 word say(talk: Talk, words: String, answer: (Question) -> String) -> Reply
-    let send = talk.say
-    send(words, answer) try
+    talk.say(words, answer) try
 
 ## Say something, and when a permission is refused, say what was refused and
 ## `told`, which is what the agent may do, so that it goes on in the same
@@ -133,8 +130,7 @@ word say-with-refusals(talk: Talk, words: String, answer: (Question) -> String, 
 
 ## End the conversation. It can be continued later by its session.
 word close(talk: Talk) -> Unit
-    let stop = talk.close
-    stop("")
+    talk.close("")
 
 ## The first choice of a kind, such as "allow_once" or "reject_once", or "" when
 ## the question offers none, which refuses it.

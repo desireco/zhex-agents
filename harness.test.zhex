@@ -121,8 +121,7 @@ word test-a-harness-conversation-offers-levels()
     check.equal(have.model, "test-model")
     check.equal(list.length(have.models), 1)
     check.equal(list.length(have.levels), 3)
-    let pick = talk.choose
-    let high = pick("", "high") try
+    let high = talk.choose("", "high") try
     check.equal(high.thinking, "high")
     check.equal((executor.say(talk, "hi", no) try).words, "Hello")
     let all = requests(srv) try

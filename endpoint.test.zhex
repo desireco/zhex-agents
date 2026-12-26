@@ -173,12 +173,11 @@ word test-a-conversation-offers-its-model-and-levels()
     check.equal(have.model, "test-model")
     check.equal(have.thinking, "medium")
     check.equal(list.length(have.levels), 3)
-    let pick = talk.choose
-    let high = pick("", "high") try
+    let high = talk.choose("", "high") try
     check.equal(high.thinking, "high")
     check.equal(high.model, "test-model")
     var code = ""
-    let other = pick("another", "") catch problem
+    let other = talk.choose("another", "") catch problem
         code = error.code(problem)
         executor.Choices(models: [], model: "", levels: [], thinking: "")
     check.equal(code, "model-unknown")

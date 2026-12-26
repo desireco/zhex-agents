@@ -469,7 +469,6 @@ word _run-tool(call: executor.ToolCall, setup: endpoint.Setup, settings: Setting
             return ok(problem)
     let timeout = text.to-int(timeout-text) catch (_default-timeout)
     let output-path = file.join(home, "outputs/t" + turn + "_c" + index + ".txt")
-    let events = settings.events
     let argv = _argv(settings, home, work, command)
     let environment = _environment(setup, settings, home)
     let options = process.ProcessOptions(
@@ -479,13 +478,13 @@ word _run-tool(call: executor.ToolCall, setup: endpoint.Setup, settings: Setting
         max-bytes: 64_000_000,
         inherit-env: false,
         env: environment)
-    events(executor.Event.CommandStarted(command))
+    settings.events(executor.Event.CommandStarted(command))
     let result = process.run(argv, options) catch problem
         if error.code(problem) == "cancelled"
-            events(executor.Event.CommandEnded(command, "[cancelled]", ""))
+            settings.events(executor.Event.CommandEnded(command, "[cancelled]", ""))
             return err(problem)
         let message = "bash: could not run the command: " + error.message(problem)
-        events(executor.Event.CommandEnded(command, "[failed]", message))
+        settings.events(executor.Event.CommandEnded(command, "[failed]", message))
         return ok(message)
     file.write(result.stdout, output-path) catch problem
         console.err("note: could not save output: " + error.message(problem))
@@ -494,7 +493,7 @@ word _run-tool(call: executor.ToolCall, setup: endpoint.Setup, settings: Setting
         "[killed after " + timeout + " s]"
     else
         "[exit " + result.exit-code + ", " + _seconds(result.duration-ms) + " s]"
-    events(executor.Event.CommandEnded(command, status, result.stdout))
+    settings.events(executor.Event.CommandEnded(command, status, result.stdout))
     if text.trim(shown) == ""
         return ok(status)
     ok(_trim-end-newlines(shown) + "\n" + status)

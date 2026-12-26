@@ -99,8 +99,7 @@ word _close-all(host: _Host) -> Unit
     for id in map.keys(host.talks)
         match host.talks[id]
             case Option.Some(talk)
-                let close = talk.close
-                close("")
+                talk.close("")
             case Option.None
                 pass
 
@@ -134,8 +133,7 @@ word _load(host: _Host, turn: acp.Turn, params: Json) -> acp.Reply
 ## Open the conversation in the session's folder and return the model options
 ## to show the client.
 word _prepare(host: _Host, id: String, params: Json) -> Result<List<Json>, Error>
-    let open = host.open
-    open(file.join(host.root, id)) try
+    host.open(file.join(host.root, id)) try
     let cwd = json.text(params, "cwd") catch "."
     map.put(host.folders, id, cwd)
     if not host.on
@@ -185,8 +183,7 @@ word _open-talk(host: _Host, id: String, session: String, cwd: String) -> Option
     Option.Some(talk)
 
 word _pick(host: _Host, id: String, talk: executor.Talk, model: String, thinking: String) -> Result<executor.Choices, Error>
-    let choose = talk.choose
-    let after = choose(model, thinking) try
+    let after = talk.choose(model, thinking) try
     map.put(host.shown, id, after)
     ok(after)
 
@@ -335,8 +332,7 @@ word _prompt(host: _Host, wire: acp.Turn, params: Json) -> acp.Reply
             return _failure(problem)
         _write-kept(host, id, saved.with(note: "")) catch problem
             return _failure(problem)
-    let run = host.run
-    let reply = run(file.join(host.root, id), turn, words) catch problem
+    let reply = host.run(file.join(host.root, id), turn, words) catch problem
         _drop-talk(host, id)
         if acp.turn-cancelled(wire)
             return acp.Reply.Ok(acp.prompt-result("cancelled"))
