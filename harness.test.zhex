@@ -124,7 +124,7 @@ word test-a-harness-conversation-offers-levels()
     let pick = talk.choose
     let high = pick("", "high") try
     check.equal(high.thinking, "high")
-    check.equal((executor.say(talk, "hi", no(_)) try).words, "Hello")
+    check.equal((executor.say(talk, "hi", no) try).words, "Hello")
     let all = requests(srv) try
     let reasoning = json.object(all[-1], "reasoning") try
     check.equal(json.text(reasoning, "effort") try, "high")
@@ -147,7 +147,7 @@ word test-a-task-done-in-several-commands()
     let who = harness.new(setup(srv.address, root), settings)
     let talk = executor.open(who, session, work) try
     defer executor.close(talk)
-    let reply = executor.say(talk, "Do the task.", no(_)) try
+    let reply = executor.say(talk, "Do the task.", no) try
     check.equal(reply.words, "Finished.\ndone")
     check.equal(file.read(work + "/file") try, "one\n")
     check.equal(list.length(requests(srv) try), 3)
@@ -179,7 +179,7 @@ word test-damaged-meter-refuses-with-path()
     let who = harness.new(config, harness.Settings(sessions: root + "/sessions", confine: false))
     let talk = executor.open(who, session, work) try
     var message = ""
-    let _reply = executor.say(talk, "go", no(_)) catch problem
+    let _reply = executor.say(talk, "go", no) catch problem
         message = error.message(problem)
         executor.Reply("")
     executor.close(talk)
@@ -195,7 +195,7 @@ word test-session-outside-sessions-folder-is-refused()
     var message = ""
     let _talk = executor.open(who, outside, root) catch problem
         message = error.message(problem)
-        executor.Talk(session: "", say: _fail-say(_, _), close: _close-talk(_))
+        executor.Talk(session: "", say: _fail-say, close: _close-talk)
     check.true(text.index-of(message, "outside the sessions folder") >= 0, message)
 
 word _fail-say(_words: String, _answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
@@ -217,7 +217,7 @@ word test-open-session-cache-is-used-when-unconfined()
     let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: false))
     let talk = executor.open(who, session, work) try
     defer executor.close(talk)
-    executor.say(talk, "go", no(_)) try
+    executor.say(talk, "go", no) try
     let results = tool-results(session) try
     check.equal(list.length(results), 1)
     check.true(text.index-of(results[0], session + "/tmp/.cache/go-build") >= 0, results[0])
@@ -242,7 +242,7 @@ word test-invalid-tool-arguments-are-answered()
     let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: true))
     let talk = executor.open(who, session, work) try
     defer executor.close(talk)
-    check.equal((executor.say(talk, "go", no(_)) try).words, "ok")
+    check.equal((executor.say(talk, "go", no) try).words, "ok")
     check.false(file.exists(work + "/bad"), "an invalid tool call ran nothing")
     let results = tool-results(session) try
     check.equal(list.length(results), 5)
@@ -267,7 +267,7 @@ word test-command-over-limit-and-long-output()
     let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: true))
     let talk = executor.open(who, session, work) try
     defer executor.close(talk)
-    check.equal((executor.say(talk, "go", no(_)) try).words, "ok")
+    check.equal((executor.say(talk, "go", no) try).words, "ok")
     let results = tool-results(session) try
     check.true(text.index-of(results[0], "[killed after 1 s]") >= 0, results[0])
     let full = session + "/outputs/t2_c1.txt"
@@ -297,7 +297,7 @@ word test-an-edited-transcript-is-used-next()
     let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: true))
     let talk = executor.open(who, session, work) try
     defer executor.close(talk)
-    check.equal((executor.say(talk, "ORIGINAL_TASK", no(_)) try).words, "seen")
+    check.equal((executor.say(talk, "ORIGINAL_TASK", no) try).words, "seen")
     let second = request-content(srv, 1) try
     check.true(text.index-of(second, "EDITED_TASK") >= 0, second)
     check.false(text.index-of(second, "ORIGINAL_TASK") >= 0, second)
@@ -320,7 +320,7 @@ word test-a-broken-edit-restores-the-last-good()
     let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: true))
     let talk = executor.open(who, session, work) try
     defer executor.close(talk)
-    check.equal((executor.say(talk, "TASK_MARK", no(_)) try).words, "recovered")
+    check.equal((executor.say(talk, "TASK_MARK", no) try).words, "recovered")
     let second = request-content(srv, 1) try
     check.true(text.index-of(second, "TASK_MARK") >= 0, second)
     check.true(text.index-of(second, "not valid") >= 0, second)
@@ -350,7 +350,7 @@ word test-a-refused-edit-restores-the-last-good()
     let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: true))
     let talk = executor.open(who, session, work) try
     defer executor.close(talk)
-    check.equal((executor.say(talk, "TASK_REFUSED", no(_)) try).words, "after revert")
+    check.equal((executor.say(talk, "TASK_REFUSED", no) try).words, "after revert")
     check.equal(list.length(requests(srv) try), 3)
     let second = request-content(srv, 1) try
     check.true(text.index-of(second, "REFUSED_EDIT") >= 0, second)
@@ -382,20 +382,20 @@ word test-limits-and-continuing()
     let who1 = harness.new(config, limited1)
     var code = ""
     let talk1 = executor.open(who1, session1, work) try
-    let _reply1 = executor.say(talk1, "go", no(_)) catch problem
+    let _reply1 = executor.say(talk1, "go", no) catch problem
         code = error.code(problem)
         executor.Reply("")
     executor.close(talk1)
     check.equal(code, "limit-reached")
     let more1 = harness.Settings(sessions: root + "/sessions", turns: 3, run-tokens: 200_000, max-cost: 0, confine: true)
     let talk1b = executor.open(harness.new(config, more1), session1, work) try
-    check.equal((executor.say(talk1b, "continue", no(_)) try).words, "turns continued")
+    check.equal((executor.say(talk1b, "continue", no) try).words, "turns continued")
     executor.close(talk1b)
     let session2 = root + "/sessions/session2"
     let limited2 = harness.Settings(sessions: root + "/sessions", turns: 10, run-tokens: 200_000, max-cost: 12_000, confine: true)
     let talk2 = executor.open(harness.new(config, limited2), session2, work) try
     code = ""
-    let _reply2 = executor.say(talk2, "go", no(_)) catch problem
+    let _reply2 = executor.say(talk2, "go", no) catch problem
         code = error.code(problem)
         executor.Reply("")
     executor.close(talk2)
@@ -403,20 +403,20 @@ word test-limits-and-continuing()
     check.true(text.index-of(transcript-content(session2) try, "$0.000012000") >= 0, transcript-content(session2) try)
     let more2 = harness.Settings(sessions: root + "/sessions", turns: 10, run-tokens: 200_000, max-cost: 0, confine: true)
     let talk2b = executor.open(harness.new(config, more2), session2, work) try
-    check.equal((executor.say(talk2b, "continue", no(_)) try).words, "cost continued")
+    check.equal((executor.say(talk2b, "continue", no) try).words, "cost continued")
     executor.close(talk2b)
     let session3 = root + "/sessions/session3"
     let limited3 = harness.Settings(sessions: root + "/sessions", turns: 10, run-tokens: 5, max-cost: 0, confine: true)
     let talk3 = executor.open(harness.new(config, limited3), session3, work) try
     code = ""
-    let _reply3 = executor.say(talk3, "go", no(_)) catch problem
+    let _reply3 = executor.say(talk3, "go", no) catch problem
         code = error.code(problem)
         executor.Reply("")
     executor.close(talk3)
     check.equal(code, "limit-reached")
     let more3 = harness.Settings(sessions: root + "/sessions", turns: 10, run-tokens: 100, max-cost: 0, confine: true)
     let talk3b = executor.open(harness.new(config, more3), session3, work) try
-    check.equal((executor.say(talk3b, "continue", no(_)) try).words, "tokens continued")
+    check.equal((executor.say(talk3b, "continue", no) try).words, "tokens continued")
     executor.close(talk3b)
 
 word test-confinement-hidden-and-key()
@@ -449,7 +449,7 @@ word test-confinement-hidden-and-key()
     let session1 = root + "/sessions/session1"
     let locked = harness.Settings(sessions: root + "/sessions", confine: true, hidden: [work + "/secret"])
     let talk1 = executor.open(harness.new(config, locked), session1, work) try
-    check.equal((executor.say(talk1, "go", no(_)) try).words, "confined")
+    check.equal((executor.say(talk1, "go", no) try).words, "confined")
     executor.close(talk1)
     check.equal(file.read(work + "/inside.txt") try, "inside\n")
     check.false(file.exists(root + "/outside.txt"), "a confined command cannot write outside the worktree")
@@ -460,14 +460,14 @@ word test-confinement-hidden-and-key()
     let session2 = root + "/sessions/session2"
     let open = harness.Settings(sessions: root + "/sessions", confine: false)
     let talk2 = executor.open(harness.new(config, open), session2, work) try
-    check.equal((executor.say(talk2, "go", no(_)) try).words, "open")
+    check.equal((executor.say(talk2, "go", no) try).words, "open")
     executor.close(talk2)
     check.equal(file.read(root + "/outside2.txt") try, "yes\n")
     check.false(text.index-of(transcript-content(session2) try, keysecret) >= 0, "the key is removed even without confinement")
     let session3 = root + "/sessions/session3"
     let extra = harness.Settings(sessions: root + "/sessions", confine: true, writable: [root + "/extra"])
     let talk3 = executor.open(harness.new(config, extra), session3, work) try
-    check.equal((executor.say(talk3, "go", no(_)) try).words, "writable")
+    check.equal((executor.say(talk3, "go", no) try).words, "writable")
     executor.close(talk3)
     check.equal(file.read(root + "/extra/file.txt") try, "extra\n")
 
@@ -489,7 +489,7 @@ word test-session-files-are-protected()
     let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: true))
     let talk = executor.open(who, session, work) try
     defer executor.close(talk)
-    check.equal((executor.say(talk, "go", no(_)) try).words, "done")
+    check.equal((executor.say(talk, "go", no) try).words, "done")
     check.false(file.exists(session + "/transcript.json"), "the transcript is in context/")
     check.true(file.exists(session + "/context/transcript.json"))
     let results = tool-results(session) try
@@ -561,7 +561,7 @@ word test-secret-environment-variables-are-left-out()
     let session1 = root + "/sessions/session1"
     let plain = harness.Settings(sessions: root + "/sessions", confine: true)
     let talk1 = executor.open(harness.new(config, plain), session1, work) try
-    check.equal((executor.say(talk1, "go", no(_)) try).words, "ok")
+    check.equal((executor.say(talk1, "go", no) try).words, "ok")
     executor.close(talk1)
     let first = transcript-content(session1) try
     for i in range(0, 5)
@@ -570,7 +570,7 @@ word test-secret-environment-variables-are-left-out()
     let session2 = root + "/sessions/session2"
     let kept = harness.Settings(sessions: root + "/sessions", confine: true, keep-env: ["ZHEX_TEST_TOKEN_455"])
     let talk2 = executor.open(harness.new(config, kept), session2, work) try
-    check.equal((executor.say(talk2, "go", no(_)) try).words, "kept")
+    check.equal((executor.say(talk2, "go", no) try).words, "kept")
     executor.close(talk2)
     let second = transcript-content(session2) try
     check.true(text.index-of(second, "token-value-455") >= 0, second)
@@ -600,7 +600,7 @@ word test-worktree-git-file-is-read-only()
     let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: true))
     let talk = executor.open(who, session, work) try
     defer executor.close(talk)
-    check.equal((executor.say(talk, "go", no(_)) try).words, "ok")
+    check.equal((executor.say(talk, "go", no) try).words, "ok")
     let results = tool-results(session) try
     check.false(text.index-of(results[0], "[exit 0,") >= 0, results[0])
     check.equal(file.read(work + "/.git") try, before)
@@ -620,13 +620,13 @@ word test-an-impossible-cost-is-zero()
     let config = setup(srv.address, root)
     let session1 = root + "/sessions/session1"
     let talk1 = executor.open(harness.new(config, harness.Settings(sessions: root + "/sessions", confine: true)), session1, work) try
-    check.equal((executor.say(talk1, "go", no(_)) try).words, "ok")
+    check.equal((executor.say(talk1, "go", no) try).words, "ok")
     executor.close(talk1)
     let first = transcript-content(session1) try
     check.true(text.index-of(first, "cost $0.000000000") >= 0, first)
     let session2 = root + "/sessions/session2"
     let talk2 = executor.open(harness.new(config, harness.Settings(sessions: root + "/sessions", confine: true)), session2, work) try
-    check.equal((executor.say(talk2, "go", no(_)) try).words, "ok2")
+    check.equal((executor.say(talk2, "go", no) try).words, "ok2")
     executor.close(talk2)
     let second = transcript-content(session2) try
     check.true(text.index-of(second, "cost $0.000000000") >= 0, second)
@@ -670,7 +670,7 @@ word test-a-cancelled-command-ends-the-turn()
     let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: false))
     let talk = executor.open(who, session, work) try
     defer executor.close(talk)
-    check.equal((executor.say(talk, "continue", no(_)) try).words, "resumed")
+    check.equal((executor.say(talk, "continue", no) try).words, "resumed")
     check.equal(tool-results(session) try, ["[no result: the program stopped]"])
 
 word test-a-planted-link-is-not-followed()
@@ -689,7 +689,7 @@ word test-a-planted-link-is-not-followed()
     let who = harness.new(setup(srv.address, root), harness.Settings())
     let talk = executor.open(who, session, work) try
     defer executor.close(talk)
-    check.equal((executor.say(talk, "go", no(_)) try).words, "finished")
+    check.equal((executor.say(talk, "go", no) try).words, "finished")
     check.equal(file.read(victim) try, "untouched")
     check.true(text.index-of(transcript-content(session) try, "finished") >= 0)
 
@@ -724,12 +724,12 @@ word test-a-cancelled-model-call-ends-the-turn()
     let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: false))
     let talk = executor.open(who, session, work) try
     defer executor.close(talk)
-    check.equal((executor.say(talk, "again", no(_)) try).words, "continued")
+    check.equal((executor.say(talk, "again", no) try).words, "continued")
     let shown = transcript-content(session) try
     check.true(text.index-of(shown, "go") >= 0, shown)
     check.true(text.index-of(shown, "again") >= 0, shown)
 
-const _probe = "use harness\nuse endpoint\nuse executor\n\nword no(question: executor.Question) -> String\n    \"\"\n\nword main()\n    let address = console.arg(0) catch \"\"\n    let root = console.arg(1) catch \"\"\n    let session = console.arg(2) catch \"\"\n    let work = console.arg(3) catch \"\"\n    let keyname = console.arg(4) catch \"\"\n    let confined = (console.arg(5) catch \"on\") == \"on\"\n    let setup = endpoint.Setup(name: \"probe\", address: address, model: \"test-model\", key-name: keyname, folder: root + \"/chats\", timeout-ms: 5000, max-tokens: 64, retries: 0, retry-ms: 1)\n    let settings = harness.Settings(sessions: root + \"/sessions\", turns: 10, run-tokens: 200000, confine: confined)\n    let who = harness.new(setup, settings)\n    let talk = executor.open(who, session, work) catch problem\n        console.err(error.code(problem) + \": \" + error.message(problem))\n        console.exit(1)\n    let reply = executor.say(talk, \"go\", no(_)) catch problem\n        console.err(error.code(problem) + \": \" + error.message(problem))\n        executor.close(talk)\n        console.exit(1)\n    print(reply.words)\n    executor.close(talk)\n"
+const _probe = "use harness\nuse endpoint\nuse executor\n\nword no(question: executor.Question) -> String\n    \"\"\n\nword main()\n    let address = console.arg(0) catch \"\"\n    let root = console.arg(1) catch \"\"\n    let session = console.arg(2) catch \"\"\n    let work = console.arg(3) catch \"\"\n    let keyname = console.arg(4) catch \"\"\n    let confined = (console.arg(5) catch \"on\") == \"on\"\n    let setup = endpoint.Setup(name: \"probe\", address: address, model: \"test-model\", key-name: keyname, folder: root + \"/chats\", timeout-ms: 5000, max-tokens: 64, retries: 0, retry-ms: 1)\n    let settings = harness.Settings(sessions: root + \"/sessions\", turns: 10, run-tokens: 200000, confine: confined)\n    let who = harness.new(setup, settings)\n    let talk = executor.open(who, session, work) catch problem\n        console.err(error.code(problem) + \": \" + error.message(problem))\n        console.exit(1)\n    let reply = executor.say(talk, \"go\", no) catch problem\n        console.err(error.code(problem) + \": \" + error.message(problem))\n        executor.close(talk)\n        console.exit(1)\n    print(reply.words)\n    executor.close(talk)\n"
 
 word test-default-hidden-files-and-key-in-a-child()
     let root = test-support.scratch(".", true) try
@@ -808,7 +808,7 @@ word test-a-stop-in-the-middle-is-repaired()
     let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: false))
     let talk = executor.open(who, session, work) try
     defer executor.close(talk)
-    check.equal((executor.say(talk, "continue", no(_)) try).words, "resumed")
+    check.equal((executor.say(talk, "continue", no) try).words, "resumed")
     let second = request-content(srv, 1) try
     check.true(text.index-of(second, "[no result: the program stopped]") >= 0, second)
     check.true(text.index-of(transcript-content(session) try, "[no result: the program stopped]") >= 0)

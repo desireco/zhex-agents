@@ -161,7 +161,7 @@ word _read(context: agent.Context, state: agent.State, folder: String, mind: Min
         list.append(ways, decide.Way("ask", "only the owner can decide; ask all at once, each with a proposal", {"questions": "one text, numbered, each with a proposal"}))
     list.append(ways, decide.Way("write", "the ticket, ready to build", {"ticket": "the whole Markdown, its first line `# title`"}))
     list.append(ways, decide.Way("known", "it is so already, or a ticket makes no sense", {"why": "the reason, for the owner"}))
-    let found = base.decide(context, folder, p.repository, p.base, _read-question(context, mind), ways, _good-read(_)) try
+    let found = base.decide(context, folder, p.repository, p.base, _read-question(context, mind), ways, _good-read) try
     if found.name == "ask"
         let questions = decide.field(found, "questions")
         let next = mind.with(asks: mind.asks + 1, questions: questions)
@@ -196,7 +196,7 @@ word _check(context: agent.Context, state: agent.State, folder: String, mind: Mi
         decide.Way("good", "the ticket can be built as it is, without asking"),
         decide.Way("gaps", "a builder would have to guess, or the ticket says something that is not so in the code", {"gaps": "what it would have to guess, and what in the ticket is not so in the code"})
     ]
-    let found = base.decide(context, folder, p.repository, p.base, question, ways, _fine(_)) try
+    let found = base.decide(context, folder, p.repository, p.base, question, ways, _fine) try
     if found.name == "good"
         return _finish(context, state, folder, mind, "") try
     let gaps = decide.field(found, "gaps")
@@ -279,7 +279,7 @@ word main()
         name: "write",
         executor: who,
         step: _step(_, _, _),
-        receive: _receive(_, _),
+        receive: _receive,
         limits: known.limits("WRITE", "5.00"),
         commands: [agent.Action(
             name: "post",

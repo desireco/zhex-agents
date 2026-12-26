@@ -133,9 +133,9 @@ word _definition(p: Option<project.Project>) -> agent.Agent
         case Option.Some(found)
             agent.Agent(
                 name: "ticket",
-                executor: building.reviewer(found, executor.ignore(_)) try,
+                executor: building.reviewer(found, executor.ignore) try,
                 step: building.step(found, _, _, _),
-                rest: _rest(_))
+                rest: _rest)
         case Option.None
             agent.Agent(name: "ticket", executor: building.nobody(), step: _no-step(_, _, _))
 
@@ -362,7 +362,7 @@ word _act(p: project.Project, home: String, action: String, args: List<String>) 
 word _work() -> Unit
     let home = console.arg(1) try
     let p = project.handed(_project-for-home(home) try, basics.setting("TICKET_BUILDER"), basics.setting("TICKET_MOST")) try
-    let who = building.reviewer(p, executor.ignore(_)) try
+    let who = building.reviewer(p, executor.ignore) try
     building.worker(p, agent.Context(who, "", home), text.to-int(console.arg(2) try) try) try
 
 word _main() -> Unit

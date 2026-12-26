@@ -75,8 +75,8 @@ type Choice = record
     timeout-ms: Int = 1_800_000
     model: String = ""
     thinking: String = ""
-    events: (executor.Event) -> Unit = executor.ignore(_)
-    stop: (executor.Event) -> String = _never-stop(_)
+    events: (executor.Event) -> Unit = executor.ignore
+    stop: (executor.Event) -> String = _never-stop
 
 ## An executor for a known agent, or for the whole command that starts one.
 ## Without a choice it uses the agent's own model and thinking level.

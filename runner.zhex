@@ -106,7 +106,7 @@ word _manual() -> guide.Guide
             """,
         serves: false,
         json: false,
-        state: _guide-state(_))
+        state: _guide-state)
 
 word _far-run(path: String, on-write: (String) -> Unit) -> remote.Ended
     let outcome = loop.run-watch(path, on-write) catch problem
@@ -129,7 +129,7 @@ word main()
         console.fail("usage: zhex run runner.zhex <task.md>")
     let first = args[0]
     if first == "remote"
-        remote.remote-main(_far-run(_, _)) catch problem
+        remote.remote-main(_far-run) catch problem
             console.fail(error.code(problem) + ": " + error.message(problem))
         return
     if first == "remote-log"

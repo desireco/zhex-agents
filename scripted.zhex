@@ -7,7 +7,7 @@ use executor
 ## conversations; "fail: <words>" fails that turn, and "cost 0.10: <words>"
 ## says what the turn cost. What it is told is added to
 ## `heard`. `events` receives each reply as text.
-word new(replies: List<String>, heard: List<String>, events: (executor.Event) -> Unit = executor.ignore(_)) -> executor.Executor
+word new(replies: List<String>, heard: List<String>, events: (executor.Event) -> Unit = executor.ignore) -> executor.Executor
     let open = _open(replies, heard, events, _, _)
     executor.Executor("scripted", false, open)
 
@@ -17,7 +17,7 @@ word from-file(path: String) -> executor.Executor
     executor.Executor("scripted", false, _open-file(path, _, _))
 
 word _open-file(path: String, _session: String, _folder: String) -> Result<executor.Talk, Error>
-    ok(executor.Talk("scripted-1", _say-file(path, _, _), _close(_)))
+    ok(executor.Talk("scripted-1", _say-file(path, _, _), _close))
 
 word _say-file(path: String, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
     let replies = text.split(file.read(path) try, "\n===\n")
@@ -25,7 +25,7 @@ word _say-file(path: String, words: String, answer: (executor.Question) -> Strin
     if replies[0] == ""
         return err(error.new("script-ended", "the script has no more replies"))
     file.write(text.join(replies[1:], "\n===\n"), path) try
-    ok(_say([replies[0]], [], executor.ignore(_), words, answer) try)
+    ok(_say([replies[0]], [], executor.ignore, words, answer) try)
 
 ## A scripted executor that also offers models, for tests of a served agent:
 ## `models` says what a conversation with `id` offers, and `pick` what a
@@ -35,11 +35,11 @@ word with-models(replies: List<String>, heard: List<String>, models: (String) ->
     executor.Executor("scripted", false, open)
 
 word _open-with(replies: List<String>, heard: List<String>, models: (String) -> executor.Choices, pick: (String, String, String) -> Result<executor.Choices, Error>, session: String, _folder: String) -> Result<executor.Talk, Error>
-    let say = _say(replies, heard, executor.ignore(_), _, _)
+    let say = _say(replies, heard, executor.ignore, _, _)
     var id = session
     if session == ""
         id = random.uuid() catch "scripted-1"
-    ok(executor.Talk(id, say, _close(_), models(id), _pick-of(id, pick, _, _)))
+    ok(executor.Talk(id, say, _close, models(id), _pick-of(id, pick, _, _)))
 
 word _pick-of(id: String, pick: (String, String, String) -> Result<executor.Choices, Error>, model: String, thinking: String) -> Result<executor.Choices, Error>
     ok(pick(id, model, thinking) try)

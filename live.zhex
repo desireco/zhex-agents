@@ -35,7 +35,7 @@ word _never(_event: executor.Event) -> String
 ## permission mode the same way, and a harness that does not offer it is not
 ## started. `stop` looks at each usage report and returns why to stop, or ""
 ## to go on; a stopped turn is cancelled and fails with `limit-reached`.
-word new(name: String, command: List<String>, timeout-ms: Int = 1_800_000, model: String = "", thinking: String = "", events: (executor.Event) -> Unit = executor.ignore(_), mode: String = "", stop: (executor.Event) -> String = _never(_), hide-env: List<String> = []) -> executor.Executor
+word new(name: String, command: List<String>, timeout-ms: Int = 1_800_000, model: String = "", thinking: String = "", events: (executor.Event) -> Unit = executor.ignore, mode: String = "", stop: (executor.Event) -> String = _never, hide-env: List<String> = []) -> executor.Executor
     let open = _open(command, hide-env, timeout-ms, model, thinking, mode, events, stop, _, _)
     executor.Executor(name, true, open)
 
@@ -225,7 +225,7 @@ type _Rank = record
     score: Int
 
 word _closest(values: List<acp.ConfigValue>, wanted: String) -> List<String>
-    let ranked = list.sort-by([_Rank(one.value, _score(one.value, wanted)) for one in values], _by-score(_))
+    let ranked = list.sort-by([_Rank(one.value, _score(one.value, wanted)) for one in values], _by-score)
     [one.value for one in ranked[:5]]
 
 word _by-score(one: _Rank) -> Int

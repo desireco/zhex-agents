@@ -53,7 +53,7 @@ type Settings = record
     writable: List<String> = []
     hidden: List<String> = []
     keep-env: List<String> = []
-    events: (executor.Event) -> Unit = executor.ignore(_)
+    events: (executor.Event) -> Unit = executor.ignore
 
 type _Meter = record
     turn: Int = 0

@@ -249,7 +249,7 @@ word test-limits()
     check.true(text.contains(_refused(_paid(["d"], budget.Limits(max-cost: "5")), root, "run") try, "does not say what a turn costs"))
 
 word _total(totals: List<String>, _session: String, _folder: String) -> Result<executor.Talk, Error>
-    ok(executor.Talk("s", _say-total(totals, _, _), _nothing(_)))
+    ok(executor.Talk("s", _say-total(totals, _, _), _nothing))
 
 word _say-total(totals: List<String>, _words: String, _answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
     let next = totals[0]
@@ -304,7 +304,7 @@ word _picky(state: agent.State, words: String) -> Result<agent.State, Error>
 word test-refused-letter()
     let root = test-support.scratch() try
     defer test-support.clean(root)
-    let clerk = agent.Agent(name: "a", executor: _none(), receive: _picky(_, _))
+    let clerk = agent.Agent(name: "a", executor: _none(), receive: _picky)
     mail.send(root, mail.Letter(words: "gold")) try
     _do(clerk, root, "run") try
     check.equal((_state(root) try).items, [])
@@ -349,8 +349,8 @@ word test-two-at-once-are-counted()
     let root = test-support.scratch() try
     defer test-support.clean(root)
     let limits = budget.Limits(max-turns: 3)
-    let one = budget.guard(executor.Talk("1", _slow(_, _), _nothing(_)), root, limits)
-    let two = budget.guard(executor.Talk("2", _slow(_, _), _nothing(_)), root, limits)
+    let one = budget.guard(executor.Talk("1", _slow, _nothing), root, limits)
+    let two = budget.guard(executor.Talk("2", _slow, _nothing), root, limits)
     let refuse = executor.choose("reject_once", _)
     for talk in [one, two, one]
         executor.say(talk, "x", refuse) try

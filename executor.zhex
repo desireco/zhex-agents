@@ -72,8 +72,8 @@ type Talk = record
     say: (String, (Question) -> String) -> Result<Reply, Error>
     close: (String) -> Unit
     choices: Choices = Choices(models: [], model: "", levels: [], thinking: "")
-    choose: (String, String) -> Result<Choices, Error> = _keep-own(_, _)
-    ask-plan: (String) -> Unit = _quiet(_)
+    choose: (String, String) -> Result<Choices, Error> = _keep-own
+    ask-plan: (String) -> Unit = _quiet
 
 word _keep-own(_model: String, _thinking: String) -> Result<Choices, Error>
     ok(Choices(models: [], model: "", levels: [], thinking: ""))

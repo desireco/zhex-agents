@@ -25,7 +25,7 @@ const _tries = 3
 ## decision and its reason go to the journal. `check` can refuse a decision as
 ## well: it says what is wrong with it, or "". `look-in` is a folder the model
 ## may read; give it a copy, as some agents can write in their folder.
-word one(context: agent.Context, question: String, ways: List<Way>, check: (Decision) -> String = _fine(_), look-in: String = "") -> Decision
+word one(context: agent.Context, question: String, ways: List<Way>, check: (Decision) -> String = _fine, look-in: String = "") -> Decision
     # It thinks in an empty folder, or in the one it may look in, and is given
     # no permission.
     let folder = if look-in == ""

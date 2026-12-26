@@ -29,7 +29,7 @@ type Setup = record
     retries: Int = 3
     retry-ms: Int = 500
     thinking: String = ""
-    events: (executor.Event) -> Unit = executor.ignore(_)
+    events: (executor.Event) -> Unit = executor.ignore
 
 ## One message sent to the service. `role` is "system", "user", "assistant"
 ## or "tool". An assistant message may carry `tool-calls`. A "tool" message
@@ -97,7 +97,7 @@ word _offered(choices: List<executor.Choice>, value: String) -> Bool
 
 ## Send messages with tools to the service and return the reply. It keeps no
 ## conversation.
-word send(setup: Setup, messages: List<Message>, tools: List<Tool>, events: (executor.Event) -> Unit = executor.ignore(_)) -> executor.Reply
+word send(setup: Setup, messages: List<Message>, tools: List<Tool>, events: (executor.Event) -> Unit = executor.ignore) -> executor.Reply
     let key = _key(setup) try
     let started = instant.now()
     _complete(setup, key, messages, tools, started, events) try

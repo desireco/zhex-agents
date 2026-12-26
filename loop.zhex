@@ -43,7 +43,7 @@ word _ignore(_path: String) -> Unit
 
 ## Run the task at path until it goes to review, is blocked, or a turn fails.
 word run(path: String) -> Outcome
-    _run(path, Option.None, _ignore(_)) try
+    _run(path, Option.None, _ignore) try
 
 ## Run the task at path and call on-write with the path after each change to
 ## its file.
@@ -54,7 +54,7 @@ word run-watch(path: String, on-write: (String) -> Unit) -> Outcome
 ## the task. An executor that cannot edit files is refused before the task is
 ## claimed.
 word run-with(path: String, who: executor.Executor) -> Outcome
-    _run(path, Option.Some(who), _ignore(_)) try
+    _run(path, Option.Some(who), _ignore) try
 
 word _run(path: String, given: Option<executor.Executor>, on-write: (String) -> Unit) -> Outcome
     let lock = file.lock(path + ".lock") try

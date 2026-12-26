@@ -67,7 +67,7 @@ word _owner-open(_session: String, _folder: String) -> Result<executor.Talk, Err
 
 ## An executor for the owner, who is no agent.
 word nobody() -> executor.Executor
-    executor.Executor("owner", false, _owner-open(_, _))
+    executor.Executor("owner", false, _owner-open)
 
 ## The reviewer the project names.
 word reviewer(p: project.Project, events: (executor.Event) -> Unit) -> executor.Executor

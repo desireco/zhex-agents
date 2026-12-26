@@ -247,7 +247,7 @@ word _judge(context: agent.Context, state: agent.State, folder: String, goal: Go
         The change:
         {change}{mind.news}
         """
-    let found = _decide(context, folder, goal, question, ways, _any(_)) try
+    let found = _decide(context, folder, goal, question, ways, _any) try
     _learn(folder, step, found) try
     if found.name == "ask"
         # Other steps go on first; the owner is asked when nothing else can be.
@@ -395,7 +395,7 @@ word main()
         name: "lead",
         executor: who,
         step: _step(_, _, _),
-        receive: _receive(_, _),
+        receive: _receive,
         limits: known.limits("LEAD", "5.00"),
         guide: guide.Guide(
             purpose: "Takes a goal to finished work: plans it in steps, hands each to `ticket`, judges what comes back, sends it back or calls it ready, and remembers what was learned.",

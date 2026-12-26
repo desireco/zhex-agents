@@ -63,7 +63,7 @@ type Guide = record
     example: String = ""
     serves: Bool = false
     json: Bool = false
-    state: (String) -> List<String> = _no-state(_)
+    state: (String) -> List<String> = _no-state
 
 word _no-state(_hint: String) -> List<String>
     ["No state yet."]

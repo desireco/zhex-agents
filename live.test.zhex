@@ -125,7 +125,7 @@ word test-served-cancel()
     defer acp.close(client)
     let id = acp.new-session(client, root) try
     let cancel = _cancel(client, id, _)
-    let result = acp.prompt(client, id, acp.text-prompt("edit"), acp.ignore-update(_), cancel, acp.reject-reverse(_)) try
+    let result = acp.prompt(client, id, acp.text-prompt("edit"), acp.ignore-update, cancel, acp.reject-reverse) try
     check.equal(result.stop-reason, "cancelled")
     _pending(root, id) try
 
@@ -194,7 +194,7 @@ word test-served-progress()
     let id = acp.new-session(client, root) try
     let seen: List<String> = []
     let watch = _observe(root, seen, _)
-    acp.prompt(client, id, acp.text-prompt("edit"), watch, _allow(_), acp.reject-reverse(_)) try
+    acp.prompt(client, id, acp.text-prompt("edit"), watch, _allow, acp.reject-reverse) try
     check.equal(list.length(seen), 3)
     for i in range(0, 2)
         let items = json.list(json.parse(seen[i]) try, "items") try
@@ -208,7 +208,7 @@ word test-served-limit()
     let client = _editor(root) try
     defer acp.close(client)
     let id = acp.new-session(client, root) try
-    let result = acp.prompt(client, id, acp.text-prompt("chain"), acp.ignore-update(_), _allow(_), acp.reject-reverse(_)) try
+    let result = acp.prompt(client, id, acp.text-prompt("chain"), acp.ignore-update, _allow, acp.reject-reverse) try
     check.equal(result.stop-reason, "max_turn_requests")
     let state = json.parse(file.read(root + "/sessions/" + id + "/state.json") try) try
     let items = json.list(state, "items") try
@@ -245,7 +245,7 @@ word test-model-and-thinking-are-applied()
 word test-permission-mode()
     let root = test-support.scratch() try
     defer test-support.clean(root)
-    let who = live.new("scripted", scripted-argv() try, 10_000, "glm-latest", "high", executor.ignore(_), "careful")
+    let who = live.new("scripted", scripted-argv() try, 10_000, "glm-latest", "high", executor.ignore, "careful")
     let talk = executor.open(who, "", root) try
     check.equal((executor.say(talk, "script: mode, mode, mode", executor.choose("allow_once", _)) try).words, "careful")
     let id = talk.session
@@ -256,7 +256,7 @@ word test-permission-mode()
     let own = executor.open(live.new("scripted", scripted-argv() try, 10_000), id, root) try
     check.equal((executor.say(own, "Continue", executor.choose("allow_once", _)) try).words, "auto")
     executor.close(own)
-    let wrong = open-failure(live.new("scripted", scripted-argv() try, 10_000, "", "", executor.ignore(_), "reckless"), "", root)
+    let wrong = open-failure(live.new("scripted", scripted-argv() try, 10_000, "", "", executor.ignore, "reckless"), "", root)
     check.equal(wrong.code, "mode-unknown")
 
 ## A live conversation says what its agent offers, and can be given another
@@ -453,7 +453,7 @@ word test-plan-empty-is-named()
     file.write("rpc:-32003:plan used up|never", root + "/orders") try
     let repo = test-support.sh(["pwd"], ".") try
     let argv = ["env", "QUOTA_SCRIPT=" + root + "/orders", test-support.zhex(), "run", repo + "/testdata/quota-agent.zhex"]
-    let who = live.new("quota", argv, 10_000, "", "", executor.ignore(_))
+    let who = live.new("quota", argv, 10_000, "", "", executor.ignore)
     let talk = executor.open(who, "", root) try
     defer executor.close(talk)
     executor.say(talk, "work", executor.choose("allow_once", _)) catch problem
@@ -467,7 +467,7 @@ word _quota-error(spec: String) -> String
     file.write(spec + "|never", root + "/orders") try
     let repo = test-support.sh(["pwd"], ".") try
     let argv = ["env", "QUOTA_SCRIPT=" + root + "/orders", test-support.zhex(), "run", repo + "/testdata/quota-agent.zhex"]
-    let who = live.new("quota", argv, 10_000, "", "", executor.ignore(_))
+    let who = live.new("quota", argv, 10_000, "", "", executor.ignore)
     let talk = executor.open(who, "", root) try
     defer executor.close(talk)
     executor.say(talk, "work", executor.choose("allow_once", _)) catch problem
@@ -511,7 +511,7 @@ word test-usage-update-cancels-at-the-limit()
     let root = test-support.scratch() try
     defer test-support.clean(root)
     let argv = scripted-argv() try
-    let who = live.new("scripted", argv, 10_000, "", "", executor.ignore(_), "", _stop-at-eighty(_))
+    let who = live.new("scripted", argv, 10_000, "", "", executor.ignore, "", _stop-at-eighty)
     let talk = executor.open(who, "", root) try
     defer executor.close(talk)
     var code = ""

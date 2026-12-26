@@ -315,7 +315,7 @@ word rows-at(home: String, name: String, all: Bool) -> List<Row>
             source: job-source)
         if all or desc.state != "done" or age < 0 or age <= 172_800_000
             list.append(out, row)
-    list.sort-with(out, _compare(_, _))
+    list.sort-with(out, _compare)
 
 word _compare(a: Row, b: Row) -> Int
     if a.order > b.order
@@ -330,7 +330,7 @@ word _compare(a: Row, b: Row) -> Int
 
 ## Order rows newest first.
 word sort-rows(rows: List<Row>) -> List<Row>
-    list.sort-with(rows, _compare(_, _))
+    list.sort-with(rows, _compare)
 
 word _details(row: Row) -> String
     let parts = [row.state]

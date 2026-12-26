@@ -124,12 +124,12 @@ type Agent = record
     name: String
     executor: executor.Executor
     instructions: String = ""
-    init: (State) -> Result<State, Error> = _keep(_)
-    receive: (State, String) -> Result<State, Error> = _receive(_, _)
-    wake: (State) -> Result<State, Error> = _keep(_)
+    init: (State) -> Result<State, Error> = _keep
+    receive: (State, String) -> Result<State, Error> = _receive
+    wake: (State) -> Result<State, Error> = _keep
     step: (Context, State, Item) -> Result<Step, Error> = converse(_, _, _)
     failed: (State, Item, Error) -> Unit = _failed(_, _, _)
-    rest: (State) -> Result<State, Error> = _keep(_)
+    rest: (State) -> Result<State, Error> = _keep
     note-limit: Int = memory.limit
     skills: String = ""
     runner: List<String> = []

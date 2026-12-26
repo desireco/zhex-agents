@@ -100,7 +100,7 @@ word _ask(context: agent.Context, state: agent.State, folder: String, mind: Mind
         decide.Way("found", "there is something", {"findings": _form}),
         decide.Way("nothing", "you looked and there is nothing to say")
     ]
-    let answer = _read(context, folder, mind, question, ways, _wrong(_)) try
+    let answer = _read(context, folder, mind, question, ways, _wrong) try
     let found = [one for one in mind.found]
     for part in decide.parts(decide.field(answer, "findings"))
         list.append(found, Finding(title: decide.title(part), words: part, question: mind.asked))
@@ -131,7 +131,7 @@ word _check(context: agent.Context, state: agent.State, folder: String, mind: Mi
         decide.Way("false", "it is not so, or cannot happen"),
         decide.Way("known", "it says the same as one that is known already")
     ]
-    let answer = _read(context, folder, mind, question, ways, _weighed(_)) try
+    let answer = _read(context, folder, mind, question, ways, _weighed) try
     let read = if answer.name == "true"
         one.with(state: "true", weight: _weight(answer), shows: decide.field(answer, "shows"))
     else
@@ -156,7 +156,7 @@ word _by-weight(one: Finding) -> Int
 # The list for the owner, and what was not so, in case they think otherwise.
 word _report(mind: Mind) -> String
     let out = ["# What was found in " + mind.repository, "Commit " + text.slice(mind.commit, 0, 7) + "."]
-    let good = list.sort-by([one for one in mind.found if one.state == "true"], _by-weight(_))
+    let good = list.sort-by([one for one in mind.found if one.state == "true"], _by-weight)
     for at in range(0, list.length(good))
         let one = good[at]
         let kind = ["lost or gets out", "wrong result", "somebody is stuck", "the rest"][one.weight - 1]
@@ -208,7 +208,7 @@ word main()
         name: "look",
         executor: who,
         step: _step(_, _, _),
-        receive: _receive(_, _),
+        receive: _receive,
         limits: known.limits("LOOK", "5.00"),
         guide: guide.Guide(
             purpose: "Looks over a whole project with several questions, has every finding checked in the code by a second reader, and writes one list, worst first.",

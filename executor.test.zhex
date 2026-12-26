@@ -29,7 +29,7 @@ word test-an-executor-from-outside()
     let talk = executor.open(who, "", ".") try
     check.equal(who.name, "outside")
     check.true(who.edits-files)
-    let reply = executor.say(talk, "hello", no(_)) try
+    let reply = executor.say(talk, "hello", no) try
     check.equal(reply.words, "hello!")
     check.equal(reply.ended, "done")
     check.equal(reply.tokens, 2)

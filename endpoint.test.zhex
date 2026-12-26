@@ -32,14 +32,14 @@ word say-once(config: endpoint.Setup, session: String, words: String) -> executo
     let who = endpoint.new(config)
     let talk = executor.open(who, session, "") try
     defer executor.close(talk)
-    executor.say(talk, words, no(_)) try
+    executor.say(talk, words, no) try
 
 word fail-say(config: endpoint.Setup, session: String, words: String) -> _Failure
     let who = endpoint.new(config)
     let talk = executor.open(who, session, "") try
     defer executor.close(talk)
     var found = _Failure("", "")
-    let _reply = executor.say(talk, words, no(_)) catch problem
+    let _reply = executor.say(talk, words, no) catch problem
         found = _Failure(error.code(problem), error.message(problem))
         executor.Reply("")
     found
@@ -73,7 +73,7 @@ word fail-open(config: endpoint.Setup, session: String) -> _Failure
     var found = _Failure("", "")
     let _talk = executor.open(who, session, "") catch problem
         found = _Failure(error.code(problem), error.message(problem))
-        executor.Talk("", _never-say(_, _), _never-close(_))
+        executor.Talk("", _never-say, _never-close)
     found
 
 word test-a-reply-streams-with-tokens-and-cost()
@@ -110,7 +110,7 @@ word test-tool-calls-are-assembled()
     let config = setup(srv.address, root)
     let who = endpoint.new(config)
     let talk = executor.open(who, "", "") try
-    let reply = executor.say(talk, "look", no(_)) try
+    let reply = executor.say(talk, "look", no) try
     check.equal(reply.words, "Checking.")
     check.equal(list.length(reply.tool-calls), 2)
     check.equal(reply.tool-calls[0].id, "call_1")
@@ -124,7 +124,7 @@ word test-tool-calls-are-assembled()
     let session = talk.session
     executor.close(talk)
     let again = executor.open(who, session, "") try
-    check.equal((executor.say(again, "more", no(_)) try).words, "Checking.")
+    check.equal((executor.say(again, "more", no) try).words, "Checking.")
     executor.close(again)
     let raw = text.trim(file.read(srv.log) try)
     let lines = text.split(raw, "\n")
@@ -183,7 +183,7 @@ word test-a-conversation-offers-its-model-and-levels()
         executor.Choices(models: [], model: "", levels: [], thinking: "")
     check.equal(code, "model-unknown")
     check.equal(other.model, "")
-    check.equal((executor.say(talk, "hi", no(_)) try).words, "Hello")
+    check.equal((executor.say(talk, "hi", no) try).words, "Hello")
     let reasoning = json.object(first-request(srv) try, "reasoning") try
     check.equal(json.text(reasoning, "effort") try, "high")
     check.equal(config.thinking, "medium")
@@ -226,12 +226,12 @@ word test-run-tokens-limit-all-conversations()
     let config = setup(srv.address, root, "test-model", "", 2000, 64, 0, 1, "test-endpoint", 5)
     let who = endpoint.new(config)
     let first = executor.open(who, "", "") try
-    let reply = executor.say(first, "first", no(_)) try
+    let reply = executor.say(first, "first", no) try
     check.equal(reply.tokens, 5)
     executor.close(first)
     let second = executor.open(who, "", "") try
     var code = ""
-    let _reply = executor.say(second, "second", no(_)) catch problem
+    let _reply = executor.say(second, "second", no) catch problem
         code = error.code(problem)
         executor.Reply("")
     executor.close(second)
@@ -239,7 +239,7 @@ word test-run-tokens-limit-all-conversations()
     check.equal(request-count(srv) try, 1)
     let fresh = endpoint.new(config)
     let third = executor.open(fresh, "", "") try
-    check.equal((executor.say(third, "third", no(_)) try).words, "Hello")
+    check.equal((executor.say(third, "third", no) try).words, "Hello")
     executor.close(third)
     check.equal(request-count(srv) try, 2)
 
@@ -251,8 +251,8 @@ word test-zero-run-tokens-has-no-limit()
     let config = setup(srv.address, root, "test-model", "", 2000, 64, 0, 1, "test-endpoint", 0)
     let talk = executor.open(endpoint.new(config), "", "") try
     defer executor.close(talk)
-    check.equal((executor.say(talk, "first", no(_)) try).words, "Hello")
-    check.equal((executor.say(talk, "second", no(_)) try).words, "Hello")
+    check.equal((executor.say(talk, "first", no) try).words, "Hello")
+    check.equal((executor.say(talk, "second", no) try).words, "Hello")
 
 word test-max-tokens-zero-is-omitted()
     let root = test-support.scratch() try
@@ -359,7 +359,7 @@ word test-stream-cut-in-the-middle-leaves-the-file()
     let config = setup(good.address, root)
     let who = endpoint.new(config)
     let first = executor.open(who, "", "") try
-    check.equal((executor.say(first, "first", no(_)) try).words, "Hello")
+    check.equal((executor.say(first, "first", no) try).words, "Hello")
     let session = first.session
     executor.close(first)
     test-support.stop(good)
@@ -405,12 +405,12 @@ word test-a-conversation-continues-on-a-second-run()
     let config = setup(srv.address, root)
     let who = endpoint.new(config)
     let first = executor.open(who, "", "") try
-    check.equal((executor.say(first, "first", no(_)) try).words, "Hello")
+    check.equal((executor.say(first, "first", no) try).words, "Hello")
     let session = first.session
     executor.close(first)
     let second = executor.open(who, session, "") try
     check.equal(second.session, session)
-    check.equal((executor.say(second, "second", no(_)) try).words, "Hello")
+    check.equal((executor.say(second, "second", no) try).words, "Hello")
     executor.close(second)
     let raw = text.trim(file.read(srv.log) try)
     let lines = text.split(raw, "\n")
@@ -439,7 +439,7 @@ word test-a-second-service-needs-only-a-setup()
     check.equal(json.text(first-request(one) try, "model") try, "model-a")
     check.equal(json.text(first-request(two) try, "model") try, "model-b")
 
-const _probe = "use endpoint\nuse executor\nuse std/process\n\nword no(question: executor.Question) -> String\n    \"\"\n\nword main()\n    let address = console.arg(0) catch \"\"\n    let folder = console.arg(1) catch \"\"\n    let key-name = console.arg(2) catch \"\"\n    let setup = endpoint.Setup(name: \"probe\", address: address, model: \"m\", key-name: key-name, folder: folder, timeout-ms: 2000, max-tokens: 32, retries: 0, retry-ms: 1)\n    let who = endpoint.new(setup)\n    let talk = executor.open(who, \"\", \"\") catch problem\n        console.err(\"open \" + error.code(problem) + \": \" + error.message(problem))\n        console.exit(1)\n    let reply = executor.say(talk, \"hi\", no(_)) catch problem\n        console.err(\"say \" + error.code(problem) + \": \" + error.message(problem))\n        executor.close(talk)\n        console.exit(1)\n    print(reply.words)\n    executor.close(talk)\n    let result = process.run([\"sh\", \"-c\", \"printf %s \\\"$\" + key-name + \"\\\"\"], process.ProcessOptions()) catch problem\n        console.err(error.message(problem))\n        console.exit(2)\n    let state = if result.stdout == \"\"\n        \"empty\"\n    else\n        \"set\"\n    print(\"child-env=\" + state)\n"
+const _probe = "use endpoint\nuse executor\nuse std/process\n\nword no(question: executor.Question) -> String\n    \"\"\n\nword main()\n    let address = console.arg(0) catch \"\"\n    let folder = console.arg(1) catch \"\"\n    let key-name = console.arg(2) catch \"\"\n    let setup = endpoint.Setup(name: \"probe\", address: address, model: \"m\", key-name: key-name, folder: folder, timeout-ms: 2000, max-tokens: 32, retries: 0, retry-ms: 1)\n    let who = endpoint.new(setup)\n    let talk = executor.open(who, \"\", \"\") catch problem\n        console.err(\"open \" + error.code(problem) + \": \" + error.message(problem))\n        console.exit(1)\n    let reply = executor.say(talk, \"hi\", no) catch problem\n        console.err(\"say \" + error.code(problem) + \": \" + error.message(problem))\n        executor.close(talk)\n        console.exit(1)\n    print(reply.words)\n    executor.close(talk)\n    let result = process.run([\"sh\", \"-c\", \"printf %s \\\"$\" + key-name + \"\\\"\"], process.ProcessOptions()) catch problem\n        console.err(error.message(problem))\n        console.exit(2)\n    let state = if result.stdout == \"\"\n        \"empty\"\n    else\n        \"set\"\n    print(\"child-env=\" + state)\n"
 
 word no-secret-in-folder(folder: String, secret: String, skip: String) -> Result<Unit, Error>
     for name in file.list(folder) try

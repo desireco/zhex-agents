@@ -80,7 +80,7 @@ word program-models() -> String
         "    ok(_offering(kept, level))",
         "",
         "word main()",
-        "    agent.start(agent.Agent(name: \"clerk\", executor: scripted.with-models([\"done\", \"done\", \"done\", \"done\", \"done\", \"done\"], [], models(_), pick(_, _, _))))"
+        "    agent.start(agent.Agent(name: \"clerk\", executor: scripted.with-models([\"done\", \"done\", \"done\", \"done\", \"done\", \"done\"], [], models, pick(_, _, _))))"
     ], "\n")
 
 word program-one() -> String
@@ -96,7 +96,7 @@ word program-one() -> String
         "    ok(models(id))",
         "",
         "word main()",
-        "    agent.start(agent.Agent(name: \"clerk\", executor: scripted.with-models([\"done\", \"done\"], [], models(_), pick(_, _, _))))"
+        "    agent.start(agent.Agent(name: \"clerk\", executor: scripted.with-models([\"done\", \"done\"], [], models, pick(_, _, _))))"
     ], "\n")
 
 word program-broken() -> String
@@ -133,10 +133,10 @@ word program-counting() -> String
         "    var id = session",
         "    if id == \"\"",
         "        id = \"thread-1\"",
-        "    ok(executor.Talk(id, _say(_, _), _close(_)))",
+        "    ok(executor.Talk(id, _say, _close))",
         "",
         "word main()",
-        "    agent.start(agent.Agent(name: \"clerk\", executor: executor.Executor(\"counting\", false, _open(_, _))))"
+        "    agent.start(agent.Agent(name: \"clerk\", executor: executor.Executor(\"counting\", false, _open)))"
     ], "\n")
 
 word option-of(options: List<acp.ConfigOption>, category: String) -> Option<acp.ConfigOption>
@@ -260,7 +260,7 @@ word test-a-choice-is-kept-over-a-load-by-another-process()
     acp.close(first)
     let second = start(root, program) try
     defer acp.close(second)
-    acp.load-session(second, id, root, [], acp.ignore-update(_), acp.reject-reverse(_)) try
+    acp.load-session(second, id, root, [], acp.ignore-update, acp.reject-reverse) try
     let options = acp.config-options(second, id)
     check.equal((model-of(options) try).current-value, "m-two")
     let thinking = thinking-of(options) try
@@ -296,7 +296,7 @@ word test-a-kept-model-that-is-gone-is-said-once()
     acp.close(first)
     let second = start(root, program-one()) try
     defer acp.close(second)
-    acp.load-session(second, id, root, [], acp.ignore-update(_), acp.reject-reverse(_)) try
+    acp.load-session(second, id, root, [], acp.ignore-update, acp.reject-reverse) try
     let options = acp.config-options(second, id)
     check.equal((model-of(options) try).current-value, "m-one")
     let kept = saved(root, id) try
@@ -304,13 +304,13 @@ word test-a-kept-model-that-is-gone-is-said-once()
     check.true(text.index-of(json.text(kept, "note") try, "not offered") >= 0, json.text(kept, "note") try)
     let seen: List<String> = []
     let watch = _note-updates(seen, _)
-    acp.prompt(second, id, acp.text-prompt("first"), watch, _refuse(_), acp.reject-reverse(_)) try
+    acp.prompt(second, id, acp.text-prompt("first"), watch, _refuse, acp.reject-reverse) try
     check.equal(list.length(seen), 2)
     check.true(text.index-of(seen[0], "not offered") >= 0, seen[0])
     check.equal(seen[1], "done")
     list.remove-at(seen, 0)
     list.remove-at(seen, 0)
-    acp.prompt(second, id, acp.text-prompt("second"), watch, _refuse(_), acp.reject-reverse(_)) try
+    acp.prompt(second, id, acp.text-prompt("second"), watch, _refuse, acp.reject-reverse) try
     check.equal(list.length(seen), 1)
     check.equal(seen[0], "done")
 
@@ -346,7 +346,7 @@ word test-a-harness-that-does-not-start-opens-with-default()
     check.equal(list.length(options), 1)
     check.equal((model-of(options) try).current-value, "Default")
     var code = ""
-    acp.prompt(client, id, acp.text-prompt("hello"), acp.ignore-update(_), _refuse(_), acp.reject-reverse(_)) catch problem
+    acp.prompt(client, id, acp.text-prompt("hello"), acp.ignore-update, _refuse, acp.reject-reverse) catch problem
         code = error.code(problem)
         acp.PromptResult("", Json.Null)
     check.equal(code, "acp-error")
@@ -380,7 +380,7 @@ word test-two-sessions-keep-different-models()
     check.equal(json.text(saved-one, "model") try, "m-two")
     check.equal(json.text(saved-two, "model") try, "")
     check.equal(json.text(saved-two, "thinking") try, "high")
-    let reply = acp.prompt(client, one, acp.text-prompt("hello"), acp.ignore-update(_), _refuse(_), acp.reject-reverse(_)) try
+    let reply = acp.prompt(client, one, acp.text-prompt("hello"), acp.ignore-update, _refuse, acp.reject-reverse) try
     check.equal(reply.stop-reason, "end_turn")
 
 ## Learning the options starts the harness, the first turn uses it, and a
@@ -392,13 +392,13 @@ word test-the-harness-is-opened-once-and-reused()
     let first = start(root, program) try
     let id = acp.new-session(first, root) try
     check.equal(file.read(root + "/opens") try, "open \n")
-    let reply = acp.prompt(first, id, acp.text-prompt("hello"), acp.ignore-update(_), _refuse(_), acp.reject-reverse(_)) try
+    let reply = acp.prompt(first, id, acp.text-prompt("hello"), acp.ignore-update, _refuse, acp.reject-reverse) try
     check.equal(reply.stop-reason, "end_turn")
     check.equal(file.read(root + "/opens") try, "open \n")
     acp.close(first)
     let second = start(root, program) try
     defer acp.close(second)
-    acp.load-session(second, id, root, [], acp.ignore-update(_), acp.reject-reverse(_)) try
+    acp.load-session(second, id, root, [], acp.ignore-update, acp.reject-reverse) try
     check.equal(file.read(root + "/opens") try, "open \nopen thread-1\n")
 
 ## An agent with a fixed model can switch the choice off.
@@ -409,7 +409,7 @@ word test-the-model-choice-can-be-switched-off()
     defer acp.close(client)
     let id = acp.new-session(client, root) try
     check.equal(list.length(acp.config-options(client, id)), 0)
-    let result = acp.prompt(client, id, acp.text-prompt("hello"), acp.ignore-update(_), _refuse(_), acp.reject-reverse(_)) try
+    let result = acp.prompt(client, id, acp.text-prompt("hello"), acp.ignore-update, _refuse, acp.reject-reverse) try
     check.equal(result.stop-reason, "end_turn")
 
 ## The limit of an agent holds over all its served conversations, and its
@@ -427,11 +427,11 @@ word test-limits-over-conversations()
     ], "\n")) try
     defer acp.close(client)
     let one = acp.new-session(client, root) try
-    acp.prompt(client, one, acp.text-prompt("hello"), acp.ignore-update(_), _refuse(_), acp.reject-reverse(_)) try
+    acp.prompt(client, one, acp.text-prompt("hello"), acp.ignore-update, _refuse, acp.reject-reverse) try
     check.true(file.exists(root + "/home/spent.json"))
     check.true(file.exists(root + "/home/journal.md"))
     let two = acp.new-session(client, root) try
-    acp.prompt(client, two, acp.text-prompt("hello"), acp.ignore-update(_), _refuse(_), acp.reject-reverse(_)) catch problem
+    acp.prompt(client, two, acp.text-prompt("hello"), acp.ignore-update, _refuse, acp.reject-reverse) catch problem
         check.true(text.contains(error.message(problem), "has used its 1 turns"), error.message(problem))
         return
     check.fail("a second conversation went past the limit")
