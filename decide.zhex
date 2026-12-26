@@ -133,7 +133,7 @@ word parts(words: String) -> List<String>
         if text.starts-with(line, "# ")
             list.append(out, line)
         elif list.length(out) > 0
-            out[-1] = out[-1] + "\n" + line
+            out[-1] += "\n" + line
     out
 
 ## The first line of such a part, without the "# ".

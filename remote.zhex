@@ -266,7 +266,7 @@ word _apply-state(path: String, doc: Json, first: Bool) -> Result<Unit, Error>
     let fields = _fields(doc) try
     var tries = 0
     while tries < 20
-        tries = tries + 1
+        tries += 1
         let contents = file.read(path) try
         let now = task.parse(contents) try
         let next = match fields["status"]

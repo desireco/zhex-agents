@@ -6,7 +6,7 @@ word _args() -> List<String>
     var i = 0
     while i < console.args-count()
         list.append(out, console.arg(i) catch "")
-        i = i + 1
+        i += 1
     out
 
 word _env(name: String) -> String
@@ -159,7 +159,7 @@ word main()
         while i < list.length(args)
             if args[i] == "--body" and i + 1 < list.length(args)
                 body = args[i + 1]
-            i = i + 1
+            i += 1
         let folder = state + "/comments"
         file.make-folder(folder, parents: true) try
         let count = list.length(file.list(folder) catch [])

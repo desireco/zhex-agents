@@ -67,7 +67,7 @@ word catalog(root: String, folders: Bool) -> String
             continue
         var entry = skill.name + ": " + skill.description
         if folders
-            entry = entry + " (" + skill.folder + ")"
+            entry += " (" + skill.folder + ")"
         list.append(entries, entry)
     if list.length(entries) == 0
         return ""

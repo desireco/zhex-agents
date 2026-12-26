@@ -176,7 +176,7 @@ word _finish(_context: agent.Context, state: agent.State, folder: String, mind: 
     file.make-folder(folder, parents: true) try
     var page = mind.ticket
     if open != ""
-        page = page + "\n\n## Still open\n\n" + text.trim(open)
+        page += "\n\n## Still open\n\n" + text.trim(open)
     if not file.exists(path)
         basics.replace(path, page + "\n") try
     let result = path + "\n  ticket tell " + mind.project + " " + path

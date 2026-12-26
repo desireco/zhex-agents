@@ -223,7 +223,7 @@ word command(p: project.Project, home: String, args: List<String>) -> Unit
     var total = 0
     for claim in claims
         print(claim.what + ": " + claim.path + " (" + _shown(claim.size) + ")")
-        total = total + claim.size
+        total += claim.size
     if not list.contains(args, "--yes")
         print("clean would remove " + _shown(total) + " with --yes")
         return
@@ -231,15 +231,15 @@ word command(p: project.Project, home: String, args: List<String>) -> Unit
     for claim in claims
         if claim.what == "review copy" or claim.what == "try copy"
             file.delete-tree(claim.path) try
-            freed = freed + claim.size
+            freed += claim.size
         elif claim.what == "cache"
             _empty(claim.path) try
-            freed = freed + claim.size
+            freed += claim.size
         else
             # Git looks once more for changes at the moment it removes.
             let gone = checkout.run(p.repository, ["worktree", "remove", "--", claim.path]) try
             if gone.exit-code == 0
-                freed = freed + claim.size
+                freed += claim.size
             else
                 print("could not remove " + claim.path + ": " + text.trim(gone.stderr))
     if freed > 0

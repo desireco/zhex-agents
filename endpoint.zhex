@@ -146,7 +146,7 @@ word _say(kept: List<Setup>, used: List<Int>, path: String, messages: List<Messa
     let started = instant.now()
     let reply = send(setup, next, [], setup.events) catch problem
         return err(problem)
-    used[0] = used[0] + reply.tokens
+    used[0] += reply.tokens
     list.append(next, Message(role: "assistant", content: reply.words, tool-calls: reply.tool-calls))
     _save(setup.folder, path, next) catch problem
         return err(error.new("endpoint", "cannot save conversation: " + _safe(error.message(problem), _key(setup) catch "")))
@@ -274,7 +274,7 @@ word _complete(setup: Setup, key: String, messages: List<Message>, tools: List<T
                 if attempt < setup.retries
                     if wait > 0
                         duration.sleep(duration.from-milliseconds(wait)) try
-                    attempt = attempt + 1
+                    attempt += 1
                     continue
             return err(problem)
         return reply

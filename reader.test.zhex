@@ -68,7 +68,7 @@ word test-stays()
     var waited = 0
     while waited < 100 and not text.contains(file.read(root + "/home/journal.md") catch "", "waits for a change")
         test-support.pause(50)
-        waited = waited + 1
+        waited += 1
     file.write("Water", root + "/in/a.txt") try
     test-support.wait-file(root + "/home/topics/garden.md", 5000) try
     check.equal(proc.wait(child, 12_000) try, 0)

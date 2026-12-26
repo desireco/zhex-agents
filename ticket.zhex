@@ -47,13 +47,13 @@ word _parse-args() -> _Args
     while i < console.args-count()
         let part = console.arg(i) catch ""
         if part == "--home" or part == "-home"
-            i = i + 1
+            i += 1
             home = console.arg(i) catch ""
             if home == ""
                 return err(error.new("usage", "expected --home <folder>"))
             given = true
         elif part == "--builder" or part == "--most"
-            i = i + 1
+            i += 1
             let value = text.trim(console.arg(i) catch "")
             if value == ""
                 return err(error.new("usage", _run-usage))
@@ -63,7 +63,7 @@ word _parse-args() -> _Args
                 most = value
         else
             list.append(rest, part)
-        i = i + 1
+        i += 1
     if home == ""
         home = _default-home()
     if home != ""

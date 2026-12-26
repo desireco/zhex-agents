@@ -309,12 +309,12 @@ word _work(context: agent.Context, state: agent.State, path: String, folder: Str
         let missing = [one for one in steps if list.contains(step.needs, one.number) and not _landed(one)]
         if step.state == "todo" and open < goal.max-open and list.length(missing) == 0
             _ticket(["tell", goal.project, step.path]) try
-            open = open + 1
+            open += 1
             waits = true
     if waits
         var spent = 0
         for step in steps
-            spent = spent + step.cost
+            spent += step.cost
         if goal.most > 0 and spent >= goal.most
             return agent.ask(state, _used-up + money.cents(goal.most) + " dollars for this goal: " + money.cents(spent) + ". Raise `most` in the goal and say go on, or say stop.", [], _save(mind) try)
         # It comes back when every ticket needs somebody. When it fails because

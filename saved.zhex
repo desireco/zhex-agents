@@ -131,7 +131,7 @@ word landed(ticket: String) -> String
 word number(raw: String) -> String
     var n = 0
     while n < text.length(raw) and text.code-at(raw, n) >= 48 and text.code-at(raw, n) <= 57
-        n = n + 1
+        n += 1
     text.slice(raw, 0, n)
 
 ## True when a ticket answers to key: its words, its file name or its number.
@@ -177,7 +177,7 @@ word waiting(home: String, now: agent.State) -> List<agent.Item>
         let letter = mail.open(home, name) catch (mail.Letter(item: -1))
         if letter.item == 0 and not list.contains(now.taken, name)
             list.append(out, agent.Item(id, letter.words))
-            id = id + 1
+            id += 1
     out
 
 ## Every ticket of a home, also those not taken up yet.

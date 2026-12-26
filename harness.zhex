@@ -245,7 +245,7 @@ word _repair(messages: List<endpoint.Message>) -> List<endpoint.Message>
     while i < list.length(messages)
         if messages[i].role == "tool"
             set.add(answered, messages[i].tool-call-id)
-        i = i + 1
+        i += 1
     for call in messages[last].tool-calls
         if not set.contains(answered, call.id)
             list.append(messages, endpoint.Message(role: "tool", content: "[no result: the program stopped]", tool-call-id: call.id))
@@ -323,7 +323,7 @@ word _results(calls: List<executor.ToolCall>, setup: endpoint.Setup, settings: S
     let results: List<endpoint.Message> = []
     var index = 0
     for call in calls
-        index = index + 1
+        index += 1
         let result = _run-tool(call, setup, settings, home, work, turn, index) try
         list.append(results, endpoint.Message(role: "tool", content: result, tool-call-id: call.id))
     ok(results)

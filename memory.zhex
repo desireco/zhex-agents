@@ -50,7 +50,7 @@ word _show(notes: Map<String, String>, budget: Int) -> String
         return "Notes: none."
     var size = 0
     for _name, value in notes
-        size = size + text.length(value)
+        size += text.length(value)
         if size > budget
             return "Notes by name. Reply with recall <name> for the text.\n" + text.join(names, "\n")
     "Notes:\n" + text.join([recall(notes, name) for name in names], "\n")
@@ -98,10 +98,10 @@ word accept(notes: Map<String, String>, reply: String) -> Answer
     let lines = text.split(reply, "\n")
     var end = list.length(lines)
     while end > 0 and text.trim(lines[end - 1]) == ""
-        end = end - 1
+        end -= 1
     var start = end
     while start > 0 and valid(_change(_line(lines[start - 1])).name)
-        start = start - 1
+        start -= 1
     for i in range(start, end)
         let change = _change(_line(lines[i]))
         if change.value == ""

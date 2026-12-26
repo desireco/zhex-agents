@@ -218,7 +218,7 @@ word _steps(path: String, job: task.Task, folder: String, talk: executor.Talk, t
             {_report}
             """, job.attempts + step, on-write) try
         if done.refused
-            refusals = refusals + 1
+            refusals += 1
             if refusals < executor.refusal-limit and step < job.step-limit
                 words = _refused(done.said.reason)
                 continue
@@ -404,7 +404,7 @@ word _finish(path: String, outcome: Outcome, on-write: (String) -> Unit) -> Outc
 word _write(path: String, changes: Map<String, String>, on-write: (String) -> Unit, expected: String = "building") -> Result<Unit, Error>
     var tries = 0
     while tries < 20
-        tries = tries + 1
+        tries += 1
         let contents = file.read(path) try
         let now = task.parse(contents) try
         if now.status != expected

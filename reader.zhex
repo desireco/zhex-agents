@@ -31,7 +31,7 @@ word slug(topic: String) -> String
     for i in range(0, text.length(topic))
         let one = text.lower(text.slice(topic, i, i + 1))
         if text.contains(allowed, one)
-            parts[-1] = parts[-1] + one
+            parts[-1] += one
         elif parts[-1] != ""
             list.append(parts, "")
     text.join([part for part in parts if part != ""], "-")

@@ -463,6 +463,6 @@ word command(p: project.Project, home: String, args: List<String>) -> Unit
             "#" + card.number + " " + title
         if said == ""
             print("take " + name)
-            open = open + 1
+            open += 1
         else
             print("skip " + name + ": " + said)

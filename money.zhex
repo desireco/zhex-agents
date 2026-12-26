@@ -97,13 +97,13 @@ word _digits-only(shown: String) -> String
     for i in range(0, text.length(shown))
         let code = text.code-at(shown, i)
         if code >= 48 and code <= 57
-            out = out + text.slice(shown, i, i + 1)
+            out += text.slice(shown, i, i + 1)
     out
 
 word _strip-leading-zeros(shown: String) -> String
     var at = 0
     while at < text.length(shown) and text.slice(shown, at, at + 1) == "0"
-        at = at + 1
+        at += 1
     text.slice(shown, at)
 
 word _pow10(power: Int) -> Int

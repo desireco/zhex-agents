@@ -543,7 +543,7 @@ word test-secret-environment-variables-are-left-out()
     let values = ["key-value-455", "token-value-455", "secret-value-455", "password-value-455", "credential-value-455", "safe-value-455"]
     var envfile = ""
     for i in range(0, list.length(names))
-        envfile = envfile + names[i] + "=" + values[i] + "\n"
+        envfile += names[i] + "=" + values[i] + "\n"
     file.write(envfile, root + "/vars.env") try
     env.load(root + "/vars.env") try
     let command = "printenv ZHEX_TEST_KEY_455; printenv ZHEX_TEST_TOKEN_455; printenv ZHEX_TEST_SECRET_455; printenv ZHEX_TEST_PASSWORD_455; printenv ZHEX_TEST_CREDENTIAL_455; printenv ZHEX_TEST_SAFE_455"

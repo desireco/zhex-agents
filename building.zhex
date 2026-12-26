@@ -298,9 +298,9 @@ word try-it(context: agent.Context, p: project.Project, item: agent.Item, work: 
 word _left-out(made: checkout.Committed) -> String
     var out = ""
     if list.length(made.stray) > 0
-        out = out + "Added after the build, left out of the commit: " + text.join(made.stray, ", ") + "\n"
+        out += "Added after the build, left out of the commit: " + text.join(made.stray, ", ") + "\n"
     if list.length(made.changed) > 0
-        out = out + "Changed after the build, left out of the commit: " + text.join(made.changed, ", ") + "\n"
+        out += "Changed after the build, left out of the commit: " + text.join(made.changed, ", ") + "\n"
     out
 
 ## Words for the builder or a reviewer, with what is remarkable about the tests.
@@ -368,7 +368,7 @@ word _commit(p: project.Project, context: agent.Context, item: agent.Item, work:
     let made = checkout.commit(tree, _subject(p, work.issue), job.dirty(context, item, work.build) try, job.check-files(context, item, work.build) try, work.home) try
     var notes = at.notes + _left-out(made)
     if made.head == at.start
-        notes = notes + "Round " + at.round + " changed nothing. Made no commit.\n"
+        notes += "Round " + at.round + " changed nothing. Made no commit.\n"
     let owner = p.reviewer.name == "me"
     let phase = if p.test-file != ""
         "tests"

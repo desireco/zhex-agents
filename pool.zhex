@@ -237,9 +237,9 @@ word schedule(items: List<Item>, runner: List<String>, jobs: Int, show: Bool = f
                     list.remove-at(running, i)
                 case basics.Read.Line(value)
                     _append(r.item.path + ".log", value + "\n")
-                    i = i + 1
+                    i += 1
                 case basics.Read.Idle
-                    i = i + 1
+                    i += 1
                 case basics.Read.Ended
                     if _end(r, show)
                         stop = true

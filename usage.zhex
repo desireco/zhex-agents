@@ -335,12 +335,12 @@ word _print-agent(name: String, model: String, lines: List<_Line>) -> Unit
     var plan = ""
     var resets = ""
     for line in lines
-        day-turns = day-turns + 1
-        day-cost = day-cost + line.cost
+        day-turns += 1
+        day-cost += line.cost
         day-have = day-have or line.have-cost
         if line.age <= 18_000_000
-            five-turns = five-turns + 1
-            five-cost = five-cost + line.cost
+            five-turns += 1
+            five-cost += line.cost
             five-have = five-have or line.have-cost
         if line.plan != ""
             plan = line.plan

@@ -331,7 +331,7 @@ word main()
             return
         match http.accept(listener, 100) try
             case Option.Some(exchange)
-                count = count + 1
+                count += 1
                 _handle(exchange, scenario, count, log, script) catch problem
                     console.err(error.message(problem))
             case Option.None

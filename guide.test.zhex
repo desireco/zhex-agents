@@ -51,7 +51,7 @@ word _command-count(page: String) -> Int
     var count = 0
     for line in text.split(part, "\n")
         if text.starts-with(text.trim(line), "- `")
-            count = count + 1
+            count += 1
     count
 
 word _field-line(f: guide.Field) -> String

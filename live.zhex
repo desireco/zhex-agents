@@ -248,13 +248,13 @@ word _score(allowed: String, wanted: String) -> Int
 word _common-prefix(a: String, b: String) -> Int
     var n = 0
     while n < text.length(a) and n < text.length(b) and text.slice(a, n, n + 1) == text.slice(b, n, n + 1)
-        n = n + 1
+        n += 1
     n
 
 word _common-suffix(a: String, b: String) -> Int
     var n = 0
     while n < text.length(a) and n < text.length(b) and text.slice(a, text.length(a) - n - 1, text.length(a) - n) == text.slice(b, text.length(b) - n - 1, text.length(b) - n)
-        n = n + 1
+        n += 1
     n
 
 word _abs(n: Int) -> Int

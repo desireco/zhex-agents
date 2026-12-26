@@ -53,7 +53,7 @@ word place(next: String, path: String) -> Unit
 word replace(path: String, contents: String, expected: String = "") -> Result<Unit, Error>
     var tries = 0
     while tries < 20
-        tries = tries + 1
+        tries += 1
         let before = file.read(path) catch ""
         if expected != "" and before != expected
             return err(error.new("file-changed", path + " changed while it was being written"))

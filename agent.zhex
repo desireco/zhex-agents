@@ -700,11 +700,11 @@ word _run-args(args: List<String>) -> _RunArgs
         if args[i] == "--stay" or args[i] == "-stay"
             stay = true
         elif (args[i] == "--step-limit" or args[i] == "-step-limit") and i + 1 < list.length(args)
-            i = i + 1
+            i += 1
             limit = text.to-int(args[i]) try
         else
             limit = 0
-        i = i + 1
+        i += 1
     if limit < 1
         return err(error.new("usage", "run [--step-limit <positive number>] [--stay]"))
     _RunArgs(limit, stay)
@@ -918,13 +918,13 @@ word start(definition: Agent) -> Unit
     while i < console.args-count()
         let part = console.arg(i) catch ""
         if part == "--home" or part == "-home"
-            i = i + 1
+            i += 1
             home = console.arg(i) catch ""
             if home == ""
                 console.fail("expected --home <folder>")
         else
             list.append(args, part)
-        i = i + 1
+        i += 1
     let answered = guide.answer(_effective-guide(definition, home), args) catch problem
         console.fail(error.message(problem))
     if answered

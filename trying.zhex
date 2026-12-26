@@ -77,10 +77,10 @@ word instruction(copy: String, home: String, tmp: String, try-list: List<String>
         HOME={home} TMPDIR={tmp};`.
         """
     if list.length(try-list) > 0
-        out = out + "\n\nWhat this project had before:"
+        out += "\n\nWhat this project had before:"
         for item in try-list
-            out = out + "\n- " + item
-    out = out + "\n\n" + _format
+            out += "\n- " + item
+    out += "\n\n" + _format
     out = $""">
         {out}
 
@@ -88,9 +88,9 @@ word instruction(copy: String, home: String, tmp: String, try-list: List<String>
         the file {home}/findings.txt as soon as you have seen it, and go on to the next only
         then.
         """
-    out = out + "\n\nThe ticket:\n> " + quoted
+    out += "\n\nThe ticket:\n> " + quoted
     if change != ""
-        out = out + "\n\nThe change:\n" + change
+        out += "\n\nThe change:\n" + change
     text.trim(out)
 
 # A command as one line; the rest of a longer one is in the findings file.
@@ -128,7 +128,7 @@ word folder-of(ticket: String, round: Int) -> Option<String>
         let path = file.join(ticket, "try-" + int.to-string(n))
         if file.exists(path + "/findings.json")
             return Option.Some(path)
-        n = n - 1
+        n -= 1
     Option.None
 
 ## The report of the last try of this ticket's rounds, or a failure when none

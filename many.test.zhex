@@ -89,7 +89,7 @@ word descendants(root: String) -> List<String>
         for child in children(queue[i]) try
             list.append(found, child)
             list.append(queue, child)
-        i = i + 1
+        i += 1
     found
 
 word alive(pid: String) -> Bool
@@ -169,7 +169,7 @@ word test-max-jobs()
     var building = 0
     for path in [a, b, c]
         if (test-support.field(path, "status") try) == "building"
-            building = building + 1
+            building += 1
     check.equal(building, 2)
     check.equal(test-support.field(c, "status") try, "next")
     check.false(file.exists(c + ".log"), "the third task did not start")

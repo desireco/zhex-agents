@@ -58,7 +58,7 @@ word _guide-state(_hint: String) -> List<String>
     var count = 0
     for line in text.split(raw, "\n")
         if text.trim(line) != ""
-            count = count + 1
+            count += 1
     ["Usage file: " + path + " (" + count + " turns recorded)."]
 
 word _manual() -> guide.Guide

@@ -126,7 +126,7 @@ word _field-line(f: Field) -> String
 word _method-line(m: Method) -> String
     var line = "- " + m.name + " (" + m.kind + "): " + m.meaning
     if m.result != ""
-        line = line + " Returns: " + m.result
+        line += " Returns: " + m.result
     line
 
 word _default-exits() -> List<Exit>

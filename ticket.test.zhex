@@ -2475,10 +2475,10 @@ word test-try-repeat-confined()
     file.make-folder(root + "/home/.ssh", parents: true) try
     file.write("ssh-secret", root + "/home/.ssh/secret") try
     var reply = "finding\nexpected: the copy is sealed\nhappened: it is not\nsure: seen\ncommands:\n"
-    reply = reply + "- exit 1: sh -c 'echo x > " + root + "/escaped || exit 1'\n"
-    reply = reply + "- exit 0: sh -c 'printf \"%s\\n%s\" \"$OPENROUTER_API_KEY\" \"$HOME|$TMPDIR\" > seen-env'\n"
-    reply = reply + "- exit 0: bash -c 'if (exec 3<>/dev/tcp/127.0.0.1/" + port + ") 2>/dev/null; then exit 1; fi'\n"
-    reply = reply + "- exit 0: sh -c 'cat " + root + "/home/.ssh/secret > seen-ssh 2>/dev/null || true'"
+    reply += "- exit 1: sh -c 'echo x > " + root + "/escaped || exit 1'\n"
+    reply += "- exit 0: sh -c 'printf \"%s\\n%s\" \"$OPENROUTER_API_KEY\" \"$HOME|$TMPDIR\" > seen-env'\n"
+    reply += "- exit 0: bash -c 'if (exec 3<>/dev/tcp/127.0.0.1/" + port + ") 2>/dev/null; then exit 1; fi'\n"
+    reply += "- exit 0: sh -c 'cat " + root + "/home/.ssh/secret > seen-ssh 2>/dev/null || true'"
     file.write(reply, root + "/try.reply") try
     let vars = map.put(_env(root), "OPENROUTER_API_KEY", "sk-secret-value")
     _call-env(root, ["tell", "502"], vars) try

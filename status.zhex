@@ -225,7 +225,7 @@ word _cost(home: String, id: Int) -> String
             continue
         let cost = _field(parts.fields, "cost", "")
         if cost != "" and cost != "not reported"
-            sum = sum + money.cost(cost)
+            sum += money.cost(cost)
             have = true
     if not have
         return ""
@@ -365,7 +365,7 @@ word _width() -> Int
 word _bare-end(line: String) -> String
     var end = text.length(line)
     while end > 0 and text.slice(line, end - 1, end) == " "
-        end = end - 1
+        end -= 1
     text.slice(line, 0, end)
 
 word _cut-end(line: String, width: Int) -> String

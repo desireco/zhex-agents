@@ -84,7 +84,7 @@ word _program(argv: List<String>) -> String
     while i < list.length(argv)
         if text.index-of(argv[i], "=") < 0
             return argv[i]
-        i = i + 1
+        i += 1
     ""
 
 word _executable(path: String) -> Bool
