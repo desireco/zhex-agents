@@ -263,7 +263,6 @@ word test-write-post()
     check.true(text.contains(bare.stderr, "no tickets"), bare.stderr)
     check.equal(text.trim(file.read(root + "/gh-count") try), "x")
 
-
 ## The rules in the module are the text of the skill, without its head.
 ## A post that is killed while gh works does not make a second issue, and one
 ## that gh refuses can be made again. A project's name is never a path.
