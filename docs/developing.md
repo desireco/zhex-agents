@@ -67,6 +67,6 @@ What every agent is made of. `reader.zhex` below uses all of it.
 - `write.zhex` — from a sentence to a ticket another agent can build, with questions for the owner and a check for gaps.
 - `reader.zhex` — reads what lands in a folder; the example to begin with. `example.zhex` — a scripted clerk. `reviewer.zhex` — a review by itself.
 - `runner.zhex` — one task; `many.zhex` — several.
-- `chat.zhex`, `chat-worker.zhex`, `screen.zhex` — the chat in the terminal.
+- `chat.zhex` — the chat in the terminal: it owns the screen and does what `desk.zhex` decides. `chat-worker.zhex` holds the agent, `screen.zhex` says what stands on the screen, `edit.zhex` the input, `paint.zhex` the colours, `logo.zhex` the logo, `chats.zhex` the kept conversations, and `models.zhex` the models of a service.
 
 `install.sh` compiles `ticket.zhex`, `lead.zhex`, `look.zhex` and `write.zhex` into `~/.local/bin` or the folder given, `test.sh` runs all checks, and `THIRD_PARTY.md` holds FreeHand's copyright and licence.
