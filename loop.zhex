@@ -38,6 +38,17 @@ const _go-on = """>
     nothing.
     """
 
+const _quiet = """>
+    Your last turn changed nothing in the work folder, and the task is not finished. Do the work
+    now: this turn has to change something in the files. After three turns in a row without a
+    change your work on this task ends.
+    """
+
+# So many turns in a row may end with `continue` and leave the worktree as it
+# was; reading takes a turn, too.
+const _quiet-turns = 3
+const _stuck = "three turns without a change"
+
 word _ignore(_path: String) -> Unit
     pass
 
@@ -111,6 +122,10 @@ word _with-agent(path: String, job: task.Task, folder: String, conditions: List<
         changes = map.put(changes, "status", "building")
         changes = map.put(changes, "reason", "")
         changes = map.put(changes, "checks", "")
+        if job.quiet > 0
+            changes = map.put(changes, "quiet", "0")
+        if job.stuck != ""
+            changes = map.put(changes, "stuck", "")
     if talk.session != job.session
         changes = map.put(changes, "session", talk.session)
     if list.length(map.keys(changes)) > 0
@@ -121,11 +136,16 @@ const _took-over = "Another agent began this. Its work is in this folder: look a
 
 const _month-ms = 2_678_400_000
 
-# The task with the sources it names: when one has no room any more, the next
-# one goes on in the same folder, in a conversation of its own.
+# The task with the sources it names: when one has no room any more, or does
+# not get on with this task, the next one goes on in the same folder, in a
+# conversation of its own.
 word _in-order(path: String, saved: task.Task, folder: String, conditions: List<String>, first: String, on-write: (String) -> Unit) -> Outcome
     let where = picking.folder()
     let shut: Map<String, String> = {}
+    # A task that was sent back is new for everybody.
+    if saved.status != "next" and saved.stuck != ""
+        for name in picking.names(saved.stuck)
+            map.put(shut, name, "made " + _stuck)
     var job = saved
     var words = first
     while true
@@ -138,7 +158,7 @@ word _in-order(path: String, saved: task.Task, folder: String, conditions: List<
         if source.name != job.source
             if job.source != ""
                 console.err($"note: goes on with {source.name}; {job.source} {_why-left(where, job, lines, shut)}")
-                words = first + "\n\n" + _took-over
+                words = first + "\n\n" + _took-over + (if text.contains(map.get(shut, job.source, ""), _stuck) then " It made " + _stuck + ", so begin with a change." else "")
             _change-source(path, job, source, on-write) try
             job = task.parse(file.read(path) try) try
         let ended = _with-agent(path, job, folder, conditions, words, Option.None, on-write) catch problem
@@ -147,6 +167,14 @@ word _in-order(path: String, saved: task.Task, folder: String, conditions: List<
                 map.put(shut, source.name, "is empty: " + error.message(problem))
             elif error.code(problem) == "source-closed"
                 map.put(shut, source.name, error.message(problem))
+            elif error.code(problem) == "source-stuck"
+                # Only for this task: the source takes the next one as ever.
+                let now = task.parse(file.read(path) try) try
+                let all = if now.stuck == "" then source.name else now.stuck + ", " + source.name
+                if list.all(picking.names(job.sources), list.contains(picking.names(all), _))
+                    return _finish(path, Outcome("blocked", "stuck: " + _stuck), on-write) try
+                _write(path, {"stuck": all, "quiet": "0"}, on-write) try
+                map.put(shut, source.name, "made " + _stuck)
             else
                 return err(problem)
             job = task.parse(file.read(path) try) try
@@ -207,6 +235,10 @@ word _steps(path: String, job: task.Task, folder: String, talk: executor.Talk, t
     var words = first
     var failed = ""
     var refusals = 0
+    # How many turns in a row changed nothing. It is kept in the task file, so
+    # that a run that was killed goes on counting.
+    var quiet = if job.status == "next" then 0 else job.quiet
+    var before = checkout.picture(folder) try
     for step in range(1, job.step-limit + 1)
         let done = _step(path, job, folder, talk, track, reply-to, $"""
             {words}
@@ -220,7 +252,19 @@ word _steps(path: String, job: task.Task, folder: String, talk: executor.Talk, t
                 continue
         if done.said.status == "blocked"
             return _finish(path, done.said, on-write) try
-        words = _go-on
+        # Only a turn that wants to go on is counted; one that says it is done
+        # is judged by the checks.
+        let after = checkout.picture(folder) try
+        let now-quiet = if done.said.status == "building" and after == before then quiet + 1 else 0
+        before = after
+        if now-quiet != quiet
+            quiet = now-quiet
+            _write(path, {"quiet": int.to-string(quiet)}, on-write) try
+        if quiet >= _quiet-turns
+            if job.source != ""
+                return err(error.new("source-stuck", _stuck))
+            return _finish(path, Outcome("blocked", "stuck: " + _stuck), on-write) try
+        words = if quiet > 0 then _quiet else _go-on
         failed = ""
         if done.said.status == "review"
             let verdict = _checked(path, job, folder, conditions, on-write) try

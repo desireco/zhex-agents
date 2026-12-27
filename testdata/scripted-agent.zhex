@@ -2,6 +2,7 @@
 # account.
 
 use std/acp
+use std/process
 
 const _default-model = "openai/gpt-6.2-astra"
 const _default-thinking = "medium"
@@ -108,14 +109,23 @@ word on-load(turn: acp.Turn, _params: Json) -> acp.Reply
 
 # An instruction whose first line is `script: a, b, c` is kept in the work
 # folder. Each turn takes the next word of it, in this process or a later one.
+# SCRIPT_STATE names a folder outside the work folder for these files, so a
+# turn can leave the work folder as it was.
+word _where(name: String) -> String
+    match env.get("SCRIPT_STATE")
+        case Option.Some(folder)
+            file.join(folder, name)
+        case Option.None
+            name
+
 word next-order(words: String) -> String
     let first = text.split(words, "\n")[0]
     if text.starts-with(first, "script: ")
-        file.write(text.slice(first, 8), "script") try
-    let orders = text.split(file.read("script") try, ", ")
-    let taken = text.length(file.read("taken") catch "")
-    file.write("x", "taken", true) try
-    file.write(first + "\n", "heard", true) try
+        file.write(text.slice(first, 8), _where("script")) try
+    let orders = text.split(file.read(_where("script")) try, ", ")
+    let taken = text.length(file.read(_where("taken")) catch "")
+    file.write("x", _where("taken"), true) try
+    file.write(first + "\n", _where("heard"), true) try
     orders[taken]
 
 # Change the task file beside the work folder, as an owner might mid-turn.
@@ -230,7 +240,7 @@ word on-prompt(turn: acp.Turn, params: Json) -> acp.Reply
             return acp.Reply.Ok(acp.prompt-result("cancelled"))
         say(turn, reply)
         return acp.Reply.Ok(acp.prompt-result("end_turn"))
-    file.write(words, "told") catch problem
+    file.write(words, _where("told")) catch problem
         console.err(error.message(problem))
     let order = next-order(words) catch problem
         return acp.Reply.Failure(1, error.message(problem))
@@ -255,6 +265,16 @@ word on-prompt(turn: acp.Turn, params: Json) -> acp.Reply
                 console.err(error.message(problem))
     elif order == "linger"
         _linger(turn)
+    elif order == "idle"
+        say(turn, "continue")
+    elif order == "idle-edit" or order == "idle-commit"
+        file.write("edited\n", "source", true) catch problem
+            console.err(error.message(problem))
+        if order == "idle-commit"
+            let _ran = process.run(["sh", "-c", "git add source && git -c user.name=t -c user.email=t@example.invalid commit -qm part"], process.ProcessOptions()) catch problem
+                console.err(error.message(problem))
+                process.ProcessResult(1, false, "", "", false, 0)
+        say(turn, "continue")
     elif order == "silent"
         while true
             read-line("") catch
@@ -350,6 +370,8 @@ word _ticket(turn: acp.Turn, path: String, words: String) -> String
         return "done"
     if order == "part"
         file.write("part\n", "part", true) try
+        return "continue"
+    if order == "idle"
         return "continue"
     if order == "old-tests"
         file.write("new\n", "source") try

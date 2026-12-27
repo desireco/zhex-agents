@@ -52,6 +52,8 @@ type Task = record
     sources: String = ""
     source: String = ""
     worked: String = ""
+    quiet: Int = 0
+    stuck: String = ""
 
 ## Every field a task file may set: name, default, meaning, writer, example.
 word fields() -> List<guide.Field>
@@ -87,7 +89,9 @@ word fields() -> List<guide.Field>
         guide.Field(name: "plan", default: "not reported", meaning: "Last share of each plan window, or not reported.", writer: "runner", example: "5h 5%, 7d 46%", where: "task file"),
         guide.Field(name: "session-cost", default: "empty", meaning: "Last session cost the agent reported.", writer: "runner", example: "0.12", where: "task file"),
         guide.Field(name: "dirty", default: "empty", meaning: "Worktree state the last builder turn left before checks.", writer: "runner", example: "\" M source\"", where: "task file"),
-        guide.Field(name: "check-files", default: "empty", meaning: "Untracked files checks made, with contents, left out of commits.", writer: "runner", example: "\"new.txt:abc\"", where: "task file")
+        guide.Field(name: "check-files", default: "empty", meaning: "Untracked files checks made, with contents, left out of commits.", writer: "runner", example: "\"new.txt:abc\"", where: "task file"),
+        guide.Field(name: "quiet", default: "0", meaning: "Turns in a row that ended with continue and changed nothing.", writer: "runner", example: "2", where: "task file"),
+        guide.Field(name: "stuck", default: "empty", meaning: "Sources of the order that made three such turns, and work no more on this task.", writer: "runner", example: "luna", where: "task file")
     ]
 
 word _known() -> List<String>
@@ -136,7 +140,9 @@ word parse(contents: String) -> Task
         body: parts.body,
         reply: _get(fields, "reply", ""),
         dirty: _get(fields, "dirty", ""),
-        check-files: _get(fields, "check-files", ""))
+        check-files: _get(fields, "check-files", ""),
+        quiet: _number(fields, "quiet", 0, 0) try,
+        stuck: _get(fields, "stuck", ""))
     if task.status == ""
         return err(_invalid("the task has no status"))
     task

@@ -55,7 +55,7 @@ const fields = [
     guide.Field(name: "base", default: "required", meaning: "Where branches start.", writer: "owner", example: "main", where: "project file"),
     guide.Field(name: "worktrees", default: "required", meaning: "Folder for worktrees.", writer: "owner", example: "/work/app-tickets", where: "project file"),
     guide.Field(name: "prepare", default: "none", meaning: "One command, run once in each new worktree.", writer: "owner", example: "npm ci", where: "project file"),
-    guide.Field(name: "builder", default: "required", meaning: "An agent, a whole command, or an order of sources.", writer: "owner", example: "codex", where: "project file"),
+    guide.Field(name: "builder", default: "required", meaning: "An agent, command, or order of sources; a stuck one hands on.", writer: "owner", example: "codex", where: "project file"),
     guide.Field(name: "builder-model", default: "the agent's own", meaning: "Model for the builder; zhex needs one.", writer: "owner", example: "gpt-6.2-astra", where: "project file"),
     guide.Field(name: "builder-thinking", default: "the agent's own", meaning: "Thinking level for the builder.", writer: "owner", example: "high", where: "project file"),
     guide.Field(name: "builder-permissions", default: "refuse", meaning: "refuse or allow-once.", writer: "owner", example: "allow-once", where: "project file"),

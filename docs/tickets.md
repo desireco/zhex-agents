@@ -87,7 +87,7 @@ The text of the project file is given to the builder for every ticket. The check
 | base | owner | required | Where branches start. | main |
 | worktrees | owner | required | Folder for worktrees. | /work/app-tickets |
 | prepare | owner | none | One command, run once in each new worktree. | npm ci |
-| builder | owner | required | An agent, a whole command, or an order of sources. | codex |
+| builder | owner | required | An agent, command, or order of sources; a stuck one hands on. | codex |
 | builder-model | owner | the agent's own | Model for the builder; zhex needs one. | gpt-6.2-astra |
 | builder-thinking | owner | the agent's own | Thinking level for the builder. | high |
 | builder-permissions | owner | refuse | refuse or allow-once. | allow-once |
@@ -120,6 +120,8 @@ The text of the project file is given to the builder for every ticket. The check
 | board-working | owner | In Progress | Board column a card is moved to before its first build. | In Progress |
 | board-done | owner | Done | Board column for a landed ticket whose issue is closed. | Done |
 | board-open | owner | 2 | Most open tickets this project may have before it takes no more. | 2 |
+
+A builder that ends three turns in a row with `continue` and changes nothing does not get on. With an order of sources the next one takes the ticket; otherwise, or when all of them did that, the ticket is blocked with `stuck: three turns without a change`. `ticket change` sends it back with your words.
 
 A ticket that stops at a limit is not blocked: it stays where it is, `ticket` shows `stopped at a limit` with the reason and the time the window starts again, and `ticket run` goes on when there is room again. A builder that used its `builder-step-limit` turns, five without it, stops the same way, and the next `ticket run` goes on with the work as it is in the worktree. You can also finish such a ticket by hand: commit in its worktree and `ticket approve` takes the commit, checks first, as it does for a blocked one. When it was a check that kept failing, the ticket is blocked, as going on would not help. The review's own turns are written to the usage file, and their dollars count in what `ticket` shows.
 

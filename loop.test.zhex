@@ -13,7 +13,16 @@ word scratch-loop() -> String
     test-support.sh(["git", "init", "-q"], root + "/main") try
     test-support.sh(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-q", "--allow-empty", "-m", "start"], root + "/main") try
     test-support.sh(["git", "worktree", "add", "-q", "../work"], root + "/main") try
+    file.make-folder(root + "/state") try
     root
+
+# A task whose scripted agent keeps its own files outside the work folder, so
+# that a turn can leave that as it was.
+word given-still(root: String, script: String, more: String = "") -> String
+    let path = given(root, script, more) try
+    file.write(text.replace-once(file.read(path) try, "agent: ", "agent: env SCRIPT_STATE=" + root + "/state ") try, path) try
+    path
+
 word given(root: String, script: String, more: String = "", status: String = "next", ends: String = "\n## Done when\n\n- true\n") -> String
     let path = root + "/task.md"
     let agent = test-support.zhex() + " run " + test-support.sh(["pwd"], ".") try + "/testdata/scripted-agent.zhex"
@@ -98,6 +107,49 @@ word test-step-limit()
     check.equal(outcome.reason, "step limit")
     check.equal(test-support.field(path, "status") try, "blocked")
     check.equal(test-support.field(path, "attempts") try, "2")
+
+# Three turns in a row that want to go on and change nothing end the work.
+word test-three-quiet-turns-are-stuck()
+    let root = scratch-loop() try
+    defer test-support.clean(root)
+    let path = given-still(root, "idle, idle, idle, done") try
+    let outcome = loop.run(path) try
+    check.equal(outcome.status + ": " + outcome.reason, "blocked: stuck: three turns without a change")
+    check.equal(test-support.field(path, "status") try, "blocked")
+    check.equal(test-support.field(path, "attempts") try, "3")
+    # The first of them is followed by another message than the usual one.
+    let heard = text.split(file.read(root + "/state/heard") try, "\n")
+    check.true(text.starts-with(heard[1], "Your last turn changed nothing"), heard[1])
+
+# Reading takes a turn, and a change begins the count anew, also one that was
+# committed or that edits a changed file again.
+word test-a-change-begins-the-count-anew()
+    let root = scratch-loop() try
+    defer test-support.clean(root)
+    let path = given-still(root, "idle, idle, idle-edit, idle, idle-edit, idle-commit, idle, idle, done", "step-limit: 20\n") try
+    check.equal((loop.run(path) try).status, "review")
+    check.equal(test-support.field(path, "attempts") try, "9")
+    check.equal(test-support.field(path, "quiet") try, "0")
+
+# A builder that says it is done is judged by the checks.
+word test-done-without-a-change-is-not-stuck()
+    let root = scratch-loop() try
+    defer test-support.clean(root)
+    let path = given-still(root, "idle, idle, done") try
+    check.equal((loop.run(path) try).status, "review")
+
+# The count goes on after a kill, and begins anew when the task is sent back.
+word test-the-count-goes-on-after-a-kill()
+    let root = scratch-loop() try
+    defer test-support.clean(root)
+    let path = given-still(root, "idle, silent, idle, idle, idle, idle, done") try
+    let killed = process.run([test-support.zhex(), "run", "runner.zhex", path], process.ProcessOptions(timeout-ms: 2500)) try
+    check.true(killed.timed-out)
+    check.equal(test-support.field(path, "quiet") try, "1")
+    check.equal((loop.run(path) try).reason, "stuck: three turns without a change")
+    check.equal(test-support.field(path, "attempts") try, "3")
+    file.write(text.replace(file.read(path) try, "status: blocked", "status: next"), path) try
+    check.equal((loop.run(path) try).status, "review")
 
 word test-done-on-the-last-step-is-review()
     let root = scratch-loop() try

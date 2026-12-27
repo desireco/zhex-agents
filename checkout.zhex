@@ -44,6 +44,15 @@ word _paths(raw: String) -> List<String>
 word changed-paths(folder: String) -> List<String>
     [text.slice(entry, 3) for entry in _paths(status(folder) try)]
 
+## A picture of the worktree: its commit, and every changed file with a
+## fingerprint of what is in it. Two pictures are the same when nothing was
+## done between them; plain status does not see a second edit of a file.
+word picture(folder: String) -> String
+    let out: List<String> = [git-output(folder, ["rev-parse", "HEAD"]) try]
+    for entry in _paths(status(folder) try)
+        list.append(out, entry + " " + _hash(file.join(folder, text.slice(entry, 3))))
+    text.join(out, "\n")
+
 ## An untracked file a check made, and its contents when the check ended.
 type Stray = record
     path: String

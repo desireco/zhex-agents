@@ -1669,7 +1669,7 @@ word test-clean-links()
     _name-session(root, 1, session) try
     let listed = _call(root, ["clean"]) try
     check.true(text.contains(listed, "cache: " + session + "/tmp"), listed)
-    check.false(text.contains(listed, "MB"), listed)
+    check.false(text.contains(listed, " MB"), listed)
     _call(root, ["clean", "--", "--yes"]) try
     check.false(file.exists(session + "/tmp/cache"))
     check.true(file.exists(session + "/tmp"))
@@ -2085,6 +2085,51 @@ word test-order-of-sources()
     let again = _try(root, ["run"]) try
     check.equal(again.exit-code, 0, again.stderr)
     check.false(text.contains(again.stderr, "resumed"), again.stderr)
+
+# Luna only ever says that she goes on; nexus says what is in its orders.
+word _setup-stuck(root: String, nexus: String) -> Unit
+    _setup-order(root, "builder: luna, nexus") try
+    let folder = root + "/home/.zhex-agents/sources/"
+    file.write(text.replace(file.read(folder + "nexus.md") try, "/nexus-orders", "/luna-script"), folder + "luna.md") try
+    file.write(text.repeat("idle\n", 4) + "build\n", root + "/luna-script") try
+    file.write(nexus, root + "/nexus-orders") try
+
+## A builder that does not get on hands over to the next source, and takes the
+## next ticket as ever.
+word test-a-stuck-source-hands-on()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-stuck(root, "build\nbuild\n") try
+    _call(root, ["tell", "535"]) try
+    let ran = _try(root, ["run"]) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    check.true(text.contains(ran.stderr, "goes on with nexus; luna made three turns without a change"), ran.stderr)
+    check.equal((_items(root) try)[0].status, "waiting")
+    check.true(text.contains(_call(root, ["show", "535"]) try, "worked on by: luna, nexus"))
+    check.true(text.contains(file.read(root + "/nexus-orders.0") try, "It made three turns without a change"))
+    check.false(file.exists(root + "/home/.zhex-agents/sources/.empty/luna"), "luna is not empty")
+    # The next ticket begins with luna again: a fourth quiet turn, and a build.
+    _call(root, ["tell", "536"]) try
+    let next = _try(root, ["run"]) try
+    check.equal(next.exit-code, 0, next.stderr)
+    check.false(text.contains(next.stderr, "goes on with"), next.stderr)
+    check.equal((_items(root) try)[1].status, "waiting")
+
+## When every source of the order is stuck, the ticket is blocked and says so;
+## sent back, it is new for all of them.
+word test-every-source-stuck-blocks()
+    let root = _sh(["mktemp", "-d"]) try
+    defer _clean(root)
+    _setup-stuck(root, "idle\nidle\nidle\nbuild\n") try
+    _call(root, ["tell", "535"]) try
+    let ran = _try(root, ["run"]) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    check.equal((_items(root) try)[0].status, "blocked")
+    let shown = _call(root, ["status"]) try
+    check.true(text.contains(shown, "stuck: three turns without a change"), shown)
+    _call(root, ["change", "535", "begin with the source"]) try
+    _call(root, ["run"]) try
+    check.equal((_items(root) try)[0].status, "waiting")
 
 ## A run can hand a source order to the ticket without changing its project.
 word test-run-with-builder()

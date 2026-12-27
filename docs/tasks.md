@@ -48,6 +48,8 @@ Fields come first, one `key: value` on each line between two `---` lines. Everyt
 | sources | runner | empty | Order of sources for this task. | luna, nexus |
 | source | runner | empty | Source in use. | luna |
 | worked | runner | empty | Sources that have worked on this task. | luna, nexus |
+| quiet | runner | 0 | Turns in a row that ended with continue and changed nothing. | 2 |
+| stuck | runner | empty | Sources of the order that made three such turns, and work no more on this task. | luna |
 | priority | you | none | Lower numbers start first in many.zhex; tasks without one last. | 1 |
 | agent | you | opencode | A known agent, or the whole command that starts one. | codex |
 | model | you | empty | The model to use; empty lets the harness decide; zhex needs one. | openai/test-model |
