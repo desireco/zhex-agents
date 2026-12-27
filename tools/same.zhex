@@ -1,0 +1,52 @@
+# Run one program on every target and say whether they agree:
+# same <file.zhex> [<argument>...]
+
+use sh
+use std/process
+
+type Ran = record
+    target: String
+    status: Int
+    said: String
+
+word _run(target: String, argv: List<String>) -> Ran
+    let ran = process.run(argv, process.ProcessOptions(timeout-ms: 60_000)) catch problem
+        return Ran(target, -1, error.message(problem))
+    Ran(target, ran.exit-code, ran.stdout + ran.stderr)
+
+word _built(target: String, source: String, to: String) -> Option<Ran>
+    let ran = _run(target, ["zhex", "compile", source, "--target=" + target, "-o", to])
+    if ran.status == 0
+        return Option.None
+    Option.Some(ran)
+
+word main()
+    let words = console.args()
+    if list.length(words) == 0
+        console.fail("usage: same <file.zhex> [<argument>...]")
+    let source = words[0]
+    let rest = words[1:]
+    let root = sh.out(["mktemp", "-d", "/tmp/same.XXXXXX"]) try
+    let first = _run("run", list.append-all(["zhex", "run", source, "--"], rest))
+    print(text.trim(first.said))
+    print("-- run: status " + first.status)
+    var agree = true
+    for target in ["native", "wasi"]
+        let to = root + "/" + target
+        match _built(target, source, to)
+            case Option.Some(refused)
+                print("-- " + target + ": not built\n" + text.trim(refused.said))
+            case Option.None
+                let argv = if target == "native"
+                    [to + "/native"]
+                else
+                    ["wasmtime", "run", "-W", "gc=y,function-references=y,tail-call=y,exceptions=y", to]
+                let ran = _run(target, list.append-all(argv, rest))
+                if ran.said == first.said and ran.status == first.status
+                    print("-- " + target + ": the same")
+                else
+                    agree = false
+                    print("-- " + target + ": different, status " + ran.status + "\n" + text.trim(ran.said))
+    file.delete-tree(root) try
+    if not agree
+        console.exit(1)

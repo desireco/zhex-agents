@@ -1,0 +1,43 @@
+use std/process
+use edit
+
+const _two = "=== a.txt\n<<<<\none\n  \"two\" \\n\n====\nthree\n>>>>\n\n<<<<\nx\n====\n>>>>\n"
+
+word test-parse()
+    let edits = edit.parse(_two) try
+    check.equal(list.length(edits), 2)
+    check.equal(edits[0].old, "one\n  \"two\" \\n")
+    check.equal(edits[0].new, "three")
+    check.equal(edits[1].path, "a.txt")
+    check.equal(edits[1].new, "")
+
+word test-refused()
+    for bad in ["<<<<\na\n====\nb\n>>>>\n", "=== a\n<<<<\na\n", "=== a\nhello\n"]
+        edit.parse(bad) catch
+            continue
+        check.fail(bad)
+    for raw in ["nothing", "b and b"]
+        edit.made(raw, edit.Edit("x", "b", "c")) catch
+            continue
+        check.fail(raw)
+
+word test-all-or-none()
+    let made = process.run(["mktemp", "-d"]) try
+    let root = text.trim(made.stdout)
+    file.write("one", root + "/a") try
+    file.write("two", root + "/b") try
+    edit.apply([edit.Edit(root + "/a", "one", "1"), edit.Edit(root + "/b", "nope", "2")]) catch
+        []
+    check.equal(file.read(root + "/a") try, "one")
+    edit.apply([edit.Edit(root + "/a", "one", "1"), edit.Edit(root + "/a", "1", "2")]) try
+    check.equal(file.read(root + "/a") try, "2")
+    file.delete(root + "/a") try
+    file.delete(root + "/b") try
+    file.delete(root) try
+
+word test-what-is-nearly-there-is-said()
+    for pair in [["  one\ntwo", "line 2 has its first line with other spaces before it"], ["one\ntwo", "its first line is at line 2, what follows differs"], ["none", "is not there:"]]
+        edit.made("zero\none\nthree", edit.Edit("x", pair[0], "")) catch problem
+            check.true(text.contains(error.message(problem), pair[1]), error.message(problem))
+            continue
+        check.fail(pair[0])

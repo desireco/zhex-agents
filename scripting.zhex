@@ -1,0 +1,247 @@
+# What our own agent is told about writing small programs and changing files:
+# in Zhex, with the utilities that are installed. The guide to the language
+# lies in the session's folder, so that the prompt stays short.
+
+use std/process
+
+const _utilities = ["zhex", "zhex-edit", "zhex-show", "zhex-same"]
+
+## Which of Zhex and its utilities can be started here.
+word installed() -> List<String>
+    let script = "for one in \"$@\"; do command -v \"$one\" >/dev/null && echo \"$one\"; done; true"
+    let ran = process.run(list.append-all(["sh", "-c", script, "sh"], _utilities), process.ProcessOptions(timeout-ms: 5000)) catch
+        return []
+    [name for name in text.split(ran.stdout, "\n") if name != ""]
+
+const _scripts = """>
+    Write scripts in Zhex, a small checked language, and not in Python, Perl, awk or sed. A
+    program is checked as a whole before anything runs, so a mistake leaves nothing half done:
+
+    """
+
+const _script-form = """
+    zhex run - <<'E'
+    print("hello")
+    E
+
+    """
+
+const _guide-words = """>
+    Read {path} before your first Zhex program in a conversation: it is short and has what
+    you need. When the checker refuses a program, do what its hint says. Plain commands such as
+    ls, rg and git stay plain commands. Use another language only for what Zhex cannot do, or
+    where the project itself is written in it.
+
+    """
+
+const _edit-words = """>
+    Change texts in files with zhex-edit. Every old text has to be in its file exactly once,
+    nothing is escaped, and nothing is written unless all of the edits fit:
+
+    """
+
+const _edit-form = """
+    zhex-edit <<'E'
+    === path/of/the/file
+    <<<<
+    the text as it is, any number of lines
+    ====
+    the text as it should be
+    >>>>
+    E
+
+    """
+
+const _show-words = """>
+    zhex-show <file> <name>... prints words, types and constants of a Zhex file, or functions
+    and types of a Go file, with their line numbers.
+
+    """
+
+## The part of the prompt for these programs, with the place of the guide, or
+## "" when Zhex is not installed.
+word prompt(there: List<String>, path: String) -> String
+    if not list.contains(there, "zhex")
+        return ""
+    let parts = [_scripts, _script-form, text.replace(_guide-words, "{path}", path)]
+    if list.contains(there, "zhex-edit")
+        list.append-all(parts, [_edit-words, _edit-form])
+    if list.contains(there, "zhex-show")
+        list.append(parts, _show-words)
+    text.join([text.trim(part) for part in parts], "\n\n") + "\n"
+
+# Three quotes stand as {marks} in it, as a text cannot hold its own end.
+const _guide = """
+    # Zhex for scripts
+
+    Run a program with `zhex run - <<'E'`, or `zhex run file.zhex -- <arguments>`; only check it with `zhex check file.zhex`. A program read from standard input cannot read piped data: put such a program in a file.
+
+    ## The shape
+
+    Blocks are indented by four spaces. `#` begins a comment. A hyphen is part of a name, so write `a - b` with spaces. `let` is fixed, `var` can change.
+
+    ```zhex
+    const limit = 3
+    let name = "Ada"
+    var count = 0
+    while count < limit
+        count += 1
+    if count == limit and name != ""
+        print($"{name}: {count * 2}")
+    elif count > 10
+        print("many")
+    else
+        print("few")
+    let size = if count > 2 then "big" else "small"
+    print(size)
+    ```
+
+    Texts join with `+`; a number beside a text becomes text. `$"..."` puts values in. `print` takes a text or a number; for anything else `print(value.show(x))`. Where a text is needed, a number becomes one with `int.to-string(n)`: `text.pad-left(int.to-string(n), 6)`.
+
+    ## Words
+
+    A word is a function. Its last line is its value; `return` leaves early. With arguments or `()` it is called, and a name alone is the word itself. Arguments may be named.
+
+    ```zhex
+    word twice(n: Int) -> Int
+        n * 2
+
+    word greet(name: String, often: Int = 1) -> Unit
+        for _i in range(0, often)
+            print("hi " + name)
+
+    greet("Ada", often: 2)
+    print(list.map([1, 2], twice)[1])
+    print([3, 1, 2] |> list.sort |> list.map(int.to-string) |> text.join(", "))
+    ```
+
+    ## What can fail
+
+    Reading a file or a number can fail. Each such call is followed by `try`, which passes the failure on and ends a script with its message, or by `catch`, which gives another value.
+
+    ```zhex
+    let number = text.to-int("12") try
+    let other = text.to-int("x") catch 0
+    let words = file.read("/no/such/file") catch problem
+        print(error.code(problem))
+        ""
+    print(number + other + text.length(words))
+
+    word half(n: Int) -> Int
+        if n % 2 != 0
+            fail("odd", n + " is odd")
+        n / 2
+
+    print(half(8) try)
+    ```
+
+    ## Lists and maps
+
+    ```zhex
+    let names = ["b", "a"]
+    list.append(names, "c")
+    print(names[0] + names[-1] + list.length(names))
+    let short: List<String> = []
+    for name in list.sort(names)[1:]
+        list.append(short, name)
+    print(text.join([text.upper(name) for name in short if name != "b"], " "))
+    let ages = {"Ada": 36}
+    ages["Bob"] = 41
+    print((ages["Eve"] catch 0) + (ages["Ada"] catch 0))
+    for name, age in ages
+        print(name + " " + age)
+    if ages["Bob"] is Option.Some(age) and age > 40
+        print("over 40")
+    ```
+
+    An empty list or map needs its type written, as above. A second name is the same list; `names[:]` is a copy. `list.insert(names, 0, "x")` puts something in. `list.contains`, `list.sort-by(rows, _.name)`, `list.filter`, `list.reverse`, `map.contains`, `map.keys` do what they say. None of these can fail, so they take no `try`; `ages["Eve"]` is an `Option`, so it takes `catch`.
+
+    ## Texts
+
+    `text.split(t, "\n")`, `text.trim`, `text.contains`, `text.starts-with`, `text.ends-with`, `text.index-of` (-1 when it is not there), `text.slice(t, from, to)`, `text.replace` (every place), `text.replace-once` (fails unless it is there exactly once), `text.lower`, `text.pad-left(t, 5)`. There are no regular expressions; use `rg` or `grep` for those.
+
+    Between three quotes stand several lines. Nothing is escaped in them, and the spaces before the closing marks come off:
+
+    ```zhex
+    let page = {marks}
+        first "line"
+            second
+        {marks}
+    print(text.length(page))
+    ```
+
+    ## Files, folders and programs
+
+    ```zhex
+    use std/process
+
+    let folder = file.make-temp-folder("try-") try
+    file.write("one\ntwo\n", folder + "/a.txt") try
+    file.write("three\n", folder + "/a.txt", append: true) try
+    for name in file.list(folder) try
+        let lines = text.split(text.trim(file.read(file.join(folder, name)) try), "\n")
+        print(name + " " + list.length(lines))
+    let ran = process.run(["sort", "-r", folder + "/a.txt"]) try
+    print(ran.exit-code + " " + text.trim(ran.stdout))
+    file.delete-tree(folder) try
+    ```
+
+    `file.list` gives the names in one folder, not below it; `process.run(["rg", "--files"])` or `git ls-files` find more. `file.exists`, `file.size`, `file.move`, `file.make-folder(path, parents: true)`. `console.args()` are the arguments, `env.get("HOME")` is an `Option<String>`, `console.fail(message)` ends the program with status 1.
+
+    ## Records, choices and JSON
+
+    ```zhex
+    type Entry = record
+        name: String = ""
+        size: Int = 0
+
+    type Shape = choice
+        Square(side: Int)
+        Empty
+
+    word area(shape: Shape) -> Int
+        match shape
+            case Shape.Square(side)
+                side * side
+            case Shape.Empty
+                0
+
+    let one = json.decode("{\"name\": \"c\"}", Entry()) try
+    print(one.name + one.size)
+    let entries = json.decode("[{\"name\": \"a\", \"size\": 3}, {\"name\": \"b\"}]", [Entry()]) try
+    for entry in entries
+        print(entry.name + " " + entry.size)
+    print(json.encode(entries[0].with(size: 4)) try)
+    print(area(Shape.Square(3)))
+    let doc = json.parse("{\"items\": [1, \"x\"], \"count\": 2}") try
+    print(json.int(doc, "count") try + list.length(json.list(doc, "items") try))
+    ```
+
+    The second argument of `json.decode` says what the text holds: `Entry()` one object, `[Entry()]` a list of them. For a file with one object on each line, decode each line with `Entry()`. Fields the record does not have are refused; for a document with others, use `json.parse` with `json.text`, `json.int`, `json.bool`, `json.list` and `json.object`.
+
+    ## A change in many files
+
+    ```zhex
+    word change(path: String, old: String, new: String) -> Unit
+        file.write(text.replace-once(file.read(path) try, old, new) try, path) try
+
+    let folder = file.make-temp-folder("try-") try
+    for name in ["a.txt", "b.txt"]
+        file.write("timeout: 10\n", folder + "/" + name) try
+    for name in file.list(folder) try
+        change(folder + "/" + name, "timeout: 10", "timeout: 30") catch problem
+            console.err(name + ": " + error.message(problem))
+    print(text.trim(file.read(folder + "/b.txt") try))
+    file.delete-tree(folder) try
+    ```
+
+    For a few places, `zhex-edit` is shorter.
+
+    ## Work on Zhex code itself
+
+    `zhex fmt file.zhex` prints it formatted, `zhex test file.test.zhex` runs its tests, `zhex errors <code>` explains an error, and `zhex-same file.zhex` runs a program on every target and compares. The whole language is at https://desireco.github.io/zhex/llms.txt.
+    """
+
+## The guide to the language. Each program in it is run by a test.
+word guide() -> String
+    text.replace(_guide, "{marks}", text.repeat("\"", 3)) + "\n"

@@ -1,0 +1,35 @@
+use scripting
+use std/process
+use test-support
+
+# What the programs of the guide print, in their order.
+const _printed = [
+    "Ada: 6\nbig\n",
+    "hi Ada\nhi Ada\n4\n1, 2, 3\n",
+    "file-open\n12\n4\n",
+    "bc3\nC\n36\nAda 36\nBob 41\nover 40\n",
+    "23\n",
+    "a.txt 3\n0 two\nthree\none\n",
+    "c0\na 3\nb 0\n{\"name\":\"a\",\"size\":4}\n9\n4\n",
+    "timeout: 30\n"
+]
+
+word _programs() -> List<String>
+    [text.split(part, "\n```")[0] + "\n" for part in text.split(scripting.guide(), "```zhex\n")[1:]]
+
+word test-every-program-of-the-guide-runs()
+    let programs = _programs()
+    check.equal(list.length(programs), list.length(_printed))
+    for i in range(0, list.length(programs))
+        let ran = process.run([test-support.zhex(), "run", "-"], process.ProcessOptions(stdin: programs[i])) try
+        check.equal(ran.exit-code, 0, programs[i] + ran.stderr)
+        check.equal(ran.stdout, _printed[i], programs[i])
+
+word test-the-prompt-names-what-is-there()
+    check.equal(scripting.prompt([], "/x"), "")
+    check.equal(scripting.prompt(["zhex-edit"], "/x"), "")
+    let some = scripting.prompt(["zhex"], "/x/zhex.md")
+    check.true(text.contains(some, "Read /x/zhex.md"), some)
+    check.false(text.contains(some, "zhex-edit"), some)
+    let all = scripting.prompt(["zhex", "zhex-edit", "zhex-show"], "/x/zhex.md")
+    check.true(text.contains(all, "zhex-edit <<'E'") and text.contains(all, "zhex-show <file>"), all)

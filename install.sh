@@ -1,6 +1,6 @@
 #!/bin/sh
-# Build ticket.zhex, lead.zhex, look.zhex and write.zhex as native programs and
-# move them into ~/.local/bin or the folder given as the first argument.
+# Build ticket.zhex, lead.zhex, look.zhex and write.zhex, and the tools zhex-edit,
+# zhex-show and zhex-same, as native programs and move them into ~/.local/bin or the folder given as the first argument.
 set -eu
 
 if [ "$#" -gt 1 ]; then
@@ -16,10 +16,16 @@ mkdir -p "$target"
 tmp=$(mktemp -d "$target/.ticket-install.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 
-for name in ticket lead look write; do
-    "$zhex" compile --target=native -o "$tmp/$name" "$here/$name.zhex"
+# The agents, and the small programs our own agent works with.
+programs="ticket lead look write zhex-edit zhex-show zhex-same"
+for name in $programs; do
+    case $name in
+        zhex-*) source=$here/tools/${name#zhex-}.zhex ;;
+        *) source=$here/$name.zhex ;;
+    esac
+    "$zhex" compile --target=native -o "$tmp/$name" "$source"
     chmod 755 "$tmp/$name/$name"
 done
-for name in ticket lead look write; do
+for name in $programs; do
     mv "$tmp/$name/$name" "$target/$name"
 done

@@ -6,6 +6,7 @@ use basics
 use endpoint
 use executor
 use sandbox
+use scripting
 use std/process
 
 # FreeHand's prompt, changed only where this harness differs. FreeHand is MIT
@@ -95,8 +96,7 @@ word _open(setup: endpoint.Setup, settings: Settings, session: String, folder: S
     _prepare(home) try
     let transcript = _transcript-path(home)
     if not file.exists(transcript)
-        let text = text.replace(_system, "{transcript_path}", transcript)
-        let messages: List<endpoint.Message> = [endpoint.Message(role: "system", content: text)]
+        let messages: List<endpoint.Message> = [endpoint.Message(role: "system", content: _prompt(home, transcript) try)]
         _save-all(home, messages, _Meter()) try
     else
         let raw = file.read(transcript) catch ""
@@ -113,6 +113,17 @@ word _open(setup: endpoint.Setup, settings: Settings, session: String, folder: S
     let say = _say(kept, settings, home, folder, _, _)
     let close = _close(_)
     ok(executor.Talk(home, say, close, endpoint.choices(kept), endpoint.choose(kept, _, _)))
+
+# The prompt, with what is said about Zhex where it is installed. The guide to
+# it lies beside the transcript, where commands can read it.
+word _prompt(home: String, transcript: String) -> String
+    let plain = text.replace(_system, "{transcript_path}", transcript)
+    let path = file.join(home, "context/zhex.md")
+    let zhex = scripting.prompt(scripting.installed(), path)
+    if zhex == ""
+        return plain
+    file.write-private(scripting.guide(), path) try
+    text.trim(plain) + "\n\n" + zhex
 
 word _session-folder(setup: endpoint.Setup, settings: Settings, session: String) -> String
     if session != ""

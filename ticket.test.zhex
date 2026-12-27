@@ -2024,6 +2024,7 @@ word test-install()
     check.equal(ran.exit-code, 0, ran.stderr)
     let bin = root + "/home/.local/bin/ticket"
     check.true(file.exists(bin))
+    check.true(file.exists(root + "/home/.local/bin/zhex-edit"))
     let help = process.run([bin, "help"], process.ProcessOptions(env: env1, timeout-ms: 8000)) try
     check.equal(help.exit-code, 0, help.stderr)
     for part in ["tell", "run", "show", "approve", "change", "add", "projects"]

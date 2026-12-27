@@ -1,0 +1,12 @@
+# Run a program and take what it says. No shell reads the parts.
+
+use std/process
+
+## What a program printed, or an error with what it said when it failed.
+## > out(["echo", "hello"]) try
+## hello
+word out(argv: List<String>, folder: String = ".") -> String
+    let ran = process.run(argv, process.ProcessOptions(workdir: folder)) try
+    if ran.exit-code != 0
+        return err(error.new("sh", argv[0] + " ended with " + ran.exit-code + ": " + text.trim(ran.stderr + ran.stdout)))
+    text.trim(ran.stdout)

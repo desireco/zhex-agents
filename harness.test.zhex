@@ -165,6 +165,28 @@ word test-a-task-done-in-several-commands()
     check.true(text.index-of(shown, " min") >= 0, shown)
     check.equal((harness.new(setup(srv.address, root), settings)).name, "test-harness")
 
+## Zhex and the guide to it can be reached from the sandbox, and the prompt
+## says so.
+word test-zhex-works-in-the-sandbox()
+    let root = test-support.scratch(".", true) try
+    defer test-support.clean(root)
+    let work = root + "/work"
+    let session = root + "/sessions/session"
+    file.make-folder(work) try
+    let program = "head -1 " + session + "/context/zhex.md; cat > a.zhex <<'E'\nfile.write(\"three\", \"b.txt\") try\nprint(1 + 2)\nE\nzhex run a.zhex; printf 'print(\"from input\")' | zhex run -"
+    let turns: List<Json> = [_turn("", [_bash("call_1", program) try]), _turn("Done.", [])]
+    let srv = test-support.start(root, "zhex", "script", write-script(root, "zhex", turns) try) try
+    defer test-support.stop(srv)
+    let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions", confine: true))
+    let talk = executor.open(who, session, work) try
+    defer executor.close(talk)
+    executor.say(talk, "Do the task.", no) try
+    let result = (tool-results(session) try)[0]
+    check.true(text.starts-with(result, "# Zhex for scripts\n3\nfrom input"), result)
+    check.equal(file.read(work + "/b.txt") try, "three")
+    let prompt = transcript-content(session) try
+    check.true(text.contains(prompt, session + "/context/zhex.md"), prompt)
+
 word test-damaged-meter-refuses-with-path()
     let root = test-support.scratch(".", true) try
     defer test-support.clean(root)

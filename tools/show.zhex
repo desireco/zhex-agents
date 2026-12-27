@@ -1,0 +1,51 @@
+# Show a definition by its name: show <file> <name>... finds words, types and
+# constants in Zhex and functions and types in Go, with their comments.
+
+word _names(line: String, name: String) -> Bool
+    for start in ["word ", "type ", "const ", "func ", "var "]
+        if text.starts-with(line, start)
+            var rest = text.slice(line, text.length(start))
+            # A Go method: func (r *runtime) name(
+            if start == "func " and text.starts-with(rest, "(")
+                rest = text.trim(text.slice(rest, text.index-of(rest, ")") + 1))
+            for stop in ["(", " ", ":", "["]
+                if text.index-of(rest, stop) >= 0
+                    rest = text.slice(rest, 0, text.index-of(rest, stop))
+            return rest == name
+    false
+
+word _comment(line: String) -> Bool
+    text.starts-with(line, "#") or text.starts-with(line, "//")
+
+# The end of a definition: the last line before the next one that begins at
+# the margin, a closing bracket included.
+word _end(lines: List<String>, first: Int) -> Int
+    var last = first
+    for i in range(first + 1, list.length(lines))
+        let line = lines[i]
+        if line == "}" or line == ")"
+            return i
+        if line != "" and not text.starts-with(line, " ") and not text.starts-with(line, "\t")
+            return last
+        if text.trim(line) != ""
+            last = i
+    last
+
+word main()
+    let words = console.args()
+    if list.length(words) < 2
+        console.fail("usage: show <file> <name>...")
+    let lines = text.split(file.read(words[0]) try, "\n")
+    for name in words[1:]
+        var found = false
+        for i in range(0, list.length(lines))
+            if _names(lines[i], name)
+                found = true
+                var first = i
+                while first > 0 and _comment(lines[first - 1])
+                    first = first - 1
+                for k in range(first, _end(lines, i) + 1)
+                    print(text.pad-left(int.to-string(k + 1), 5) + "  " + lines[k])
+                print("")
+        if not found
+            console.err(words[0] + " has no " + name)
