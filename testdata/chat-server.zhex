@@ -238,7 +238,12 @@ word _echo-auth-error(exchange: http.ServerExchange) -> Unit
 word _handle(exchange: http.ServerExchange, scenario: String, count: Int, log: String, script: String) -> Result<Unit, Error>
     let body = http.body-text(exchange.request.body, 5000) try
     file.write(body + "\n", log, true) try
-    if scenario == "ok"
+    if scenario == "key"
+        let body = "{\"data\":{\"limit\":15,\"limit_remaining\":3.0863,\"usage\":11.9}}"
+        http.respond(exchange, http.Response(headers: http.header-set(http.headers-new(), "content-type", "application/json"), body: http.body-from-text(body))) try
+    elif scenario == "key-without-limit"
+        http.respond(exchange, http.Response(body: http.body-from-text("{\"data\":{\"limit\":null,\"limit_remaining\":null}}"))) try
+    elif scenario == "ok"
         _stream-ok(exchange) try
     elif scenario == "script"
         _stream-script(exchange, script, count) try

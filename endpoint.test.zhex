@@ -482,3 +482,13 @@ word test-key-stays-with-the-executor()
     check.true(text.index-of(failed.stdout, secret) < 0, failed.stdout)
     no-secret-in-folder(root, secret, ".env") try
     no-secret-in-folder(root + "/chats", secret, "") try
+
+word test-what-is-left-of-the-limit-of-a-key()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let limited = test-support.start(root, "key", "key") try
+    defer test-support.stop(limited)
+    check.equal(endpoint.used(setup(limited.address, root)) try, Option.Some((percent: 80, left: "$3.08")))
+    let free = test-support.start(root, "free", "key-without-limit") try
+    defer test-support.stop(free)
+    check.true(endpoint.used(setup(free.address, root)) try is Option.None)

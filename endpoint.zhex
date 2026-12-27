@@ -4,6 +4,7 @@
 
 use basics
 use executor
+use money
 use std/http
 use std/sse
 
@@ -162,6 +163,26 @@ word _close(_reason: String) -> Unit
 word _save(_folder: String, path: String, messages: List<Message>) -> Result<Unit, Error>
     basics.write(path, json.encode(messages) try) try
     ok()
+
+## How much of the key's limit is used, in percent, and what is left of it in
+## dollars; nothing when the key has no limit. OpenRouter tells this.
+word used(setup: Setup) -> Option<(percent: Int, left: String)>
+    let key = _key(setup) try
+    let headers = http.header-set(http.headers-new(), "authorization", "Bearer " + key)
+    let response = http.fetch(http.Request(url: setup.address + "/key", headers: headers), 8000) try
+    defer http.body-close(response.body)
+    if not http.is-ok(response)
+        return Option.None
+    let data = json.object(json.parse(http.body-text(response.body) try) try, "data") try
+    let most = _amount(data, "limit")
+    if most <= 0
+        return Option.None
+    let left = _amount(data, "limit_remaining")
+    Option.Some((percent: 100 - left * 100 / most, left: "$" + money.cents(if left > 0 then left else 0)))
+
+# An amount of dollars, in billionths; 0 when it is not there.
+word _amount(doc: Json, name: String) -> Int
+    if json.field(doc, name) is Option.Some(Json.Number(raw)) then money.cost(raw) else 0
 
 # The key comes from the process environment, or else from .env, read here
 # rather than loaded, so child programs never inherit it.
