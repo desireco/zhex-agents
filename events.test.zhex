@@ -130,6 +130,23 @@ word test-live-emits-text-and-usage()
     check.true(list.any(seen, _has("Checking first.", _)), "text arrived")
     check.true(_has-prefix(seen, "usage:"), "usage arrived")
 
+# A tool that is only named while its input is written begins when it is
+# known what it does, and it begins and ends once with the same name.
+word test-live-names-what-a-tool-does()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let seen: List<String> = []
+    let command = test-support.zhex() + " run " + test-support.repo() try + "/testdata/scripted-agent.zhex"
+    let who = known.agent(command, known.Choice(events: _record(seen, _))) try
+    let talk = executor.open(who, "", root) try
+    defer executor.close(talk)
+    let _reply = executor.say(talk, "script: tool-named-late", executor.choose("allow_once", _)) try
+    let tools = [one for one in seen if text.starts-with(one, "start:") or text.starts-with(one, "end:")]
+    check.equal(tools, [
+        "start:ls -la", "end:ls -la|completed|",
+        "start:read a.md", "end:read a.md|completed|",
+        "start:ls src", "end:ls src|completed|"])
+
 word test-live-ends-commands-by-id()
     let root = test-support.scratch() try
     defer test-support.clean(root)

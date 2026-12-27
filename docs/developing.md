@@ -67,7 +67,7 @@ What every agent is made of. `reader.zhex` below uses all of it.
 - `write.zhex` — from a sentence to a ticket another agent can build, with questions for the owner and a check for gaps.
 - `reader.zhex` — reads what lands in a folder; the example to begin with. `example.zhex` — a scripted clerk. `reviewer.zhex` — a review by itself.
 - `runner.zhex` — one task; `many.zhex` — several.
-- `chat.zhex` — the chat in the terminal: it owns the screen and does what `desk.zhex` decides. `chat-worker.zhex` holds the agent, `screen.zhex` says what stands on the screen, `edit.zhex` the input, `markdown.zhex` a reply, `folded.zhex` the commands, `changes.zhex` what changed in the files, `lines.zhex` where lines break, `paint.zhex` the colours, `logo.zhex` the logo, `chats.zhex` the kept conversations, `defaults.zhex` the owner's settings, and `models.zhex` the models of a service.
+- `chat.zhex` — the chat in the terminal: it owns the screen and does what `desk.zhex` decides. `chat-worker.zhex` holds the agent, `screen.zhex` says what stands on the screen, `edit.zhex` the input, `markdown.zhex` a reply, `folded.zhex` the commands, `changes.zhex` what changed in the files, `lines.zhex` where lines break, `paint.zhex` the colours, `logo.zhex` the logo, `chats.zhex` the kept conversations, `defaults.zhex` the owner's settings, `turns.zhex` the log of the turns, and `models.zhex` the models of a service.
 
 `tools/` holds small programs for work on files: `zhex-edit` changes texts in files, all or none; `zhex-show` prints a definition by its name; `zhex-same` runs a program on every target and compares. They are not part of the layers.
 

@@ -15,6 +15,7 @@ type _Watch = record
     refused: List<String>
     events: (executor.Event) -> Unit
     titles: Map<String, String>
+    begun: List<String>
     decide: (executor.Event) -> String
     stopped: List<String>
     last-cost: List<String>
@@ -69,7 +70,7 @@ word _open(command: List<String>, hide-env: List<String>, timeout-ms: Int, model
 
 word _say(client: acp.Client, session: String, timeout-ms: Int, events: (executor.Event) -> Unit, stop: (executor.Event) -> String, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
     let titles: Map<String, String> = {}
-    let watch = _Watch(client, instant.now(), timeout-ms, buffer.new(), [], events, titles, stop, [""], [""])
+    let watch = _Watch(client, instant.now(), timeout-ms, buffer.new(), [], events, titles, [], stop, [""], [""])
     let on-update = _on-update(watch, _)
     let on-permission = _on-permission(watch, answer, _)
     let refuse = acp.reject-reverse(_)
@@ -287,10 +288,13 @@ word _on-update(watch: _Watch, update: acp.SessionUpdate) -> Unit
     elif kind == "tool_call"
         buffer.append(watch.reply, "\n")
         let id = json.text(update.update, "toolCallId") catch ""
-        let title = json.text(update.update, "title") catch "tool"
+        let title = _tool-name(update.update, "tool")
         if id != ""
             map.put(watch.titles, id, title)
-        events(executor.Event.CommandStarted(title))
+        # Some agents name the tool alone while the model still writes what it
+        # is to do. It begins when that is known.
+        if id == "" or not _still-written(update.update)
+            _begin-tool(watch, id, title)
     elif kind == "tool_call_update"
         _on-tool-update(watch, update.update, events)
     elif kind == "usage_update"
@@ -500,16 +504,50 @@ word _tool-text(body: Json) -> String
             list.append(parts, shown)
     text.join(parts, "\n")
 
+word _begin-tool(watch: _Watch, id: String, title: String) -> Unit
+    let events = watch.events
+    list.append(watch.begun, id)
+    events(executor.Event.CommandStarted(title))
+
+word _still-written(body: Json) -> Bool
+    (json.text(body, "status") catch "") == "pending" and json.field(body, "rawInput") is Option.Some(_) and _tool-target(body) == ""
+
+# What a tool works on: its command, or the file it names.
+word _tool-target(body: Json) -> String
+    let input = json.object(body, "rawInput") catch
+        return ""
+    let command = json.field(input, "command")
+    if command is Option.Some(Json.Text(words))
+        return words
+    # A list of arguments: the last one is what a shell is given.
+    if command is Option.Some(Json.List(words)) and list.length(words) > 0
+        return if words[-1] is Json.Text(last) then last else ""
+    for name in ["path", "filePath", "file_path"]
+        if json.field(input, name) is Option.Some(Json.Text(path)) and path != ""
+            return path
+    ""
+
+# The command itself, or what the agent calls the tool and the file it names.
+word _tool-name(body: Json, known: String) -> String
+    let title = json.text(body, "title") catch (known)
+    let target = _tool-target(body)
+    if target == "" or text.contains(title, target) or text.contains(title, file.base(target))
+        return title
+    if (json.text(body, "kind") catch "") == "execute" then target else title + " " + target
+
 word _on-tool-update(watch: _Watch, body: Json, events: (executor.Event) -> Unit) -> Unit
     let status = json.text(body, "status") catch ""
-    if status != "completed" and status != "failed"
-        return
     let id = json.text(body, "toolCallId") catch ""
-    let title = match watch.titles[id]
-        case Option.Some(found)
-            found
-        case Option.None
-            json.text(body, "title") catch "tool"
+    let known = watch.titles[id] catch (json.text(body, "title") catch "tool")
+    let over = status == "completed" or status == "failed"
+    let begun = list.contains(watch.begun, id)
+    # A name that has begun stays, so that its end is told by the same one.
+    let title = if begun then known else _tool-name(body, known)
+    if not begun and map.contains(watch.titles, id) and (over or not _still-written(body))
+        map.put(watch.titles, id, title)
+        _begin-tool(watch, id, title)
+    if not over
+        return
     events(executor.Event.CommandEnded(title, status, _tool-text(body)))
 
 word _chunk-text(update: Json) -> String
