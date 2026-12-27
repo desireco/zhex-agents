@@ -140,43 +140,38 @@ type Agent = record
     books: String = ""
 
 ## The commands every agent program takes.
-word commands() -> List<guide.Command>
-    [
-        guide.Command("init", "init", "{name} init", "Creates state.json if missing."),
-        guide.Command("tell", "tell <words>", "{name} tell \"File the receipt\"", "Adds a next item with the words."),
-        guide.Command("run", "run [--step-limit <n>] [--stay]", "{name} run --stay", "Runs next items up to the limit (20 by default), printing each result; --stay goes on while an item waits; under zhex run use one dash."),
-        guide.Command("answer", "answer <item> <words>", "{name} answer 3 yes", "Answers a question an item waits with, also during a run; the next run goes on."),
-        guide.Command("status", "status [--json]", "{name} status --json", "Prints items, questions and note names; --json prints version 1 data."),
-        guide.Command("serve", "serve", "{name} serve", "Speaks the Agent Client Protocol on stdin and stdout."),
-        guide.Command("--llm", "--llm [config|serve|json|files]", "{name} --llm config", "Prints one guide page; under zhex run use llm.")
-    ]
+const commands = [
+    guide.Command("init", "init", "{name} init", "Creates state.json if missing."),
+    guide.Command("tell", "tell <words>", "{name} tell \"File the receipt\"", "Adds a next item with the words."),
+    guide.Command("run", "run [--step-limit <n>] [--stay]", "{name} run --stay", "Runs next items up to the limit (20 by default), printing each result; --stay goes on while an item waits; under zhex run use one dash."),
+    guide.Command("answer", "answer <item> <words>", "{name} answer 3 yes", "Answers a question an item waits with, also during a run; the next run goes on."),
+    guide.Command("status", "status [--json]", "{name} status --json", "Prints items, questions and note names; --json prints version 1 data."),
+    guide.Command("serve", "serve", "{name} serve", "Speaks the Agent Client Protocol on stdin and stdout."),
+    guide.Command("--llm", "--llm [config|serve|json|files]", "{name} --llm config", "Prints one guide page; under zhex run use llm.")
+]
 
 ## The options every agent program takes.
-word options() -> List<guide.Field>
-    [
-        guide.Field(name: "--home <folder>", default: "~/.zhex-agents/<name>", meaning: "Folder that holds state.json and sessions; under zhex run write -home.", writer: "owner", example: "/work/clerk", where: "option"),
-        guide.Field(name: "--step-limit <n>", default: "20", meaning: "Most steps in one run; under zhex run write -step-limit.", writer: "owner", example: "5", where: "option")
-    ]
+const options = [
+    guide.Field(name: "--home <folder>", default: "~/.zhex-agents/<name>", meaning: "Folder that holds state.json and sessions; under zhex run write -home.", writer: "owner", example: "/work/clerk", where: "option"),
+    guide.Field(name: "--step-limit <n>", default: "20", meaning: "Most steps in one run; under zhex run write -step-limit.", writer: "owner", example: "5", where: "option")
+]
 
 ## The environment variables every agent program reads.
-word environment() -> List<guide.Field>
-    [
-        guide.Field(name: "HOME", default: "none", meaning: "Sets the default home under ~/.zhex-agents/<name>.", writer: "owner", example: "/home/you", where: "environment")
-    ]
+const environment = [
+    guide.Field(name: "HOME", default: "none", meaning: "Sets the default home under ~/.zhex-agents/<name>.", writer: "owner", example: "/home/you", where: "environment")
+]
 
 ## What each exit status means for an agent program.
-word exits() -> List<guide.Exit>
-    [
-        guide.Exit("0", "command finished or printed", "go on"),
-        guide.Exit("1", "bad usage, damaged state or a step failed", "read stderr; state is kept; fix and run again")
-    ]
+const exits = [
+    guide.Exit("0", "command finished or printed", "go on"),
+    guide.Exit("1", "bad usage, damaged state or a step failed", "read stderr; state is kept; fix and run again")
+]
 
-word _guide-documents() -> List<guide.Doc>
-    [
-        guide.Doc("status --json", "1", "prints", "version, items[{id, words, status, result, question, choices}], notes[names]"),
-        guide.Doc("state.json", "2", "reads and writes", "version, items[{id, words, status, result}], notes{name: text}, session, told, more{id: what an item keeps}, taken"),
-        guide.Doc("sessions/<id>/model.json", "none", "serve reads and writes", "session, model, thinking, note")
-    ]
+const _guide-documents = [
+    guide.Doc("status --json", "1", "prints", "version, items[{id, words, status, result, question, choices}], notes[names]"),
+    guide.Doc("state.json", "2", "reads and writes", "version, items[{id, words, status, result}], notes{name: text}, session, told, more{id: what an item keeps}, taken"),
+    guide.Doc("sessions/<id>/model.json", "none", "serve reads and writes", "session, model, thinking, note")
+]
 
 word _guide-files(_definition: Agent) -> List<guide.Place>
     [
@@ -237,20 +232,19 @@ word _effective-guide(definition: Agent, home: String) -> guide.Guide
     else
         text.trim(g.name)
     let picks = if list.length(g.commands) == 0
-        commands()
+        commands
     else
         [one for one in g.commands]
     for action in definition.commands
         list.append(picks, guide.Command(action.name, action.usage, _example(action), action.returns))
-    let settings = list.append-all(g.settings, list.append-all(options(), environment()))
-    let all-settings = list.append-all(settings, serve.settings())
+    let all-settings = list.concat([g.settings, options, environment, serve.settings])
     let all-exits = if list.length(g.exits) == 0
-        exits()
+        exits
     else
         g.exits
-    let docs = list.append-all(g.documents, _guide-documents())
-    let files = list.append-all(g.files, _guide-files(definition))
-    g.with(name: name, commands: picks, settings: all-settings, exits: all-exits, documents: docs, files: files, methods: serve.methods(), session-options: serve.settings(), serves: true, json: true, state: _guide-state(definition, home, _))
+    let docs = list.concat([g.documents, _guide-documents])
+    let files = list.concat([g.files, _guide-files(definition)])
+    g.with(name: name, commands: picks, settings: all-settings, exits: all-exits, documents: docs, files: files, methods: serve.methods, session-options: serve.settings, serves: true, json: true, state: _guide-state(definition, home, _))
 
 word _keep(state: State) -> Result<State, Error>
     ok(state)
@@ -855,7 +849,7 @@ word _own(definition: Agent, home: String, action: Action, args: List<String>) -
 
 word _help(definition: Agent) -> String
     let rows = ["usage: " + definition.name + " <command>"]
-    for one in commands()
+    for one in commands
         list.append(rows, "  " + text.pad-right(one.usage, 34) + " " + one.returns)
     for one in definition.commands
         list.append(rows, "  " + text.pad-right(one.usage, 34) + " " + one.returns)

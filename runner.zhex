@@ -12,40 +12,36 @@ use task
 use usage
 
 ## The commands runner takes.
-word commands() -> List<guide.Command>
-    [
-        guide.Command("task", "<task.md>", "zhex run runner.zhex task.md", "Runs one task file; prints review or blocked and exits 0, 2 or 1."),
-        guide.Command("remote", "remote", "runner remote", "Remote side: reads one JSON line with a task and runs its copy."),
-        guide.Command("remote-log", "remote-log", "runner remote-log", "Formats remote log lines from standard input as JSON lines."),
-        guide.Command("usage", "usage", "zhex run runner.zhex usage", "Prints turns, dollars and last plan by agent for 24 hours and 5 hours."),
-        guide.Command("doctor", "doctor [--machine <host>] [--request]", "zhex run runner.zhex doctor", "Prints JSON facts about this machine or another."),
-        guide.Command("machine", "machine install <host>", "./runner-native machine install sidian", "Sends the compiled runner to another machine."),
-        guide.Command("--llm", "--llm [config|serve|json|files]", "zhex run runner.zhex llm config", "Prints one guide page; under zhex run use llm.")
-    ]
+const commands = [
+    guide.Command("task", "<task.md>", "zhex run runner.zhex task.md", "Runs one task file; prints review or blocked and exits 0, 2 or 1."),
+    guide.Command("remote", "remote", "runner remote", "Remote side: reads one JSON line with a task and runs its copy."),
+    guide.Command("remote-log", "remote-log", "runner remote-log", "Formats remote log lines from standard input as JSON lines."),
+    guide.Command("usage", "usage", "zhex run runner.zhex usage", "Prints turns, dollars and last plan by agent for 24 hours and 5 hours."),
+    guide.Command("doctor", "doctor [--machine <host>] [--request]", "zhex run runner.zhex doctor", "Prints JSON facts about this machine or another."),
+    guide.Command("machine", "machine install <host>", "./runner-native machine install sidian", "Sends the compiled runner to another machine."),
+    guide.Command("--llm", "--llm [config|serve|json|files]", "zhex run runner.zhex llm config", "Prints one guide page; under zhex run use llm.")
+]
 
 ## The environment variables runner reads.
-word environment() -> List<guide.Field>
-    [
-        guide.Field(name: "HOME", default: "none", meaning: "Holds ~/.zhex-agents for usage, remote copies and the runner.", writer: "owner", example: "/home/you", where: "environment"),
-        guide.Field(name: "ZHEX_USAGE_DIR", default: "~/.zhex-agents", meaning: "Folder for usage.jsonl instead of HOME.", writer: "owner", example: "/work/usage", where: "environment"),
-        guide.Field(name: "ZHEX_SSH", default: "ssh", meaning: "Program used to reach another machine.", writer: "owner", example: "/usr/bin/ssh", where: "environment"),
-        guide.Field(name: "OPENROUTER_API_KEY", default: "none", meaning: "Key for agent zhex, read from the environment or .env.", writer: "owner", example: "set in .env", where: "environment")
-    ]
+const environment = [
+    guide.Field(name: "HOME", default: "none", meaning: "Holds ~/.zhex-agents for usage, remote copies and the runner.", writer: "owner", example: "/home/you", where: "environment"),
+    guide.Field(name: "ZHEX_USAGE_DIR", default: "~/.zhex-agents", meaning: "Folder for usage.jsonl instead of HOME.", writer: "owner", example: "/work/usage", where: "environment"),
+    guide.Field(name: "ZHEX_SSH", default: "ssh", meaning: "Program used to reach another machine.", writer: "owner", example: "/usr/bin/ssh", where: "environment"),
+    guide.Field(name: "OPENROUTER_API_KEY", default: "none", meaning: "Key for agent zhex, read from the environment or .env.", writer: "owner", example: "set in .env", where: "environment")
+]
 
 ## The command options runner takes.
-word options() -> List<guide.Field>
-    [
-        guide.Field(name: "--machine <host>", default: "none", meaning: "With doctor, show another machine's facts.", writer: "owner", example: "runner doctor --machine sidian", where: "option"),
-        guide.Field(name: "--request", default: "off", meaning: "With doctor, check a task's agent and worktree from one JSON line on stdin.", writer: "owner", example: "runner doctor --request", where: "option")
-    ]
+const options = [
+    guide.Field(name: "--machine <host>", default: "none", meaning: "With doctor, show another machine's facts.", writer: "owner", example: "runner doctor --machine sidian", where: "option"),
+    guide.Field(name: "--request", default: "off", meaning: "With doctor, check a task's agent and worktree from one JSON line on stdin.", writer: "owner", example: "runner doctor --request", where: "option")
+]
 
 ## What each exit status means for runner.
-word exits() -> List<guide.Exit>
-    [
-        guide.Exit("0", "every check passed and the task is review", "review the branch; the runner never merges"),
-        guide.Exit("2", "the task is blocked; reason says why", "read reason in the task file, fix or answer, then set status: next"),
-        guide.Exit("1", "could not go on, bad usage, wrong status or a turn failed", "read stderr; the task keeps building or stays as it was; fix and run again")
-    ]
+const exits = [
+    guide.Exit("0", "every check passed and the task is review", "review the branch; the runner never merges"),
+    guide.Exit("2", "the task is blocked; reason says why", "read reason in the task file, fix or answer, then set status: next"),
+    guide.Exit("1", "could not go on, bad usage, wrong status or a turn failed", "read stderr; the task keeps building or stays as it was; fix and run again")
+]
 
 word _guide-state(_hint: String) -> List<String>
     let path = usage.path() catch ""
@@ -70,9 +66,9 @@ word _manual() -> guide.Guide
         owner: "The owner sets the task file, its limits and permissions, and decides when to accept or merge the branch. The runner never merges or pushes.",
         never: "It never merges, pushes, writes to an issue or board, edits your instruction or settings, or runs a task whose status is not next or building.",
         reads: ["the task Markdown file named on the command line"],
-        commands: commands(),
-        settings: list.append-all(task.fields(), list.append-all(environment(), options())),
-        exits: exits(),
+        commands: commands,
+        settings: list.concat([task.fields(), environment, options]),
+        exits: exits,
         documents: [
             guide.Doc("task.md", "none", "reads and writes", "frontmatter fields in --llm config; body is the instruction and Done when list"),
             guide.Doc("usage.jsonl", "none", "appends lines", "time, agent, model, cost, plan"),

@@ -3,10 +3,9 @@ use guide
 use scripted
 
 ## The environment variables the clerk reads.
-word environment() -> List<guide.Field>
-    [
-        guide.Field(name: "CLERK_SCRIPT", default: "filed (20 times)", meaning: "Replies used in turn, one per line; wait reads a line of input.", writer: "owner", example: "filed, wait", where: "environment")
-    ]
+const environment = [
+    guide.Field(name: "CLERK_SCRIPT", default: "filed (20 times)", meaning: "Replies used in turn, one per line; wait reads a line of input.", writer: "owner", example: "filed, wait", where: "environment")
+]
 
 word _manual() -> guide.Guide
     guide.Guide(
@@ -17,7 +16,7 @@ word _manual() -> guide.Guide
         owner: "The owner sets CLERK_SCRIPT and decides when to accept results.",
         never: "It never contacts the network, starts a real agent, or changes anything outside its home folder.",
         reads: [],
-        settings: environment(),
+        settings: environment,
         example: """
             zhex run example.zhex init
             zhex run example.zhex tell "File the receipt"

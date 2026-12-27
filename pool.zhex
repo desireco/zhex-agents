@@ -24,8 +24,7 @@ type _Shown = record
 
 const _poll-ms = 20
 
-word _default-runner() -> List<String>
-    ["zhex", "run", "runner.zhex"]
+const _default-runner = ["zhex", "run", "runner.zhex"]
 
 ## Use the given command, then RUNNER, then the runner in the current folder.
 word runner(command: List<String>) -> List<String>
@@ -33,7 +32,7 @@ word runner(command: List<String>) -> List<String>
         return command
     let named = basics.words(basics.setting("RUNNER"))
     if list.length(named) == 0
-        return _default-runner()
+        return _default-runner
     named
 
 word _before(a: Item, b: Item) -> Bool

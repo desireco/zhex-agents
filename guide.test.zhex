@@ -285,50 +285,50 @@ word test-tables-on-pages()
     let vars = {"HOME": home, "ZHEX_USAGE_DIR": root + "/usage"}
     let ticket-config = _cli("ticket.zhex", ["llm", "config"], vars) try
     check.equal(ticket-config.exit-code, 0, ticket-config.stderr)
-    _has-fields(ticket-config.stdout, project.fields())
-    _has-fields(ticket-config.stdout, manual.environment())
-    _has-fields(ticket-config.stdout, manual.options())
+    _has-fields(ticket-config.stdout, project.fields)
+    _has-fields(ticket-config.stdout, manual.environment)
+    _has-fields(ticket-config.stdout, manual.options)
     let ticket-first = _cli("ticket.zhex", ["llm"], vars) try
-    _has-commands(ticket-first.stdout, "ticket", manual.commands())
+    _has-commands(ticket-first.stdout, "ticket", manual.commands)
     let ticket-serve = _cli("ticket.zhex", ["llm", "serve"], vars) try
     check.true(text.contains(ticket-serve.stdout, "does not serve"), ticket-serve.stdout)
-    for m in serve.methods()
+    for m in serve.methods
         check.false(text.contains(ticket-serve.stdout, m.name), m.name)
     let runner-config = _cli("runner.zhex", ["llm", "config"], vars) try
     check.equal(runner-config.exit-code, 0, runner-config.stderr)
     _has-fields(runner-config.stdout, task.fields())
-    _has-fields(runner-config.stdout, runner.environment())
-    _has-fields(runner-config.stdout, runner.options())
+    _has-fields(runner-config.stdout, runner.environment)
+    _has-fields(runner-config.stdout, runner.options)
     let runner-first = _cli("runner.zhex", ["llm"], vars) try
-    _has-commands(runner-first.stdout, "runner", runner.commands())
+    _has-commands(runner-first.stdout, "runner", runner.commands)
     let chat-config = _cli("chat.zhex", ["llm", "config"], vars) try
     check.equal(chat-config.exit-code, 0, chat-config.stderr)
-    _has-fields(chat-config.stdout, chat.environment())
+    _has-fields(chat-config.stdout, chat.environment)
     _has-fields(chat-config.stdout, chat.options())
     let chat-first = _cli("chat.zhex", ["llm"], vars) try
-    _has-commands(chat-first.stdout, "chat", chat.commands())
+    _has-commands(chat-first.stdout, "chat", chat.commands)
     let chat-serve = _cli("chat.zhex", ["llm", "serve"], vars) try
     check.true(text.contains(chat-serve.stdout, "does not serve"), chat-serve.stdout)
-    for m in serve.methods()
+    for m in serve.methods
         check.false(text.contains(chat-serve.stdout, m.name), m.name)
     let example-config = _cli("example.zhex", ["llm", "config"], vars) try
     check.equal(example-config.exit-code, 0, example-config.stderr)
-    _has-fields(example-config.stdout, example.environment())
-    _has-fields(example-config.stdout, agent.options())
-    _has-fields(example-config.stdout, agent.environment())
-    _has-fields(example-config.stdout, serve.settings())
+    _has-fields(example-config.stdout, example.environment)
+    _has-fields(example-config.stdout, agent.options)
+    _has-fields(example-config.stdout, agent.environment)
+    _has-fields(example-config.stdout, serve.settings)
     let example-first = _cli("example.zhex", ["llm"], vars) try
-    _has-commands(example-first.stdout, "clerk", agent.commands())
+    _has-commands(example-first.stdout, "clerk", agent.commands)
     let example-serve = _cli("example.zhex", ["llm", "serve"], vars) try
-    for m in serve.methods()
+    for m in serve.methods
         check.true(text.contains(example-serve.stdout, m.name), m.name)
     let reviewer-config = _cli("reviewer.zhex", ["llm", "config"], vars) try
     check.equal(reviewer-config.exit-code, 0, reviewer-config.stderr)
     _has-fields(reviewer-config.stdout, known.settings("REVIEWER", "reviews", "none", "codex"))
     let reviewer-first = _cli("reviewer.zhex", ["llm"], vars) try
-    _has-commands(reviewer-first.stdout, "reviewer", reviewer.commands())
+    _has-commands(reviewer-first.stdout, "reviewer", reviewer.commands)
     let reviewer-serve = _cli("reviewer.zhex", ["llm", "serve"], vars) try
-    for m in serve.methods()
+    for m in serve.methods
         check.true(text.contains(reviewer-serve.stdout, m.name), m.name)
     # The guide documents each program's own documents and files.
     let ticket-json = _cli("ticket.zhex", ["llm", "json"], vars) try
@@ -362,6 +362,6 @@ word test-no-guide()
         check.true(text.contains(first.stdout, part), part)
     let serve-page = _run([test-support.zhex(), "run", root + "/program.zhex", "llm", "serve"], ".", vars) try
     check.equal(serve-page.exit-code, 0, serve-page.stderr)
-    for m in serve.methods()
+    for m in serve.methods
         check.true(text.contains(serve-page.stdout, m.name), m.name)
     check.equal(_count(root + "/home"), 0)

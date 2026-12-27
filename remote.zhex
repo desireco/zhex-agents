@@ -176,8 +176,7 @@ word text-field(value: Json) -> Option<String>
         case _
             Option.None
 
-word _runner-fields() -> List<String>
-    ["status", "reason", "reply", "checks", "session", "attempts", "cost", "plan", "session-cost", "dirty", "check-files"]
+const _runner-fields = ["status", "reason", "reply", "checks", "session", "attempts", "cost", "plan", "session-cost", "dirty", "check-files"]
 
 word _raw-field(contents: String, name: String) -> Option<String>
     let raw = text.split(contents, "\n")
@@ -210,7 +209,7 @@ word _emit-state(copy: String, _changed: String) -> Unit
     if contents == ""
         return
     let fields: Map<String, Json> = {}
-    for name in _runner-fields()
+    for name in _runner-fields
         match _raw-field(contents, name)
             case Option.Some(value)
                 map.put(fields, name, Json.Text(value))
@@ -243,7 +242,7 @@ word _end-json(ended: Ended) -> String
     })) try
 
 word _put-field(out: Map<String, String>, name: String, value: Json) -> Unit
-    if not list.contains(_runner-fields(), name)
+    if not list.contains(_runner-fields, name)
         return
     match text-field(value)
         case Option.Some(shown)

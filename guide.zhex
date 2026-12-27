@@ -129,12 +129,11 @@ word _method-line(m: Method) -> String
         line += " Returns: " + m.result
     line
 
-word _default-exits() -> List<Exit>
-    [Exit("0", "ok", "go on"), Exit("1", "bad usage, unreadable state or a failed step", "read stderr; state is kept; fix and run again")]
+const _default-exits = [Exit("0", "ok", "go on"), Exit("1", "bad usage, unreadable state or a failed step", "read stderr; state is kept; fix and run again")]
 
 word _exits(g: Guide) -> List<Exit>
     if list.length(g.exits) == 0
-        _default-exits()
+        _default-exits
     else
         g.exits
 

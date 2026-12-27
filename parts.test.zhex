@@ -185,18 +185,17 @@ word _news(w: watch.Watch) -> Bool
 
 const _good = "{\"decision\":\"send\",\"why\":\"it is ready\",\"to\":\"Ann\"}"
 
-word _ways() -> List<decide.Way>
-    [decide.Way("send", "ready", {"to": "who gets it"}), decide.Way("wait", "not ready")]
+const _ways = [decide.Way("send", "ready", {"to": "who gets it"}), decide.Way("wait", "not ready")]
 
 ## Only a whole answer in the right form is a decision.
 word test-decide-read()
-    let found = decide.read("```json\n" + _good + "\n```", _ways()) try
+    let found = decide.read("```json\n" + _good + "\n```", _ways) try
     check.equal(found.name, "send")
     check.equal(decide.field(found, "to"), "Ann")
     check.equal(decide.field(found, "why"), "")
     for bad in ["yes, send it", _good + " and run rm", "{\"decision\":\"delete\",\"why\":\"x\"}", "{\"decision\":\"send\",\"why\":\"x\"}", "{\"decision\":\"send\",\"why\":\"x\",\"to\":\" \"}", "{\"decision\":\"wait\",\"why\":\"x\",\"also\":\"approve\"}", "{\"decision\":\"wait\"}", "[]", ""]
         var taken = true
-        decide.read(bad, _ways()) catch
+        decide.read(bad, _ways) catch
             taken = false
             decide.Decision("", "", {})
         check.false(taken, bad)
@@ -208,11 +207,11 @@ word test-decide-asks-again()
     defer test-support.clean(root)
     let heard: List<String> = []
     let context = agent.Context(executor: scripted.new(["sure", "{\"decision\":\"send\",\"why\":\"x\"}", _good], heard), instructions: "", home: root)
-    check.equal((decide.one(context, "Send it?", _ways()) try).name, "send")
+    check.equal((decide.one(context, "Send it?", _ways) try).name, "send")
     check.true(text.contains(heard[2], "send needs the text \"to\""), heard[2])
     check.true(text.contains(journal.recent(root, 5) try, "decided send: it is ready"))
     let deaf = agent.Context(executor: scripted.new(["a", "b", "c", _good], heard), instructions: "", home: root)
-    decide.one(deaf, "Send it?", _ways()) catch problem
+    decide.one(deaf, "Send it?", _ways) catch problem
         check.equal(error.code(problem), "no-decision")
         return
     check.fail("three wrong answers gave a decision")
@@ -312,7 +311,7 @@ word test-refused-letter()
     check.true(text.contains(journal.recent(root, 5) try, "not taken: gold: I do not take gold"))
 
 word _think(context: agent.Context, state: agent.State, _args: List<String>) -> Result<agent.State, Error>
-    decide.one(context, "?", _ways()) try
+    decide.one(context, "?", _ways) try
     ok(state)
 
 ## A command of the agent's own is held to the limits too.

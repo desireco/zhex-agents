@@ -6,21 +6,20 @@ use std/acp
 const _default-model = "openai/gpt-6.2-astra"
 const _default-thinking = "medium"
 
-word _models() -> List<String>
-    [
-        "nexus-fireworks/accounts/fireworks/routers/glm-latest",
-        "openai/gpt-6.2-astra",
-        "openai/gpt-6.2-mini",
-        "local/tiny",
-        "local/small",
-        "acme/alpha-one",
-        "acme/alpha-two",
-        "acme/beta-one",
-        "acme/beta-two",
-        "acme/gamma-one",
-        "alpha/shared-model",
-        "beta/shared-model"
-    ]
+const _models = [
+    "nexus-fireworks/accounts/fireworks/routers/glm-latest",
+    "openai/gpt-6.2-astra",
+    "openai/gpt-6.2-mini",
+    "local/tiny",
+    "local/small",
+    "acme/alpha-one",
+    "acme/alpha-two",
+    "acme/beta-one",
+    "acme/beta-two",
+    "acme/gamma-one",
+    "alpha/shared-model",
+    "beta/shared-model"
+]
 
 word _levels(model: String) -> List<String>
     if model == "local/tiny"
@@ -58,7 +57,7 @@ word _values(values: List<String>) -> List<Json>
 word _options(conn: acp.Conn) -> List<Json>
     let model = _model(conn)
     let thinking = _thinking(conn)
-    let model-option = acp.config-option("llm", "Model", "model", model, _values(_models()))
+    let model-option = acp.config-option("llm", "Model", "model", model, _values(_models))
     let thinking-option = acp.config-option("effort", "Thinking", "thought_level", thinking, _values(_levels(model)))
     let mode-option = acp.config-option("permissions", "Mode", "mode", _mode(conn), _values(["auto", "careful"]))
     [model-option, thinking-option, mode-option]
@@ -72,7 +71,7 @@ word on-set-config-option(turn: acp.Turn, params: Json) -> acp.Reply
     let config-id = json.text(params, "configId") catch ""
     let value = json.text(params, "value") catch ""
     if config-id == "llm"
-        if not list.contains(_models(), value)
+        if not list.contains(_models, value)
             return acp.Reply.Failure(-32602, "model was not offered")
         map.put(turn.conn.state, "model", Json.Text(value))
         # Another model takes the mode back to the agent's own, as real ones may.

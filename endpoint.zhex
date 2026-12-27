@@ -68,7 +68,7 @@ word new(setup: Setup) -> executor.Executor
 ## list that holds the conversation's own setup.
 word choices(kept: List<Setup>) -> executor.Choices
     let setup = kept[0]
-    executor.Choices([executor.Choice(setup.model, setup.model)], setup.model, _efforts(), setup.thinking)
+    executor.Choices([executor.Choice(setup.model, setup.model)], setup.model, _efforts, setup.thinking)
 
 ## Make a choice hold for one conversation alone, in the one-item list `kept`:
 ## its thinking level is kept for it, never in the settings of the harness.
@@ -77,7 +77,7 @@ word choose(kept: List<Setup>, model: String, thinking: String) -> Result<execut
     let setup = kept[0]
     if model != "" and model != setup.model
         return err(error.new("model-unknown", $"model \"{model}\" is not offered; the executor thinks with {setup.model}"))
-    if thinking != "" and not _offered(_efforts(), thinking)
+    if thinking != "" and not _offered(_efforts, thinking)
         return err(error.new("thinking-unknown", "thinking \"" + thinking + "\" is not offered; closest: low, medium, high"))
     if thinking != ""
         kept[0] = setup.with(thinking: thinking)
@@ -86,8 +86,7 @@ word choose(kept: List<Setup>, model: String, thinking: String) -> Result<execut
 word _choosing(kept: List<Setup>, model: String, thinking: String) -> Result<executor.Choices, Error>
     ok(choose(kept, model, thinking) try)
 
-word _efforts() -> List<executor.Choice>
-    [executor.Choice("low", "low"), executor.Choice("medium", "medium"), executor.Choice("high", "high")]
+const _efforts = [executor.Choice("low", "low"), executor.Choice("medium", "medium"), executor.Choice("high", "high")]
 
 word _offered(choices: List<executor.Choice>, value: String) -> Bool
     for item in choices
@@ -398,24 +397,21 @@ word _has-any(shown: String, parts: List<String>) -> Bool
             return true
     false
 
-word _key-words() -> List<String>
-    ["unauthorized", "invalid api key", "invalid key", "bad key", "wrong key", "authentication", "not signed in", "no auth"]
+const _key-words = ["unauthorized", "invalid api key", "invalid key", "bad key", "wrong key", "authentication", "not signed in", "no auth"]
 
-word _credit-words() -> List<String>
-    ["credit", "insufficient", "quota", "billing", "payment", "balance"]
+const _credit-words = ["credit", "insufficient", "quota", "billing", "payment", "balance"]
 
-word _busy-words() -> List<String>
-    ["rate limit", "too many requests", "busy", "overloaded", "temporarily", "server error", "unavailable"]
+const _busy-words = ["rate limit", "too many requests", "busy", "overloaded", "temporarily", "server error", "unavailable"]
 
 word _error-for-code(code: String, safe: String) -> Error
     let low = text.lower(code)
     let normalized = text.replace(text.replace(low, "_", " "), "-", " ")
     let number = text.to-int(text.trim(code)) catch -1
-    if number == 401 or number == 403 or _has-any(normalized, _key-words())
+    if number == 401 or number == 403 or _has-any(normalized, _key-words)
         return error.new("not-signed-in", "the endpoint rejected the key")
-    if number == 402 or _has-any(normalized, _credit-words())
+    if number == 402 or _has-any(normalized, _credit-words)
         return error.new("no-credit", "the account has no credit")
-    if number == 429 or (number >= 500 and number <= 599) or _has-any(normalized, _busy-words())
+    if number == 429 or (number >= 500 and number <= 599) or _has-any(normalized, _busy-words)
         return error.new("busy", "the service is busy", {"retry-after-ms": "-1"})
     if number == 413 or _looks-too-long(normalized)
         return error.new("too-long", "the conversation is too long")
@@ -423,11 +419,11 @@ word _error-for-code(code: String, safe: String) -> Error
 
 word _error-for-words(shown: String, safe: String) -> Error
     let low = text.lower(shown)
-    if _has-any(low, _key-words())
+    if _has-any(low, _key-words)
         return error.new("not-signed-in", "the endpoint rejected the key")
-    if _has-any(low, _credit-words())
+    if _has-any(low, _credit-words)
         return error.new("no-credit", "the account has no credit")
-    if _has-any(low, _busy-words())
+    if _has-any(low, _busy-words)
         return error.new("busy", "the service is busy", {"retry-after-ms": "-1"})
     if _looks-too-long(low)
         return error.new("too-long", "the conversation is too long")

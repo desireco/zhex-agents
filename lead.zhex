@@ -105,13 +105,12 @@ word _ticket(args: List<String>) -> String
         return err(error.new("ticket", "ticket " + args[0] + ": " + text.trim(ran.stderr)))
     ran.stdout
 
-word _status() -> List<String>
-    ["status", "--all", "--json"]
+const _status = ["status", "--all", "--json"]
 
 # One decision, by a leader that can read the project as it is now: in a copy
 # made for this decision alone, so nothing it does there matters.
 word _decide(context: agent.Context, folder: String, goal: Goal, question: String, ways: List<decide.Way>, check: (decide.Decision) -> String) -> decide.Decision
-    for one in json.list(json.parse(_ticket(_status()) try) try, "projects") try
+    for one in json.list(json.parse(_ticket(_status) try) try, "projects") try
         if json.text(one, "name") try == goal.project
             let repository = json.text(one, "repository") try
             return base.decide(context, folder, repository, json.text(one, "base") try, question, ways, check) try
@@ -119,7 +118,7 @@ word _decide(context: agent.Context, folder: String, goal: Goal, question: Strin
 
 # The steps of a goal, in order, each with what `ticket` says about its file.
 word _steps(folder: String) -> List<Step>
-    let rows = json.list(json.parse(_ticket(_status()) try) try, "tickets") try
+    let rows = json.list(json.parse(_ticket(_status) try) try, "tickets") try
     let out: List<Step> = []
     while file.exists(_path(folder, list.length(out) + 1))
         let number = list.length(out) + 1
@@ -330,7 +329,7 @@ word _work(context: agent.Context, state: agent.State, path: String, folder: Str
 word _wait(state: agent.State, path: String, folder: String, steps: List<Step>, mind: Mind) -> agent.Step
     if list.length(mind.asks) > 0
         return agent.ask(state, mind.asks[0], [], _save(mind) try)
-    let news = watch.command(list.append-all(_program(), _status()), ".", 5000, [path, folder]) try
+    let news = watch.command(list.append-all(_program(), _status), ".", 5000, [path, folder]) try
     let rows = ["waits for the owner or for a run that is going:"]
     for step in steps
         if step.state == "waiting for you"

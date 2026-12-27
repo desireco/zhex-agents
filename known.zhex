@@ -20,13 +20,12 @@ use live
 use money
 use scripted
 
-word _known() -> Map<String, String>
-    {
-        "opencode": "env OPENCODE_CONFIG_CONTENT={\"permission\":{\"external_directory\":{\"*\":\"ask\",\"/tmp/opencode/*\":\"allow\"}}} opencode acp",
-        "codex": "env INITIAL_AGENT_MODE=workspace-write CODEX_CONFIG={\"approvals_reviewer\":\"user\"} npx -y @agentclientprotocol/codex-acp@2.18.0",
-        "claude": "npx -y @agentclientprotocol/claude-agent-acp@0.119.2",
-        "pi": "npx -y pi-acp@0.0.36"
-    }
+const _known = {
+    "opencode": "env OPENCODE_CONFIG_CONTENT={\"permission\":{\"external_directory\":{\"*\":\"ask\",\"/tmp/opencode/*\":\"allow\"}}} opencode acp",
+    "codex": "env INITIAL_AGENT_MODE=workspace-write CODEX_CONFIG={\"approvals_reviewer\":\"user\"} npx -y @agentclientprotocol/codex-acp@2.18.0",
+    "claude": "npx -y @agentclientprotocol/claude-agent-acp@0.119.2",
+    "pi": "npx -y pi-acp@0.0.36"
+}
 
 # The permission mode a known agent is put in; empty leaves its own.
 word _mode(agent: String) -> String
@@ -37,7 +36,7 @@ word _mode(agent: String) -> String
 
 ## The names of the known agents, in order.
 word names() -> List<String>
-    list.sort(map.keys(_known()))
+    list.sort(map.keys(_known))
 
 ## The command that starts agent, as a list of arguments. One word is the name
 ## of a known agent, unless it is a path; anything longer is a whole command.
@@ -51,11 +50,11 @@ word command(agent: String) -> List<String>
         return err(error.new("task-invalid", "agent names no agent and no command"))
     if list.length(words) > 1 or text.index-of(agent, "/") >= 0
         return words
-    match _known()[words[0]]
+    match _known[words[0]]
         case Option.Some(whole)
             _words(whole)
         case Option.None
-            return err(error.new("task-invalid", $"the runner knows no agent \"{words[0]}\"; use {text.join(map.keys(_known()), ", ")}, or give the whole command that starts it"))
+            return err(error.new("task-invalid", $"the runner knows no agent \"{words[0]}\"; use {text.join(map.keys(_known), ", ")}, or give the whole command that starts it"))
 
 ## Whether a known agent was seen to ask before it leaves its folder. Of an
 ## agent given by its command nothing is known, and the answer is true.

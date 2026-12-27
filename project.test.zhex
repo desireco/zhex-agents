@@ -168,7 +168,7 @@ word _doc-rows(raw: String) -> List<String>
 word test-fields-match-docs()
     let raw = file.read("docs/tickets.md") try
     let rows = _doc-rows(raw)
-    let fields = project.fields()
+    let fields = project.fields
     check.equal(list.length(rows), list.length(fields))
     for f in fields
         check.true(list.contains(rows, _doc-row(f)), f.name)

@@ -40,8 +40,7 @@ type Window = record
     known: Bool
     resets: String
 
-word _windows() -> List<String>
-    ["5h", "day", "week", "month"]
+const _windows = ["5h", "day", "week", "month"]
 
 word _field(name: String, default: String, meaning: String, example: String) -> guide.Field
     guide.Field(name: name, default: default, meaning: meaning, writer: "owner", example: example, where: "source file")
@@ -100,7 +99,7 @@ word parse(name: String, contents: String) -> Source
         known.command(agent) catch problem
             return err(_bad("agent", "cannot be used: " + error.message(problem)))
     let limits: Map<String, Limit> = {}
-    for window in _windows()
+    for window in _windows
         limits[window] = _limit("limit-" + window, get("limit-" + window, "empty")) try
     let turns = text.to-int(get("limit-turns-day", "0")) catch -1
     if turns < 0 or (turns == 0 and map.contains(parts.fields, "limit-turns-day"))
@@ -243,7 +242,7 @@ word _spent(window: String, lines: List<usage.Line>, now: Instant, most: Int) ->
 ## How full each window of a source is, from the lines of the usage file.
 word windows(source: Source, lines: List<usage.Line>, now: Instant) -> List<Window>
     let own = [line for line in lines if _of(source, line)]
-    [_window(source, own, now, window) for window in _windows()]
+    [_window(source, own, now, window) for window in _windows]
 
 word _window(source: Source, own: List<usage.Line>, now: Instant, window: String) -> Window
     match _set(source, window)

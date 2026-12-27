@@ -216,7 +216,7 @@ word _project-for-home(home: String) -> project.Project
 const _on-tickets = "show approve change try land clean board"
 
 word _known-action(action: String) -> Bool
-    list.contains([command.name for command in manual.commands()], action)
+    list.contains([command.name for command in manual.commands], action)
 
 # One command. PROJECT or --home names the one project there is; without them
 # projects have names, and root is the folder that holds them.

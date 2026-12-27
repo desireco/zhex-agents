@@ -99,14 +99,13 @@ word _bind-args(argv: List<String>, box: Box) -> Unit
             list.append(argv, folder)
 
 # Where logins and keys are kept, below the owner's home.
-word _default-hidden() -> List<String>
-    [
-        ".ssh", ".gnupg", ".password-store", ".local/share/keyrings",
-        ".git-credentials", ".config/git/credentials", ".netrc", ".config/gh",
-        ".aws", ".azure", ".config/gcloud", ".kube", ".docker",
-        ".codex", ".claude", ".claude.json", ".pi", ".local/share/opencode",
-        ".mozilla", ".config/google-chrome", ".config/chromium", ".config/BraveSoftware"
-    ]
+const _default-hidden = [
+    ".ssh", ".gnupg", ".password-store", ".local/share/keyrings",
+    ".git-credentials", ".config/git/credentials", ".netrc", ".config/gh",
+    ".aws", ".azure", ".config/gcloud", ".kube", ".docker",
+    ".codex", ".claude", ".claude.json", ".pi", ".local/share/opencode",
+    ".mozilla", ".config/google-chrome", ".config/chromium", ".config/BraveSoftware"
+]
 
 word _cwd() -> String
     let result = process.run(["pwd"], process.ProcessOptions(timeout-ms: 5000)) catch
@@ -119,7 +118,7 @@ word _is-folder(path: String) -> Bool
     true
 
 word _append-suffixes(paths: List<String>, home-dir: String) -> Unit
-    for suffix in _default-hidden()
+    for suffix in _default-hidden
         list.append(paths, file.join(home-dir, suffix))
 
 word _append-home-hidden(paths: List<String>) -> Unit

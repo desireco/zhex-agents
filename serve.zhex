@@ -18,24 +18,22 @@ type Answer = record
     limited: Bool = false
 
 ## The Agent Client Protocol methods a served program answers or sends.
-word methods() -> List<guide.Method>
-    [
-        guide.Method("initialize", "request answered", "Handshake: protocolVersion 1, client capabilities, name and version.", "protocolVersion, agentCapabilities, agentInfo"),
-        guide.Method("session/new", "request answered", "Open a session in cwd and return its id and model options.", "sessionId, configOptions"),
-        guide.Method("session/load", "request answered", "Continue a saved session id, replaying its updates.", "configOptions"),
-        guide.Method("session/prompt", "request answered", "Run one text prompt up to 20 steps and return the stop reason.", "stopReason: end_turn, max_turn_requests or cancelled"),
-        guide.Method("session/set_config_option", "request answered", "Change model or thinking for this session.", "configOptions"),
-        guide.Method("session/cancel", "notification answered", "Cancel the turn at the next read and answer cancelled."),
-        guide.Method("session/update", "notification sent", "Progress and replies: agent_thought_chunk for each saved step, agent_message_chunk for the final reply."),
-        guide.Method("session/request_permission", "request sent", "Ask the client to choose a permission option while a step runs.", "outcome: selected option id or cancelled")
-    ]
+const methods = [
+    guide.Method("initialize", "request answered", "Handshake: protocolVersion 1, client capabilities, name and version.", "protocolVersion, agentCapabilities, agentInfo"),
+    guide.Method("session/new", "request answered", "Open a session in cwd and return its id and model options.", "sessionId, configOptions"),
+    guide.Method("session/load", "request answered", "Continue a saved session id, replaying its updates.", "configOptions"),
+    guide.Method("session/prompt", "request answered", "Run one text prompt up to 20 steps and return the stop reason.", "stopReason: end_turn, max_turn_requests or cancelled"),
+    guide.Method("session/set_config_option", "request answered", "Change model or thinking for this session.", "configOptions"),
+    guide.Method("session/cancel", "notification answered", "Cancel the turn at the next read and answer cancelled."),
+    guide.Method("session/update", "notification sent", "Progress and replies: agent_thought_chunk for each saved step, agent_message_chunk for the final reply."),
+    guide.Method("session/request_permission", "request sent", "Ask the client to choose a permission option while a step runs.", "outcome: selected option id or cancelled")
+]
 
 ## The session options a served program offers, such as the model.
-word settings() -> List<guide.Field>
-    [
-        guide.Field(name: "model", default: "the executor's own", meaning: "The model the conversation thinks with; Default changes nothing when none are named.", writer: "client", example: "openai/gpt-6.2-astra", where: "serve session option"),
-        guide.Field(name: "thinking", default: "the executor's own", meaning: "The thinking level the conversation thinks with, as the executor offers.", writer: "client", example: "high", where: "serve session option")
-    ]
+const settings = [
+    guide.Field(name: "model", default: "the executor's own", meaning: "The model the conversation thinks with; Default changes nothing when none are named.", writer: "client", example: "openai/gpt-6.2-astra", where: "serve session option"),
+    guide.Field(name: "thinking", default: "the executor's own", meaning: "The thinking level the conversation thinks with, as the executor offers.", writer: "client", example: "high", where: "serve session option")
+]
 
 ## What a session keeps about what it thinks with: the executor conversation
 ## it learned the choices with, the model and thinking level picked for it,
