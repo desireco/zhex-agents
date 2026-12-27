@@ -109,14 +109,8 @@ word _far-run(path: String, on-write: (String) -> Unit) -> remote.Ended
         return remote.Ended("", "", error.code(problem), error.message(problem))
     remote.Ended(outcome.status, outcome.reason)
 
-word _args() -> List<String>
-    let out: List<String> = []
-    for i in range(0, console.args-count())
-        list.append(out, console.arg(i) catch "")
-    out
-
 word main()
-    let args = _args()
+    let args = console.args()
     let answered = guide.answer(_manual(), args) catch problem
         console.fail(error.message(problem))
     if answered

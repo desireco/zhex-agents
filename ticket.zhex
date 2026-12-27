@@ -173,11 +173,15 @@ word _has-work(home: String) -> Bool
             return true
     false
 
+type _Status = record
+    all: Bool = false
+    json: Bool = false
+
 word _show-status(root: String, home: String, name: String, args: List<String>) -> Unit
-    for part in args
-        if part != "--all" and part != "--json"
-            return err(error.new("usage", "usage: ticket status [--all] [--json]"))
-    let all = list.contains(args, "--all")
+    let (options, rest) = console.options(args, _Status()) catch problem
+        fail("usage", error.message(problem) + "; usage: ticket status [--all] [--json]")
+    if list.length(rest) > 0
+        fail("usage", "usage: ticket status [--all] [--json]")
     let names: List<String> = if root == ""
         []
     else
@@ -186,12 +190,12 @@ word _show-status(root: String, home: String, name: String, args: List<String>) 
         return err(error.new("project", "no project named " + name))
     let rows: List<status.Row> = []
     if root == ""
-        list.append-all(rows, status.rows-at(home, "ticket", all))
+        list.append-all(rows, status.rows-at(home, "ticket", options.all))
     for one in names
         if name == "" or one == name
-            list.append-all(rows, status.rows-at(choose.home-at(root, one), one, all))
+            list.append-all(rows, status.rows-at(choose.home-at(root, one), one, options.all))
     let sorted = status.sort-rows(rows)
-    if not list.contains(args, "--json")
+    if not options.json
         status.show-rows(sorted)
         return
     let places: List<status.Place> = []

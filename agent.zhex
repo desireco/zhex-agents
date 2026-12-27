@@ -671,25 +671,17 @@ word _prompt(definition: Agent, home: String, turn: serve.Turn, words: String) -
     ok(_run(definition, home, state, _step-limit, Option.Some(turn), id) try)
 
 type _RunArgs = record
-    limit: Int
-    stay: Bool
+    step-limit: Int = _step-limit
+    stay: Bool = false
 
 word _run-args(args: List<String>) -> _RunArgs
-    var limit = _step-limit
-    var stay = false
-    var i = 1
-    while i < list.length(args)
-        if args[i] == "--stay" or args[i] == "-stay"
-            stay = true
-        elif (args[i] == "--step-limit" or args[i] == "-step-limit") and i + 1 < list.length(args)
-            i += 1
-            limit = text.to-int(args[i]) try
-        else
-            limit = 0
-        i += 1
-    if limit < 1
-        return err(error.new("usage", "run [--step-limit <positive number>] [--stay]"))
-    _RunArgs(limit, stay)
+    # Under zhex run they were written with one hyphen, and still may be.
+    let given = [if list.contains(["-stay", "-step-limit"], part) then "-" + part else part for part in args[1:]]
+    let (options: how, rest) = console.options(given, _RunArgs()) catch problem
+        fail("usage", error.message(problem))
+    if how.step-limit < 1 or list.length(rest) > 0
+        fail("usage", "run [--step-limit <positive number>] [--stay]")
+    how
 
 # Run once under the lock.
 word _pass(definition: Agent, home: String, limit: Int) -> State
@@ -869,9 +861,9 @@ word command(definition: Agent, home: String, args: List<String>) -> Result<Unit
     elif action == "run"
         let how = _run-args(args) try
         if how.stay
-            _stay(definition, home, how.limit) try
+            _stay(definition, home, how.step-limit) try
         else
-            _pass(definition, home, how.limit) try
+            _pass(definition, home, how.step-limit) try
     elif action == "init"
         let lock = file.lock(file.join(home, "state.lock")) try
         defer file.unlock(lock)

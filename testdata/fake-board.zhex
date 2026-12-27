@@ -1,14 +1,6 @@
 # A fake gh for the board run tests: it keeps each card's column in a file, so
 # a move is seen by the next read. The test wrapper names the state folder.
 
-word _args() -> List<String>
-    let out: List<String> = []
-    var i = 0
-    while i < console.args-count()
-        list.append(out, console.arg(i) catch "")
-        i += 1
-    out
-
 word _env(name: String) -> String
     match env.get(name)
         case Option.Some(value)
@@ -117,7 +109,7 @@ word _move(state: String, args: List<String>) -> Unit
 word main()
     let state = _env("ZHEX_FAKE_STATE")
     let root = _env("ZHEX_FAKE_ROOT")
-    let args = _args()
+    let args = console.args()
     file.write(text.join(args, " ") + "\n", root + "/gh.log", true) try
     if list.length(args) >= 2 and args[0] == "api" and args[1] == "graphql"
         let query = _value(args, "query=")
