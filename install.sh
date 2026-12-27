@@ -44,10 +44,11 @@ if [ ! -e "$settings" ]; then
 ---
 agent: zhex
 model: z-ai/glm-5.3-flash
+thinking: high
 max-cost: 1.00
 ---
 
-What `harness` begins with. `thinking: high` can be added; without it the model
-decides. Keys do not belong here: they go in .env beside this file.
+What `harness` begins with. Without `thinking` the model decides, and this one
+takes max, which is slow. Keys do not belong here: they go in .env beside this file.
 EOT
 fi
