@@ -117,20 +117,6 @@ word _available(program: String, folder: String) -> Bool
             return true
     false
 
-word _dotenv-has(name: String) -> Bool
-    let raw = file.read(".env") catch ""
-    let values = basics.dotenv(raw)
-    match values[name]
-        case Option.Some(value)
-            value != ""
-        case Option.None
-            false
-
-word _has-key() -> Bool
-    if env.get("OPENROUTER_API_KEY") is Option.Some(value) and text.trim(value) != ""
-        return true
-    _dotenv-has("OPENROUTER_API_KEY")
-
 ## What this machine has: the runner's protocol version, git, bwrap, and each
 ## known agent's command and whether it is available.
 word facts() -> Json
@@ -170,7 +156,7 @@ word _missing(request: Json, facts: Json) -> List<String>
     elif workdir == ""
         list.append(missing, "the task has no workdir")
     if agent == "zhex"
-        if not _has-key()
+        if basics.key("OPENROUTER_API_KEY") == ""
             list.append(missing, "OPENROUTER_API_KEY is not set on the machine")
     elif agent != ""
         let command = known.command(agent) catch problem

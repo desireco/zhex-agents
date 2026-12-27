@@ -17,7 +17,7 @@ That puts the program `ticket` into `~/.local/bin`. Some things need more:
 | For | You also need |
 | --- | --- |
 | Codex, Claude Code or Pi | Node. `npx` fetches what connects them, the first time. |
-| Our own agent, `zhex` | `bwrap`, and `OPENROUTER_API_KEY` in `.env`; start from `.env.example`. |
+| Our own agent, `zhex` | `bwrap`, and `OPENROUTER_API_KEY` in `~/.zhex-agents/.env`; start from `.env.example`. |
 | Tickets by their GitHub number or a project board | `gh`, signed in. |
 | A reviewer or trier that is an agent | `rsync`; `bwrap` too for `ticket try`. |
 

@@ -2025,15 +2025,21 @@ word test-install()
     let bin = root + "/home/.local/bin/ticket"
     check.true(file.exists(bin))
     check.true(file.exists(root + "/home/.local/bin/zhex-edit"))
+    check.true(file.exists(root + "/home/.local/bin/harness"))
+    check.true(text.contains(file.read(root + "/home/.zhex-agents/harness.md") try, "agent: zhex"))
     let help = process.run([bin, "help"], process.ProcessOptions(env: env1, timeout-ms: 8000)) try
     check.equal(help.exit-code, 0, help.stderr)
     for part in ["tell", "run", "show", "approve", "change", "add", "projects"]
         check.true(text.contains(help.stdout, part), help.stdout)
-    file.make-folder(root + "/other/home", parents: true) try
+    # Settings that are there already stay as they are.
+    let settings = root + "/other/home/.zhex-agents/harness.md"
+    file.make-folder(root + "/other/home/.zhex-agents", parents: true) try
+    file.write("---\nagent: codex\n---\n", settings) try
     let env2 = {"HOME": root + "/other/home", "ZHEX": _zhex()}
     let ran2 = process.run(["sh", here + "/install.sh", root + "/other/bin"], process.ProcessOptions(env: env2, timeout-ms: 120000)) try
     check.equal(ran2.exit-code, 0, ran2.stderr)
     check.true(file.exists(root + "/other/bin/ticket"))
+    check.equal(file.read(settings) try, "---\nagent: codex\n---\n")
     check.false(file.exists(root + "/other/home/.local/bin/ticket"))
 
 # Two sources in the owner's home: luna says that she is empty after her

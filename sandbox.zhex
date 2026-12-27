@@ -100,6 +100,7 @@ word _bind-args(argv: List<String>, box: Box) -> Unit
 
 # Where logins and keys are kept, below the owner's home.
 const _default-hidden = [
+    ".zhex-agents/.env",
     ".ssh", ".gnupg", ".password-store", ".local/share/keyrings",
     ".git-credentials", ".config/git/credentials", ".netrc", ".config/gh",
     ".aws", ".azure", ".config/gcloud", ".kube", ".docker",

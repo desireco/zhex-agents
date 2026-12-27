@@ -103,6 +103,27 @@ word dotenv(raw: String) -> Map<String, String>
                 map.put(values, name, plain)
     values
 
+## The owner's file of keys, below an owner's home.
+word keys-file(owner: String) -> String
+    app(owner, ".env")
+
+word _key-in(path: String, name: String) -> String
+    text.trim(dotenv(file.read(path) catch "")[name] catch "")
+
+## A key by its name, or "": from the environment, the owner's file of keys,
+## or .env in the present folder. The files are read here and never loaded, so
+## that programs started from here do not get the keys. The owner's file comes
+## before the folder, where a project may keep a key of its own.
+word key(name: String) -> String
+    let given = text.trim(setting(name))
+    if given != ""
+        return given
+    let kept = if home() is Option.Some(owner)
+        _key-in(keys-file(owner), name)
+    else
+        ""
+    if kept != "" then kept else _key-in(".env", name)
+
 ## What a child read did: line, wait, end, cancellation or another error.
 type Read = choice
     Line(value: String)

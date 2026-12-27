@@ -36,7 +36,7 @@ Needs a detailed plan. Good for small, contained changes.
 | `limit-5h`, `limit-day`, `limit-week`, `limit-month` | `empty` | The most for this window: a share such as `80`, an amount such as `20.00 dollars`, or `empty`: until the service itself says no. |
 | `limit-turns-day` | none | The most turns in 24 hours. |
 | `ask` | none | The service to ask how full the plan is: `opencode-go` or `z-ai`. |
-| `ask-key` | none | The name of the variable, or `.env` entry, that holds the key; never the key itself. |
+| `ask-key` | none | The name of the variable, or entry of `~/.zhex-agents/.env`, that holds the key; never the key itself. |
 
 Every window has a limit of its own, so "the five hours may run out, the week may not" is `limit-5h: empty` and `limit-week: 80`. The first one that is reached closes the source until that window begins anew.
 
@@ -61,7 +61,7 @@ Running agents needs no key, and we do not ask for one to look at a plan. For a 
 
 ## Asking with a key
 
-This is off unless you switch it on. Add `ask: opencode-go` and `ask-key: OPENCODE_GO_KEY` (or `z-ai`) to a source file. `ask-key` is the name of a variable, never the key, read from the environment or the `.env` file that git ignores. Both fields must be there together; without `ask`, nothing is asked and no key is looked for.
+This is off unless you switch it on. Add `ask: opencode-go` and `ask-key: OPENCODE_GO_KEY` (or `z-ai`) to a source file. `ask-key` is the name of a variable, never the key, read from the environment or `~/.zhex-agents/.env`. Both fields must be there together; without `ask`, nothing is asked and no key is looked for.
 
 OpenCode Go is asked at `https://opencode.ai/inference/go/v1/usage` and Z.AI at `https://api.z.ai/api/monitor/usage/quota/limit`, over https, with no redirects. The key is never printed, logged, kept with a ticket, or put on a command line, and an agent that is started does not get the variables named by `ask-key`, except the agent of a source that needs its own key. When the variable is missing, the row names it and the source tells nothing. When the service does not answer, the last answer is used for at most an hour, then the source tells nothing.
 

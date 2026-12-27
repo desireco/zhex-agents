@@ -16,7 +16,7 @@ If the connection breaks, or you stop the run at home, the run there stops with 
 
 - The compiled runner at `~/.zhex-agents/bin/runner`, installed with `runner machine install <host>`.
 - `git`.
-- The command for the task's agent, or for `agent: zhex` a key in `OPENROUTER_API_KEY` or `.env` there. This side never sends its key.
+- The command for the task's agent, or for `agent: zhex` `OPENROUTER_API_KEY` in the environment or `~/.zhex-agents/.env` there. This side never sends its key.
 - The linked git worktree at `workdir`. Paths in the task are paths on that machine.
 - `bwrap` for `agent: zhex` when `confine` is on, and for any agent when `check-confine` is on.
 

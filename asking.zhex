@@ -1,5 +1,5 @@
-# Ask a service with a key how full a plan is. The key comes from the
-# environment or .env, is used once here, and is never kept or shown.
+# Ask a service with a key how full a plan is. The key comes from the owner's
+# keys or the environment, is used once here, and is never kept or shown.
 
 use basics
 use sources
@@ -14,16 +14,6 @@ type Answer = record
 
 const _most-bytes = 100_000
 const _hour-ms = 3_600_000
-
-word _key(name: String) -> Option<String>
-    let given = text.trim(basics.setting(name))
-    if given != ""
-        return Option.Some(given)
-    match basics.dotenv(file.read(".env") catch "")[name]
-        case Option.Some(value)
-            Option.Some(text.trim(value))
-        case Option.None
-            Option.None
 
 word _problem(service: String, what: String) -> Error
     error.new("source-ask", service + " " + what)
@@ -120,11 +110,9 @@ word _without-answer(folder: String, source: sources.Source, now: Instant, messa
 word ask(source: sources.Source, now: Instant, folder: String, address: String = "", timeout-ms: Int = 10_000) -> Answer
     if source.ask == ""
         return Answer([])
-    let key = match _key(source.ask-key)
-        case Option.Some(value)
-            value
-        case Option.None
-            return Answer([], "set " + source.ask-key + " in the environment or .env")
+    let key = basics.key(source.ask-key)
+    if key == ""
+        return Answer([], "set " + source.ask-key + " in ~/.zhex-agents/.env or the environment")
     let url = if address == ""
         _address(source.ask)
     else

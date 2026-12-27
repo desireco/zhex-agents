@@ -26,6 +26,7 @@ word test-home-path()
 
 word test-secret-name()
     check.true(basics.is-secret("OPENROUTER_API_KEY"))
+    check.equal(basics.keys-file("/home/you"), "/home/you/.zhex-agents/.env")
     check.true(basics.is-secret("access-token"))
     check.false(basics.is-secret("HOME"))
 

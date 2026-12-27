@@ -27,7 +27,7 @@ const environment = [
     guide.Field(name: "HOME", default: "none", meaning: "Holds ~/.zhex-agents for usage, remote copies and the runner.", writer: "owner", example: "/home/you", where: "environment"),
     guide.Field(name: "ZHEX_USAGE_DIR", default: "~/.zhex-agents", meaning: "Folder for usage.jsonl instead of HOME.", writer: "owner", example: "/work/usage", where: "environment"),
     guide.Field(name: "ZHEX_SSH", default: "ssh", meaning: "Program used to reach another machine.", writer: "owner", example: "/usr/bin/ssh", where: "environment"),
-    guide.Field(name: "OPENROUTER_API_KEY", default: "none", meaning: "Key for agent zhex, read from the environment or .env.", writer: "owner", example: "set in .env", where: "environment")
+    guide.Field(name: "OPENROUTER_API_KEY", default: "none", meaning: "Key for agent zhex, read from ~/.zhex-agents/.env, the environment or .env.", writer: "owner", example: "set in ~/.zhex-agents/.env", where: "environment")
 ]
 
 ## The command options runner takes.
@@ -81,7 +81,7 @@ word _manual() -> guide.Guide
             guide.Place("~/.zhex-agents/bin/runner", "the compiled runner on another machine", "installed by machine install; owner"),
             guide.Place("the task's linked worktree", "the agent's edits and checks", "agent edits; never merged or pushed"),
             guide.Place("~/.zhex-agents/zhex-sessions/<id>/", "a zhex session's transcript, outputs, tmp and meter", "program and harness"),
-            guide.Place(".env", "OPENROUTER_API_KEY for agent zhex", "read only; never written or loaded into commands")
+            guide.Place("~/.zhex-agents/.env, or .env", "OPENROUTER_API_KEY for agent zhex", "read only; never written or loaded into commands")
         ],
         example: """
             ---

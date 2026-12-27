@@ -10,7 +10,7 @@ use std/sse
 
 ## How to reach one model service. `name` is the executor's name. `address` is
 ## the base URL; `/chat/completions` is added to it. `key-name` is the name of
-## the environment variable, or `.env` entry, that holds the key; "" sends no
+## the environment variable, or entry of the owner's keys, that holds the key; "" sends no
 ## key, as a local server needs none. `folder` keeps one conversation file per
 ## session. `timeout-ms` is the limit for one turn. `max-tokens` is the most
 ## tokens one reply may use, 0 to leave the field out. `run-tokens` is the most
@@ -200,26 +200,13 @@ word credit(setup: Setup) -> Option<Credit>
 word _amount(doc: Json, name: String) -> Int
     if json.field(doc, name) is Option.Some(Json.Number(raw)) then money.cost(raw) else 0
 
-# The key comes from the process environment, or else from .env, read here
-# rather than loaded, so child programs never inherit it.
 word _key(setup: Setup) -> String
     if setup.key-name == ""
         return ""
-    let from-env = text.trim(basics.setting(setup.key-name))
-    if from-env != ""
-        return from-env
-    if _dotenv(setup.key-name) is Option.Some(value) and value != ""
-        return value
-    return err(error.new("not-signed-in", "set " + setup.key-name + " in the environment or .env"))
-
-word _dotenv(name: String) -> Option<String>
-    let raw = file.read(".env") catch ""
-    let values = basics.dotenv(raw)
-    match values[name]
-        case Option.Some(value)
-            Option.Some(value)
-        case Option.None
-            Option.None
+    let key = basics.key(setup.key-name)
+    if key == ""
+        fail("not-signed-in", "set " + setup.key-name + " in ~/.zhex-agents/.env or the environment")
+    key
 
 word _safe(value: String, key: String) -> String
     if key == ""

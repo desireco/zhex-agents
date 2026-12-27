@@ -1,6 +1,8 @@
 #!/bin/sh
-# Build ticket.zhex, lead.zhex, look.zhex and write.zhex, and the tools zhex-edit,
-# zhex-show and zhex-same, as native programs and move them into ~/.local/bin or the folder given as the first argument.
+# Build ticket.zhex, lead.zhex, look.zhex, write.zhex and chat.zhex, which is
+# installed as harness, and the tools zhex-edit, zhex-show and zhex-same, as
+# native programs and move them into ~/.local/bin or the folder given as the
+# first argument. The harness gets a file for its settings when there is none.
 set -eu
 
 if [ "$#" -gt 1 ]; then
@@ -17,10 +19,11 @@ tmp=$(mktemp -d "$target/.ticket-install.XXXXXX")
 trap 'rm -rf "$tmp"' EXIT HUP INT TERM
 
 # The agents, and the small programs our own agent works with.
-programs="ticket lead look write zhex-edit zhex-show zhex-same"
+programs="ticket lead look write harness zhex-edit zhex-show zhex-same"
 for name in $programs; do
     case $name in
         zhex-*) source=$here/tools/${name#zhex-}.zhex ;;
+        harness) source=$here/chat.zhex ;;
         *) source=$here/$name.zhex ;;
     esac
     "$zhex" compile --target=native -o "$tmp/$name" "$source"
@@ -29,3 +32,18 @@ done
 for name in $programs; do
     mv "$tmp/$name/$name" "$target/$name"
 done
+
+settings=$HOME/.zhex-agents/harness.md
+if [ ! -e "$settings" ]; then
+    mkdir -p "$HOME/.zhex-agents"
+    cat > "$settings" <<'EOT'
+---
+agent: zhex
+model: z-ai/glm-5.3-flash
+max-cost: 1.00
+---
+
+What `harness` begins with. `thinking: high` can be added; without it the model
+decides. Keys do not belong here: they go in .env beside this file.
+EOT
+fi

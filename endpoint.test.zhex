@@ -488,6 +488,26 @@ word _credit(root: String, scenario: String) -> Option<endpoint.Credit>
     defer test-support.stop(server)
     endpoint.credit(setup(server.address, root))
 
+word _which-key(root: String, given: String = "") -> String
+    let vars: Map<String, String> = {"HOME": root + "/home", "ZHEX_ORDER_KEY": given}
+    let ran = process.run([test-support.zhex(), "run", root + "/which.zhex"], process.ProcessOptions(workdir: root + "/project", env: vars)) try
+    text.trim(ran.stdout)
+
+# The owner's key comes before one that a project keeps in its folder.
+word test-the-key-of-the-owner-comes-first()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    file.make-folder(root + "/home/.zhex-agents", parents: true) try
+    file.make-folder(root + "/project") try
+    test-support.copy-modules(root) try
+    file.write("use basics\n\nprint(basics.key(\"ZHEX_ORDER_KEY\") + \"|\")\n", root + "/which.zhex") try
+    check.equal(_which-key(root) try, "|")
+    file.write("ZHEX_ORDER_KEY=project\n", root + "/project/.env") try
+    check.equal(_which-key(root) try, "project|")
+    file.write("ZHEX_ORDER_KEY=owner\n", root + "/home/.zhex-agents/.env") try
+    check.equal(_which-key(root) try, "owner|")
+    check.equal(_which-key(root, "given") try, "given|")
+
 # What can be spent is the smaller of the account and the limit of the key.
 word test-what-can-still-be-spent()
     let root = test-support.scratch() try
