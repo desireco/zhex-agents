@@ -238,11 +238,17 @@ word _echo-auth-error(exchange: http.ServerExchange) -> Unit
 word _handle(exchange: http.ServerExchange, scenario: String, count: Int, log: String, script: String) -> Result<Unit, Error>
     let body = http.body-text(exchange.request.body, 5000) try
     file.write(body + "\n", log, true) try
-    if scenario == "key"
-        let body = "{\"data\":{\"limit\":15,\"limit_remaining\":3.0863,\"usage\":11.9}}"
-        http.respond(exchange, http.Response(headers: http.header-set(http.headers-new(), "content-type", "application/json"), body: http.body-from-text(body))) try
-    elif scenario == "key-without-limit"
-        http.respond(exchange, http.Response(body: http.body-from-text("{\"data\":{\"limit\":null,\"limit_remaining\":null}}"))) try
+    if text.starts-with(scenario, "key")
+        # An account with less in it than the key allows, one with more, and a
+        # key without a limit; the last two do not always tell of the account.
+        let account = text.contains(exchange.request.url, "/credits")
+        let body = if account
+            (if scenario == "key" then "{\"data\":{\"total_credits\":25,\"total_usage\":23.615}}" else (if scenario == "key-in-rich-account" then "{\"data\":{\"total_credits\":90,\"total_usage\":1.5}}" else ""))
+        elif scenario == "key-without-limit"
+            "{\"data\":{\"limit\":null,\"limit_remaining\":null}}"
+        else
+            "{\"data\":{\"limit\":15,\"limit_remaining\":3.0863,\"usage\":11.9}}"
+        http.respond(exchange, http.Response(status: if body == "" then 403 else 200, body: http.body-from-text(body))) try
     elif scenario == "ok"
         _stream-ok(exchange) try
     elif scenario == "script"

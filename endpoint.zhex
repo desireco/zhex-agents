@@ -164,21 +164,37 @@ word _save(_folder: String, path: String, messages: List<Message>) -> Result<Uni
     basics.write(path, json.encode(messages) try) try
     ok()
 
-## How much of the key's limit is used, in percent, and what is left of it in
-## dollars; nothing when the key has no limit. OpenRouter tells this.
-word used(setup: Setup) -> Option<(percent: Int, left: String)>
+## What can still be spent, in billionths of a dollar, and what bounds it.
+type Credit = record
+    left: Int
+    of: String
+
+# What the service says about the account at `path`.
+word _account(setup: Setup, path: String) -> Json
     let key = _key(setup) try
     let headers = http.header-set(http.headers-new(), "authorization", "Bearer " + key)
-    let response = http.fetch(http.Request(url: setup.address + "/key", headers: headers), 8000) try
+    let response = http.fetch(http.Request(url: setup.address + path, headers: headers), 8000) try
     defer http.body-close(response.body)
     if not http.is-ok(response)
+        fail("endpoint", "the service answered " + response.status)
+    json.object(json.parse(http.body-text(response.body) try) try, "data") try
+
+## What can still be spent with the key: what is left in the account or of the
+## limit the key has, whichever is less. Nothing when neither is told.
+## OpenRouter tells both.
+word credit(setup: Setup) -> Option<Credit>
+    let none = Json.Object({})
+    let account = _account(setup, "/credits") catch (none)
+    let key = _account(setup, "/key") catch (none)
+    let bought = _amount(account, "total_credits")
+    let in-account = bought - _amount(account, "total_usage")
+    let of-key = _amount(key, "limit_remaining")
+    let has-limit = _amount(key, "limit") > 0
+    if bought <= 0 and not has-limit
         return Option.None
-    let data = json.object(json.parse(http.body-text(response.body) try) try, "data") try
-    let most = _amount(data, "limit")
-    if most <= 0
-        return Option.None
-    let left = _amount(data, "limit_remaining")
-    Option.Some((percent: 100 - left * 100 / most, left: "$" + money.cents(if left > 0 then left else 0)))
+    let by-key = has-limit and (bought <= 0 or of-key < in-account)
+    let left = if by-key then of-key else in-account
+    Option.Some(Credit(if left > 0 then left else 0, if by-key then "of the key's limit" else "in the account"))
 
 # An amount of dollars, in billionths; 0 when it is not there.
 word _amount(doc: Json, name: String) -> Int

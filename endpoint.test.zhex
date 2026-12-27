@@ -483,12 +483,16 @@ word test-key-stays-with-the-executor()
     no-secret-in-folder(root, secret, ".env") try
     no-secret-in-folder(root + "/chats", secret, "") try
 
-word test-what-is-left-of-the-limit-of-a-key()
+word _credit(root: String, scenario: String) -> Option<endpoint.Credit>
+    let server = test-support.start(root, scenario, scenario) try
+    defer test-support.stop(server)
+    endpoint.credit(setup(server.address, root))
+
+# What can be spent is the smaller of the account and the limit of the key.
+word test-what-can-still-be-spent()
     let root = test-support.scratch() try
     defer test-support.clean(root)
-    let limited = test-support.start(root, "key", "key") try
-    defer test-support.stop(limited)
-    check.equal(endpoint.used(setup(limited.address, root)) try, Option.Some((percent: 80, left: "$3.08")))
-    let free = test-support.start(root, "free", "key-without-limit") try
-    defer test-support.stop(free)
-    check.true(endpoint.used(setup(free.address, root)) try is Option.None)
+    check.equal(_credit(root, "key") try, Option.Some(endpoint.Credit(1_385_000_000, "in the account")))
+    check.equal(_credit(root, "key-in-rich-account") try, Option.Some(endpoint.Credit(3_086_300_000, "of the key's limit")))
+    check.equal(_credit(root, "key-alone") try, Option.Some(endpoint.Credit(3_086_300_000, "of the key's limit")))
+    check.equal(_credit(root, "key-without-limit") try, Option.None)
