@@ -1,0 +1,79 @@
+# Commands of our own agent that need more than its sandbox: a commit, a push,
+# GitHub, the board. The owner is asked for each one. Reading the tickets of
+# the present repository needs no question.
+
+use executor
+
+## The longest command that can be asked for: all of it has to be seen by the
+## one who answers.
+const most = 600
+
+const _free = ["gh issue view", "gh issue list", "gh run list", "gh run view", "zhex-board list", "zhex-board show"]
+const _more-than-one = [";", "|", "&", "$", "`", "<", ">", "(", ")", "\\", "\n"]
+
+# One plain command: no second one is hidden behind it.
+word _is-plain(command: String) -> Bool
+    not list.any(_more-than-one, text.contains(command, _))
+
+word _begins(command: String, words: String) -> Bool
+    command == words or text.starts-with(command, words + " ")
+
+## Whether a command only reads the tickets or checks of the repository the
+## agent works in, and so runs without a question.
+## > is-free("gh issue view 12")
+## true
+## > is-free("gh issue view 12 -R other/private")
+## false
+## > is-free("gh issue view 12; rm x")
+## false
+word is-free(command: String) -> Bool
+    if not _is-plain(command) or text.contains(command, "://")
+        return false
+    for part in text.split(command, " ")
+        if text.starts-with(part, "-R") or text.starts-with(part, "--repo")
+            return false
+    list.any(_free, _begins(command, _))
+
+## What the owner can allow for the whole conversation at once: the beginning
+## of a plain command that commits, or works on tickets and the board. A push
+## and everything else is asked for each time, which is "".
+## > kind("git commit -m \"a b\"")
+## git commit
+## > kind("git push origin main") == ""
+## true
+word kind(command: String) -> String
+    if not _is-plain(command)
+        return ""
+    let parts = [part for part in text.split(command, " ") if part != ""]
+    if list.length(parts) >= 2 and parts[0] == "git" and (parts[1] == "add" or parts[1] == "commit")
+        return parts[0] + " " + parts[1]
+    if list.length(parts) >= 3 and parts[0] == "gh" and parts[1] == "issue" and not text.starts-with(parts[2], "-")
+        return text.join(parts[:3], " ")
+    if list.length(parts) >= 2 and parts[0] == "zhex-board"
+        return parts[0] + " " + parts[1]
+    ""
+
+## What the owner said to a command.
+type Said = choice
+    Yes
+    No
+    Stopped
+
+## Ask whether a command may run outside the sandbox. `allowed` holds what was
+## allowed for the whole conversation, and grows with the answer.
+word ask(allowed: List<String>, command: String, answer: (executor.Question) -> String) -> Said
+    let kind = kind(command)
+    if is-free(command) or (kind != "" and list.contains(allowed, kind))
+        return Said.Yes
+    let always = "yes, and every `" + kind + "` in this conversation"
+    let question = if kind == ""
+        executor.Question("Run outside the sandbox?\n" + command, ["yes", "no"], ["allow_once", "reject_once"])
+    else
+        executor.Question("Run outside the sandbox?\n" + command, ["yes", always, "no"], ["allow_once", "allow_always", "reject_once"])
+    let picked = answer(question)
+    if picked == ""
+        return Said.Stopped
+    if kind != "" and picked == always
+        list.append(allowed, kind)
+        return Said.Yes
+    if picked == "yes" then Said.Yes else Said.No

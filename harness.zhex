@@ -5,6 +5,7 @@ use money
 use basics
 use endpoint
 use executor
+use outside
 use sandbox
 use scripting
 use std/process
@@ -28,8 +29,7 @@ const _system = """>
     irrelevant information from the context so you can stay more focused and do better work.
 
     Commands run in a sandbox that can write only in the worktree and a temporary folder, and
-    some credential files are hidden. The .git of a linked worktree is outside it and stays
-    read-only, so you cannot commit.
+    some credential files are hidden. .git stays read-only there, so you cannot commit from it.
 
     After each turn the framework appends one line with the turn number, the current context
     size, tokens and cost so far, and elapsed time. When the task is done, reply without calling
@@ -37,13 +37,27 @@ const _system = """>
 
     """
 
+const _outside-words = """>
+    For what the sandbox cannot do, such as git add, git commit, git push, gh and the project's
+    ticket tools, call bash with outside: true. The owner sees that one command and says yes or
+    no. Give one plain command at a time, without ; | or &&, of at most 600 characters. Write a
+    long commit message to a file in the folder you work in and use git commit -F. Outside, /tmp
+    is another folder than yours. Do everything else in the sandbox. When the owner says no, do
+    not try the same in another way.
+    """
+
+const _guide-names = ["AGENTS.md", "CLAUDE.md"]
+const _most-guide = 40_000
+
 ## Settings for a harness executor. `sessions` is the folder that holds new
 ## session folders; "" uses the endpoint setup's folder, or
 ## $HOME/.zhex-agents/zhex-sessions when that is empty. `turns`, `run-tokens`
 ## and `max-cost` (billionths of a dollar, 0 for none) limit a session.
 ## `confine` runs commands under bwrap; `writable` adds writable folders and
 ## `hidden` adds folders or files commands cannot read. `keep-env` names
-## secret-named environment variables to pass to commands anyway. `events`
+## secret-named environment variables to pass to commands anyway. `outside`
+## lets the model ask the owner to run a command without the sandbox; it is for
+## a conversation where somebody is there to answer. `events`
 ## receives text, commands and usage as they happen.
 type Settings = record
     sessions: String = ""
@@ -54,6 +68,7 @@ type Settings = record
     writable: List<String> = []
     hidden: List<String> = []
     keep-env: List<String> = []
+    outside: Bool = false
     events: (executor.Event) -> Unit = executor.ignore
 
 type _Meter = record
@@ -96,7 +111,7 @@ word _open(setup: endpoint.Setup, settings: Settings, session: String, folder: S
     _prepare(home) try
     let transcript = _transcript-path(home)
     if not file.exists(transcript)
-        let messages: List<endpoint.Message> = [endpoint.Message(role: "system", content: _prompt(home, transcript) try)]
+        let messages: List<endpoint.Message> = [endpoint.Message(role: "system", content: _prompt(settings, home, transcript, folder) try)]
         _save-all(home, messages, _Meter()) try
     else
         let raw = file.read(transcript) catch ""
@@ -110,14 +125,37 @@ word _open(setup: endpoint.Setup, settings: Settings, session: String, folder: S
         if not file.exists(file.join(home, "meter.json"))
             _save-meter(home, _Meter()) try
     let kept = [setup]
-    let say = _say(kept, settings, home, folder, _, _)
+    let allowed: List<String> = []
+    let say = _say(kept, allowed, settings, home, folder, _, _)
     let close = _close(_)
     ok(executor.Talk(home, say, close, endpoint.choices(kept), endpoint.choose(kept, _, _)))
 
-# The prompt, with what is said about Zhex where it is installed. The guide to
-# it lies beside the transcript, where commands can read it.
-word _prompt(home: String, transcript: String) -> String
-    let plain = text.replace(_system, "{transcript_path}", transcript)
+# The project's own guide for agents, from the folder or the top of its
+# repository, or "".
+word _project-guide(folder: String) -> String
+    let ran = process.run(["git", "rev-parse", "--show-toplevel"], process.ProcessOptions(workdir: folder, timeout-ms: 5000)) catch
+        process.ProcessResult(1, false, "", "", false, 0)
+    let places = if ran.exit-code == 0 then [folder, text.trim(ran.stdout)] else [folder]
+    for place in places
+        for name in _guide-names
+            let raw = text.trim(file.read(file.join(place, name)) catch "")
+            if raw != ""
+                let whole = text.length(raw) <= _most-guide
+                let kept = if whole then raw else text.slice(raw, 0, _most-guide) + "\n[cut here; read the file for the rest]"
+                return $"The project's guide for agents, {file.join(place, name)}. Follow it.\n\n{kept}"
+    ""
+
+# The prompt, with what is said about Zhex where it is installed, and the
+# project's guide. The guide to Zhex lies beside the transcript, where commands
+# can read it.
+word _prompt(settings: Settings, home: String, transcript: String, folder: String) -> String
+    let own = _own-prompt(settings, home, transcript) try
+    let guide = _project-guide(folder)
+    if guide == "" then own else text.trim(own) + "\n\n" + guide
+
+word _own-prompt(settings: Settings, home: String, transcript: String) -> String
+    let system = text.replace(_system, "{transcript_path}", transcript)
+    let plain = if settings.outside and settings.confine then text.trim(system) + "\n\n" + _outside-words else system
     let path = file.join(home, "context/zhex.md")
     let zhex = scripting.prompt(scripting.installed(), path)
     if zhex == ""
@@ -323,12 +361,12 @@ word _refused(home: String, transcript: String) -> _Edit
     _save-last-good(home, messages) try
     _Edit(messages, file.read(transcript) catch "", false)
 
-word _results(calls: List<executor.ToolCall>, setup: endpoint.Setup, settings: Settings, home: String, work: String, turn: Int) -> Result<List<endpoint.Message>, Error>
+word _results(calls: List<executor.ToolCall>, setup: endpoint.Setup, settings: Settings, home: String, work: String, turn: Int, may: (String) -> outside.Said) -> Result<List<endpoint.Message>, Error>
     let results: List<endpoint.Message> = []
     var index = 0
     for call in calls
         index += 1
-        let result = _run-tool(call, setup, settings, home, work, turn, index) try
+        let result = _run-tool(call, setup, settings, home, work, turn, index, may) try
         list.append(results, endpoint.Message(role: "tool", content: result, tool-call-id: call.id))
     ok(results)
 
@@ -352,7 +390,8 @@ word _saved-turn(home: String, transcript: String, state: _Edit, meter: _Meter, 
     _save-meter(home, meter) try
     state.with(raw: file.read(transcript) catch "")
 
-word _say(kept: List<endpoint.Setup>, settings: Settings, home: String, work: String, words: String, _answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+word _say(kept: List<endpoint.Setup>, allowed: List<String>, settings: Settings, home: String, work: String, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+    let may = outside.ask(allowed, _, answer)
     let setup = kept[0]
     let transcript = _transcript-path(home)
     var messages = _load-messages(home) try
@@ -366,7 +405,7 @@ word _say(kept: List<endpoint.Setup>, settings: Settings, home: String, work: St
     let started = instant.now()
     let base-ms = meter.elapsed-ms
     let cost-before = meter.cost
-    let tools = _tools(work)
+    let tools = _tools(work, settings.outside and settings.confine)
     let events = settings.events
     while true
         let reason = _over-limit(settings, meter)
@@ -394,7 +433,7 @@ word _say(kept: List<endpoint.Setup>, settings: Settings, home: String, work: St
             let finished = _finish-answer(home, state, reply, meter, cost-before) try
             events(executor.Event.Usage(reply.tokens, meter.tokens, money.shown(meter.cost), meter.elapsed-ms))
             return ok(finished)
-        let results = _results(reply.tool-calls, setup, settings, home, work, meter.turn) try
+        let results = _results(reply.tool-calls, setup, settings, home, work, meter.turn, may) try
         list.append-all(state.messages, results)
         state = _after-tools(home, transcript, state.raw, state.messages, results, state.edited)
         meter = meter.with(elapsed-ms: base-ms + _elapsed(started))
@@ -409,8 +448,8 @@ word _send(setup: endpoint.Setup, messages: List<endpoint.Message>, tools: List<
         return err(problem)
     _Sent.Got(reply)
 
-word _tools(work: String) -> List<endpoint.Tool>
-    let schema = """
+word _tools(work: String, may-ask: Bool) -> List<endpoint.Tool>
+    let plain = """
         {
           "type": "object",
           "properties": {
@@ -421,6 +460,8 @@ word _tools(work: String) -> List<endpoint.Tool>
           "additionalProperties": false
         }
         """
+    let asking = "\"outside\": {\"type\": \"boolean\", \"description\": \"true to ask the owner to run this one plain command without the sandbox, as for git commit, git push, gh and the ticket tools\"},\n    \"timeout_s\""
+    let schema = if may-ask then text.replace(plain, "\"timeout_s\"", asking) else plain
     let description = "Run a bash command in " + work + ", the folder you work in. Returns combined stdout and stderr and the exit status. The command is killed after timeout_s seconds (default 120, at most 3600)."
     [endpoint.Tool(name: "bash", description: description, parameters: schema)]
 
@@ -456,7 +497,7 @@ word _timeout-arg(doc: Json) -> _Value
         case Option.Some(value)
             _timeout-value(value)
 
-word _run-tool(call: executor.ToolCall, setup: endpoint.Setup, settings: Settings, home: String, work: String, turn: Int, index: Int) -> Result<String, Error>
+word _run-tool(call: executor.ToolCall, setup: endpoint.Setup, settings: Settings, home: String, work: String, turn: Int, index: Int, may: (String) -> outside.Said) -> Result<String, Error>
     if call.name != "bash"
         return ok("unknown tool " + call.name + "; nothing was run")
     let doc = json.parse(call.arguments) catch problem
@@ -473,8 +514,19 @@ word _run-tool(call: executor.ToolCall, setup: endpoint.Setup, settings: Setting
             return ok(problem)
     let timeout = text.to-int(timeout-text) catch (_default-timeout)
     let output-path = file.join(home, "outputs/t" + turn + "_c" + index + ".txt")
-    let argv = _argv(settings, home, work, command)
-    let environment = _environment(setup, settings, home)
+    let open = settings.outside and settings.confine and (json.bool(doc, "outside") catch false)
+    if open
+        if text.length(command) > outside.most
+            return ok($"bash: a command outside the sandbox has at most {outside.most} characters; nothing was run")
+        match may(text.trim(command))
+            case outside.Said.Yes
+                pass
+            case outside.Said.No
+                return ok("bash: the owner said no; nothing was run")
+            case outside.Said.Stopped
+                return err(error.new("cancelled", "the turn was stopped"))
+    let argv = if open then ["bash", "-c", command] else _argv(settings, home, work, command)
+    let environment = if open then _open-environment(setup) else _environment(setup, settings, home)
     let options = process.ProcessOptions(
         workdir: work,
         timeout-ms: timeout * 1000,
@@ -543,6 +595,14 @@ word _environment(setup: endpoint.Setup, settings: Settings, home: String) -> Ma
     else
         file.join(file.join(file.join(home, "tmp"), ".cache"), "go-build")
     sandbox.environment(setup.key-name, settings.keep-env, cache)
+
+# Outside, a command has what the owner's own shell has, without our key.
+word _open-environment(setup: endpoint.Setup) -> Map<String, String>
+    let out: Map<String, String> = {}
+    for name, value in env.all()
+        if name != setup.key-name
+            map.put(out, name, value)
+    out
 
 word _meter-line(meter: _Meter, context: Int) -> String
     money.line(meter.turn, context, meter.tokens, money.shown(meter.cost), meter.elapsed-ms, -1)

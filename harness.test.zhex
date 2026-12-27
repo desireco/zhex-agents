@@ -165,6 +165,78 @@ word test-a-task-done-in-several-commands()
     check.true(text.index-of(shown, " min") >= 0, shown)
     check.equal((harness.new(setup(srv.address, root), settings)).name, "test-harness")
 
+word _outside(id: String, command: String) -> Json
+    _call(id, "bash", json.encode(Json.Object({"command": Json.Text(command), "outside": Json.Bool(true)})) try)
+
+# Answer as the owner: a yes to everything for a commit, no to a push.
+word _owner(asked: List<String>, question: executor.Question) -> String
+    list.append(asked, question.words)
+    if text.contains(question.words, "git push")
+        return executor.choose("reject_once", question)
+    let always = executor.choose("allow_always", question)
+    if always != "" then always else executor.choose("allow_once", question)
+
+# A commit cannot be made in the sandbox. Outside, the owner is asked: once
+# for all commits, and each time for a push. The key never gets there.
+word test-the-owner-lets-a-command-out()
+    let root = test-support.scratch(".", true) try
+    defer test-support.clean(root)
+    let work = root + "/work"
+    let session = root + "/sessions/session"
+    file.make-folder(work) try
+    test-support.sh(["git", "init", "-q", work]) try
+    file.write("Say thanks.\n", work + "/AGENTS.md") try
+    let id = "git -c user.name=t -c user.email=t@example.com commit -qm x"
+    let turns: List<Json> = [
+        _turn("", [_bash("call_1", "git add AGENTS.md") try]),
+        _turn("", [_outside("call_2", "git add AGENTS.md") try]),
+        _turn("", [_outside("call_3", "git add .") try]),
+        _turn("", [_outside("call_4", id) try]),
+        _turn("", [_outside("call_5", "git push origin main") try]),
+        _turn("", [_outside("call_6", "printenv ZHEX_OUT_KEY; echo end") try]),
+        _turn("", [_outside("call_7", text.repeat("a", 601)) try]),
+        _turn("ok", [])
+    ]
+    let script = write-script(root, "outside", turns) try
+    let srv = test-support.start(root, "outside", "script", script) try
+    defer test-support.stop(srv)
+    file.write("ZHEX_OUT_KEY=secret-out\n", root + "/out.env") try
+    env.load(root + "/out.env") try
+    let who = harness.new(setup(srv.address, root, "ZHEX_OUT_KEY"), harness.Settings(sessions: root + "/sessions", outside: true))
+    let talk = executor.open(who, session, work) try
+    defer executor.close(talk)
+    let asked: List<String> = []
+    check.equal((executor.say(talk, "go", _owner(asked, _)) try).words, "ok")
+    let results = tool-results(session) try
+    check.true(text.contains(results[0], "[exit 128,"), results[0])
+    check.true(text.contains(results[1], "[exit 0,"), results[1])
+    check.true(text.contains(results[3], "[exit 0,"), results[3])
+    check.equal(results[4], "bash: the owner said no; nothing was run")
+    check.true(text.starts-with(results[5], "end\n"), results[5])
+    check.true(text.contains(results[6], "at most 600"), results[6])
+    # The second git add was allowed by the first answer.
+    check.equal([text.split(one, "\n")[1] for one in asked], ["git add AGENTS.md", id, "git push origin main", "printenv ZHEX_OUT_KEY; echo end"])
+    check.equal(text.trim(test-support.sh(["git", "log", "--format=%s"], work) try), "x")
+    check.true(text.contains(transcript-content(session) try, "Follow it.\n\nSay thanks."), "the guide of the project is in the prompt")
+
+# Without somebody to ask, nothing leaves the sandbox.
+word test-nothing-goes-out-in-a-task()
+    let root = test-support.scratch(".", true) try
+    defer test-support.clean(root)
+    let work = root + "/work"
+    let session = root + "/sessions/session"
+    file.make-folder(work) try
+    let turns: List<Json> = [_turn("", [_outside("call_1", "touch " + root + "/out") try]), _turn("ok", [])]
+    let script = write-script(root, "inside", turns) try
+    let srv = test-support.start(root, "inside", "script", script) try
+    defer test-support.stop(srv)
+    let who = harness.new(setup(srv.address, root), harness.Settings(sessions: root + "/sessions"))
+    let talk = executor.open(who, session, work) try
+    defer executor.close(talk)
+    check.equal((executor.say(talk, "go", no) try).words, "ok")
+    check.false(file.exists(root + "/out"))
+    check.false(text.contains(file.read(srv.log) try, "without the sandbox"))
+
 ## Zhex and the guide to it can be reached from the sandbox, and the prompt
 ## says so.
 word test-zhex-works-in-the-sandbox()

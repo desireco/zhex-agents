@@ -1,0 +1,33 @@
+# zhex-agents: guide for agents
+
+Programs that run coding agents, written in [Zhex](https://github.com/desireco/zhex). `README.md` says what there is, and `docs/developing.md` in which module what lives. Read both before the first change, then the modules the work touches.
+
+## Zhex
+
+- The whole language is at https://desireco.github.io/zhex/llms.txt. `zhex run <file>` and `zhex check <file>` check the whole program first; do what the hints say. `zhex errors <code>` explains an error.
+- Format with `zhex fmt -w <file>` before you are done; the tests refuse a file that is not formatted.
+- Write small programs for the shell in Zhex too, and change files with `zhex-edit`.
+
+## How to work
+
+- Tests first, in the `*.test.zhex` file beside the module, with the scripted agent and the small servers in `testdata/`. No test needs an account, a key or the network, starts a real agent, or reaches GitHub.
+- `zhex test <file>.test.zhex` runs one file, with `-k <words>` for some of its tests. `./test.sh` runs everything in about three minutes: give it that time. It has to end with exit status 0; the number of tests that passed alone says nothing.
+- Keep it small and in the style that is there: small words, plain names, a `##` comment that says what a public word is for. Look for one rule instead of many cases. Do what the ticket says and nothing beside it.
+- A new module gets its line in `docs/developing.md`, in the layer it belongs to; it uses none of a later layer.
+- State is written whole, through `basics.write` or `task.replace-file`. A program that is killed goes on at the next run and repeats nothing that is done, and a test shows it.
+- Whatever a user can do stands in `README.md` or `docs/`, and in the page the program prints with `--llm`. Update both in the same change.
+
+## Safety
+
+- Never run or write anything that deletes a path outside a temporary folder made for the test, also when you expect it to be refused. That holds for `/`, `..` and variables that are set outside.
+- Never print, log or commit a key. Keys are in `~/.zhex-agents/.env`.
+- What an agent wrote never reaches a shell, a path or a git argument unchecked.
+
+## Tickets
+
+Tickets are issues of `desireco/zhex` with the label `agents`; the board has the columns Inbox, Ready, In Progress and Done. `zhex-board` works on both: `list`, `show <n>`, `card <n> <column>`, `tick <n> <words of a box>`, `new <title> <file> agents`, `close <n> <comment>`.
+
+1. Take only what is in Ready, or what the owner asks for. No agent moves a card to Ready; new tickets go to Inbox.
+2. Say your plan in a comment and move the card to In Progress before you begin.
+3. There are no pull requests: commit with a short message such as `feat: … (desireco/zhex#12)`, and push to `main` when everything passes and the owner agrees.
+4. Tick the boxes that are true and close the ticket after the push, never before. What is not done goes back to Ready with a comment, by the owner.

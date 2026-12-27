@@ -49,7 +49,7 @@ What every agent is made of. `reader.zhex` below uses all of it.
 
 - `known.zhex` — the agents known by name, and the one the owner chose for a program; `ask-keys.zhex` — which of the owner's keys an agent is started without.
 - `live.zhex` — any agent that speaks the Agent Client Protocol; `endpoint.zhex` — a chat completions service.
-- `harness.zhex` — the `zhex` coding agent: bash, transcript, meter and limits; `scripting.zhex` — what it is told about Zhex and the tools; `sandbox.zhex` — what its commands may reach.
+- `harness.zhex` — the `zhex` coding agent: bash, transcript, meter and limits; `scripting.zhex` — what it is told about Zhex and the tools; `sandbox.zhex` — what its commands may reach; `outside.zhex` — what it may ask to run without the sandbox.
 
 ### 3. Work on code
 
