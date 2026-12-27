@@ -189,17 +189,10 @@ word label(agent: String) -> String
     file.base(words[0])
 
 word _dir() -> Result<String, Error>
-    match env.get("ZHEX_USAGE_DIR")
-        case Option.Some(value)
-            if text.trim(value) != ""
-                return ok(text.trim(value))
-        case Option.None
-            pass
-    match basics.home()
-        case Option.Some(folder)
-            return ok(basics.folder(folder))
-        case Option.None
-            pass
+    if env.get("ZHEX_USAGE_DIR") is Option.Some(value) and text.trim(value) != ""
+        return ok(text.trim(value))
+    if basics.home() is Option.Some(folder)
+        return ok(basics.folder(folder))
     err(error.new("usage-home", "set HOME or ZHEX_USAGE_DIR for usage records"))
 
 ## The file where the runner appends one usage line per turn.
@@ -360,13 +353,10 @@ word lines(within: Int) -> List<Line>
     let found: List<Line> = []
     # Each line begins with its time, so sorted lines are in order of time.
     for raw in list.sort(text.split(file.read(from) try, "\n"))
-        match _read-line(raw)
-            case Option.Some(line)
-                let age = _age(line, now)
-                if age >= 0 and age <= within
-                    list.append(found, line)
-            case Option.None
-                pass
+        if _read-line(raw) is Option.Some(line)
+            let age = _age(line, now)
+            if age >= 0 and age <= within
+                list.append(found, line)
     found
 
 word _aged(line: Line, now: Instant) -> _Line
@@ -411,9 +401,6 @@ word report() -> Result<Unit, Error>
             parts[1]
         else
             ""
-        match by-agent[key]
-            case Option.Some(lines)
-                _print-agent(name, model, lines)
-            case Option.None
-                pass
+        if by-agent[key] is Option.Some(lines)
+            _print-agent(name, model, lines)
     ok()

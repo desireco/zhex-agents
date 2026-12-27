@@ -86,11 +86,8 @@ word select(folder: String) -> List<Item>
     for name in names
         if text.ends-with(name, ".md")
             let path = file.join(folder, name)
-            match _maybe-task(path, name)
-                case Option.Some(item)
-                    list.append(found, item)
-                case Option.None
-                    pass
+            if _maybe-task(path, name) is Option.Some(item)
+                list.append(found, item)
     _ordered(found)
 
 word _start(item: Item, runner: List<String>) -> Proc

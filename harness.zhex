@@ -102,11 +102,7 @@ word _open(setup: endpoint.Setup, settings: Settings, session: String, folder: S
         let raw = file.read(transcript) catch ""
         let messages = _load-messages(home) try
         let repaired = _repair(messages)
-        let invalid = match _try-load(raw)
-            case Option.Some(_)
-                false
-            case Option.None
-                true
+        let invalid = _try-load(raw) is Option.None
         if invalid
             list.append(repaired, _note("[harness] transcript.json was not valid, so the last good version was restored."))
         _save-transcript(home, repaired) try
@@ -144,11 +140,8 @@ word _sessions-root(setup: endpoint.Setup, settings: Settings) -> String
         return settings.sessions
     if setup.folder != ""
         return setup.folder
-    match basics.home()
-        case Option.Some(folder)
-            return basics.app(folder, "zhex-sessions")
-        case Option.None
-            pass
+    if basics.home() is Option.Some(folder)
+        return basics.app(folder, "zhex-sessions")
     return err(error.new("harness", "set HOME or settings.sessions"))
 
 ## The folder that holds zhex sessions for these settings.

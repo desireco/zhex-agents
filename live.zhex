@@ -152,20 +152,14 @@ word _saying(client: acp.Client, session: String) -> executor.Choices
     let options = acp.config-options(client, session)
     var model = ""
     var models: List<executor.Choice> = []
-    match _by-category(options, "model")
-        case Option.Some(option)
-            model = option.current-value
-            models = _choices-of(option.values)
-        case Option.None
-            pass
+    if _by-category(options, "model") is Option.Some(option)
+        model = option.current-value
+        models = _choices-of(option.values)
     var thinking = ""
     var levels: List<executor.Choice> = []
-    match _by-category(options, "thought_level")
-        case Option.Some(option)
-            thinking = option.current-value
-            levels = _choices-of(option.values)
-        case Option.None
-            pass
+    if _by-category(options, "thought_level") is Option.Some(option)
+        thinking = option.current-value
+        levels = _choices-of(option.values)
     executor.Choices(models, model, levels, thinking)
 
 word _choices-of(values: List<acp.ConfigValue>) -> List<executor.Choice>
@@ -266,16 +260,10 @@ word _abs(n: Int) -> Int
 word _announce(client: acp.Client, session: String)
     let options = acp.config-options(client, session)
     let parts: List<String> = []
-    match _by-category(options, "model")
-        case Option.Some(option)
-            list.append(parts, "model: " + option.current-value)
-        case Option.None
-            pass
-    match _by-category(options, "thought_level")
-        case Option.Some(option)
-            list.append(parts, "thinking: " + option.current-value)
-        case Option.None
-            pass
+    if _by-category(options, "model") is Option.Some(option)
+        list.append(parts, "model: " + option.current-value)
+    if _by-category(options, "thought_level") is Option.Some(option)
+        list.append(parts, "thinking: " + option.current-value)
     if list.length(parts) > 0
         console.err(text.join(parts, ", "))
 
@@ -326,13 +314,10 @@ word _on-usage-update(watch: _Watch, update: acp.SessionUpdate, events: (executo
     let usage = executor.Event.Usage(used, used, amount, elapsed)
     events(usage)
     _stop-watch(watch, usage, update.session-id)
-    match _plan-of(body)
-        case Option.Some(plan)
-            let reported = executor.Event.Plan(plan.text, plan.share, plan.resets)
-            events(reported)
-            _stop-watch(watch, reported, update.session-id)
-        case Option.None
-            pass
+    if _plan-of(body) is Option.Some(plan)
+        let reported = executor.Event.Plan(plan.text, plan.share, plan.resets)
+        events(reported)
+        _stop-watch(watch, reported, update.session-id)
 
 word _stop-watch(watch: _Watch, event: executor.Event, session: String) -> Unit
     let why = watch.decide(event)
@@ -347,11 +332,8 @@ word _stop-watch(watch: _Watch, event: executor.Event, session: String) -> Unit
 word _ask-quota(client: acp.Client, events: (executor.Event) -> Unit, _session: String) -> Unit
     let answer = acp.request(client, "quota/status", Json.Object({})) catch
         return
-    match _pools-of(answer)
-        case Option.Some(plan)
-            events(executor.Event.Plan(plan.text, plan.share, plan.resets))
-        case Option.None
-            pass
+    if _pools-of(answer) is Option.Some(plan)
+        events(executor.Event.Plan(plan.text, plan.share, plan.resets))
 
 word _pools-of(doc: Json) -> Option<_Plan>
     let pools = match json.field(doc, "pools")
@@ -367,11 +349,8 @@ word _pools-of(doc: Json) -> Option<_Plan>
     let best: List<Int> = [-1]
     let resets: List<String> = [""]
     for pool in pools
-        match json.field(pool, "meters")
-            case Option.Some(meters)
-                _add-meters(meters, parts, best, resets)
-            case Option.None
-                pass
+        if json.field(pool, "meters") is Option.Some(meters)
+            _add-meters(meters, parts, best, resets)
     if list.length(parts) == 0
         return Option.None
     let share = if best[0] < 0
@@ -381,12 +360,9 @@ word _pools-of(doc: Json) -> Option<_Plan>
     Option.Some(_Plan(text.join(parts, ", "), share, resets[0]))
 
 word _add-meters(meters: Json, parts: List<String>, best: List<Int>, resets: List<String>) -> Unit
-    match meters
-        case Json.List(items)
-            for meter in items
-                _add-meter(meter, parts, best, resets)
-        case _
-            pass
+    if meters is Json.List(items)
+        for meter in items
+            _add-meter(meter, parts, best, resets)
 
 # One meter of a pool: only one with a used percent and a window counts, so a
 # credits balance without them is left out.
@@ -489,36 +465,21 @@ word _plan-of(body: Json) -> Option<_Plan>
     Option.Some(_Plan(text.join(parts, ", "), share, resets[0]))
 
 word _add-window(windows: Json, key: String, label: String, parts: List<String>, best: List<Int>, resets: List<String>) -> Unit
-    match json.field(windows, key)
-        case Option.Some(entry)
-            match json.field(entry, "utilization")
-                case Option.Some(value)
-                    match _number-text(value)
-                        case Option.Some(raw)
-                            let hundredths = money.cost(raw) / 100_000
-                            let shown = (hundredths + 50) / 100
-                            let whole = hundredths / 100
-                            list.append(parts, label + " " + shown + "%")
-                            if whole > best[0]
-                                best[0] = whole
-                                resets[0] = _instant-of-seconds(json.int(entry, "resetsAt") catch -1)
-                        case Option.None
-                            pass
-                case Option.None
-                    pass
-        case Option.None
-            pass
+    if json.field(windows, key) is Option.Some(entry)
+        if json.field(entry, "utilization") is Option.Some(value)
+            if _number-text(value) is Option.Some(raw)
+                let hundredths = money.cost(raw) / 100_000
+                let shown = (hundredths + 50) / 100
+                let whole = hundredths / 100
+                list.append(parts, label + " " + shown + "%")
+                if whole > best[0]
+                    best[0] = whole
+                    resets[0] = _instant-of-seconds(json.int(entry, "resetsAt") catch -1)
 
 word _content-list(body: Json) -> List<Json>
-    match json.field(body, "content")
-        case Option.Some(value)
-            match value
-                case Json.List(items)
-                    return items
-                case _
-                    pass
-        case Option.None
-            pass
+    if json.field(body, "content") is Option.Some(value)
+        if value is Json.List(items)
+            return items
     let none: List<Json> = []
     none
 
@@ -534,16 +495,9 @@ word _tool-text(body: Json) -> String
             shown = json.text(entry, "text") catch ""
         if shown != ""
             list.append(parts, shown)
-    match json.field(body, "rawOutput")
-        case Option.Some(value)
-            match value
-                case Json.Text(shown)
-                    if shown != "" and list.length(parts) == 0
-                        list.append(parts, shown)
-                case _
-                    pass
-        case Option.None
-            pass
+    if json.field(body, "rawOutput") is Option.Some(value)
+        if value is Json.Text(shown) and shown != "" and list.length(parts) == 0
+            list.append(parts, shown)
     text.join(parts, "\n")
 
 word _on-tool-update(watch: _Watch, body: Json, events: (executor.Event) -> Unit) -> Unit

@@ -30,8 +30,5 @@ word test-layers()
         check.true(own > 0, name + " is in no layer of docs/developing.md")
         for line in text.split(file.read(here + "/" + name) try, "\n")
             if text.starts-with(line, "use ")
-                match layers[text.slice(line, 4) + ".zhex"]
-                    case Option.Some(layer)
-                        check.true(layer <= own, name + " is in layer " + own + " and uses " + text.slice(line, 4) + " of layer " + layer)
-                    case Option.None
-                        pass
+                if layers[text.slice(line, 4) + ".zhex"] is Option.Some(layer)
+                    check.true(layer <= own, name + " is in layer " + own + " and uses " + text.slice(line, 4) + " of layer " + layer)

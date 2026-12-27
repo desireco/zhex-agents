@@ -146,12 +146,8 @@ word _machine-name() -> String
         return "localhost"
     if result.exit-code == 0 and text.trim(result.stdout) != ""
         return text.trim(result.stdout)
-    match env.get("HOSTNAME")
-        case Option.Some(value)
-            if value != ""
-                return value
-        case Option.None
-            pass
+    if env.get("HOSTNAME") is Option.Some(value) and value != ""
+        return value
     "localhost"
 
 word _task-id(path: String) -> String
@@ -194,12 +190,8 @@ word _raw-field(contents: String, name: String) -> Option<String>
     Option.None
 
 word _protocol-line(line: String) -> String
-    match env.get("ZHEX_REMOTE_ACK")
-        case Option.Some(value)
-            if value != ""
-                return _mark + line
-        case Option.None
-            pass
+    if env.get("ZHEX_REMOTE_ACK") is Option.Some(value) and value != ""
+        return _mark + line
     line
 
 word _emit-state(copy: String, _changed: String) -> Unit
@@ -210,11 +202,8 @@ word _emit-state(copy: String, _changed: String) -> Unit
         return
     let fields: Map<String, Json> = {}
     for name in _runner-fields
-        match _raw-field(contents, name)
-            case Option.Some(value)
-                map.put(fields, name, Json.Text(value))
-            case Option.None
-                pass
+        if _raw-field(contents, name) is Option.Some(value)
+            map.put(fields, name, Json.Text(value))
     let line = json.encode(Json.Object({"type": Json.Text("state"), "fields": Json.Object(fields)})) catch ""
     if line != ""
         print(_protocol-line(line))
@@ -225,12 +214,8 @@ word _ack-line() -> String
         console.fail("the connection ended before the state was accepted: " + error.message(problem))
 
 word _wait-ack() -> Unit
-    match env.get("ZHEX_REMOTE_ACK")
-        case Option.Some(value)
-            if value != ""
-                let _line = _ack-line()
-        case Option.None
-            pass
+    if env.get("ZHEX_REMOTE_ACK") is Option.Some(value) and value != ""
+        let _line = _ack-line()
 
 word _end-json(ended: Ended) -> String
     json.encode(Json.Object({
@@ -244,11 +229,8 @@ word _end-json(ended: Ended) -> String
 word _put-field(out: Map<String, String>, name: String, value: Json) -> Unit
     if not list.contains(_runner-fields, name)
         return
-    match text-field(value)
-        case Option.Some(shown)
-            map.put(out, name, shown)
-        case Option.None
-            pass
+    if text-field(value) is Option.Some(shown)
+        map.put(out, name, shown)
 
 word _fields(doc: Json) -> Map<String, String>
     let out: Map<String, String> = {}
@@ -338,11 +320,8 @@ word _read-run(path: String, job: task.Task, child: Proc) -> Ended
             return err(error.new("machine-connection", $"the machine {job.machine} sent a line that is not JSON: {error.message(problem)}"))
         let kind = json.text(doc, "type") catch ""
         let ended = _handle-doc(path, job, child, doc, first) try
-        match ended
-            case Option.Some(value)
-                return value
-            case Option.None
-                pass
+        if ended is Option.Some(value)
+            return value
         if kind == "state"
             first = false
     Ended("building")
@@ -383,11 +362,8 @@ word _valid-id(id: String) -> Bool
     true
 
 word _home() -> String
-    match basics.home()
-        case Option.Some(value)
-            return value
-        case Option.None
-            pass
+    if basics.home() is Option.Some(value)
+        return value
     return err(error.new("remote", "set HOME for the remote runner"))
 
 ## The remote side: read one JSON line with the task text and an id, keep the

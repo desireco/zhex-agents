@@ -79,12 +79,9 @@ word run(who: executor.Executor, path: String, folder: String, base: String, det
     if text.starts-with(home + "/", folder + "/") or text.starts-with(folder + "/", home + "/")
         return err(error.new("review", "keep the review folder outside the worktree"))
     file.make-folder-private(home, parents: true) try
-    match saved(home)
-        case Option.Some(found)
-            _drop(home) try
-            return found
-        case Option.None
-            pass
+    if saved(home) is Option.Some(found)
+        _drop(home) try
+        return found
     let change = _change(folder, home, base) try
     if change == "" and details == ""
         return err(error.new("range", base + " changes nothing"))

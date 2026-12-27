@@ -61,18 +61,15 @@ word _collect(home: String, crew: Crew) -> Bool
     for id in map.keys(crew.running)
         if not file.exists(_ended(home, id))
             continue
-        match crew.running[id]
-            case Option.Some(worker)
-                let _status = proc.wait(worker.child) catch -1
-                map.remove(crew.running, id)
-                if text.trim(file.read(_ended(home, id)) try) == "0"
-                    let at = saved.progress(saved.folder(home, id)) try
-                    print(worker.words + ": " + at.phase)
-                else
-                    crew.failed[id] = _why(home, id)
-                    print(worker.words + ": failed: " + _why(home, id))
-            case Option.None
-                pass
+        if crew.running[id] is Option.Some(worker)
+            let _status = proc.wait(worker.child) catch -1
+            map.remove(crew.running, id)
+            if text.trim(file.read(_ended(home, id)) try) == "0"
+                let at = saved.progress(saved.folder(home, id)) try
+                print(worker.words + ": " + at.phase)
+            else
+                crew.failed[id] = _why(home, id)
+                print(worker.words + ": failed: " + _why(home, id))
         some = true
     some
 

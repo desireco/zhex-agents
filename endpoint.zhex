@@ -171,12 +171,8 @@ word _key(setup: Setup) -> String
     let from-env = text.trim(basics.setting(setup.key-name))
     if from-env != ""
         return from-env
-    match _dotenv(setup.key-name)
-        case Option.Some(value)
-            if value != ""
-                return value
-        case Option.None
-            pass
+    if _dotenv(setup.key-name) is Option.Some(value) and value != ""
+        return value
     return err(error.new("not-signed-in", "set " + setup.key-name + " in the environment or .env"))
 
 word _dotenv(name: String) -> Option<String>
@@ -335,13 +331,10 @@ word _with-detail(base: String, detail: String, key: String) -> String
         base + ": " + text.slice(cleaned, 0, 300)
 
 word _retry-after-ms(headers: http.Headers) -> Int
-    match http.header-get(headers, "retry-after")
-        case Option.Some(value)
-            let seconds = text.to-int(text.trim(value)) catch -1
-            if seconds >= 0
-                return seconds * 1000
-        case Option.None
-            pass
+    if http.header-get(headers, "retry-after") is Option.Some(value)
+        let seconds = text.to-int(text.trim(value)) catch -1
+        if seconds >= 0
+            return seconds * 1000
     -1
 
 word _error-message(raw: String) -> String
@@ -349,24 +342,21 @@ word _error-message(raw: String) -> String
         return ""
     let doc = json.parse(raw) catch
         return text.trim(raw)
-    match json.field(doc, "error")
-        case Option.Some(value)
-            match value
-                case Json.Object(_)
-                    let message = json.text(value, "message") catch ""
-                    let code = _json-code(value, "code")
-                    if message != "" and code != ""
-                        return message + " (" + code + ")"
-                    if message != ""
-                        return message
-                    if code != ""
-                        return code
-                case Json.Text(shown)
-                    return shown
-                case _
-                    pass
-        case Option.None
-            pass
+    if json.field(doc, "error") is Option.Some(value)
+        match value
+            case Json.Object(_)
+                let message = json.text(value, "message") catch ""
+                let code = _json-code(value, "code")
+                if message != "" and code != ""
+                    return message + " (" + code + ")"
+                if message != ""
+                    return message
+                if code != ""
+                    return code
+            case Json.Text(shown)
+                return shown
+            case _
+                pass
     text.trim(raw)
 
 word _json-code(value: Json, name: String) -> String
@@ -580,11 +570,8 @@ word _event-text(doc: Json) -> String
             ""
 
 word _event-tools(doc: Json, tools: List<_Tool>) -> Unit
-    match _event-delta(doc)
-        case Option.Some(delta)
-            _merge-tools(tools, json.list(delta, "tool_calls") catch [])
-        case Option.None
-            pass
+    if _event-delta(doc) is Option.Some(delta)
+        _merge-tools(tools, json.list(delta, "tool_calls") catch [])
 
 word _event-finish(doc: Json) -> String
     match _event-choice(doc)
@@ -632,14 +619,11 @@ word _stream(setup: Setup, response: http.Response, key: String, started: Instan
                     buffer.append(out, piece)
                     events(executor.Event.Text(piece))
                 _event-tools(doc, tools)
-                match _event-usage(doc)
-                    case Option.Some(usage)
-                        if usage.tokens > 0
-                            tokens = usage.tokens
-                        if usage.cost != ""
-                            cost = usage.cost
-                    case Option.None
-                        pass
+                if _event-usage(doc) is Option.Some(usage)
+                    if usage.tokens > 0
+                        tokens = usage.tokens
+                    if usage.cost != ""
+                        cost = usage.cost
                 let reason = _event-finish(doc)
                 if reason != ""
                     finish = reason

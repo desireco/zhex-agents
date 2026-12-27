@@ -149,27 +149,21 @@ word _text(node: Json, path: String) -> String
 # move GitHub tells of is another one. An issue may be on other boards too.
 word _mover(node: Json, board: String, column: String) -> String
     var who = ""
-    match _under(node, "content timelineItems nodes")
-        case Json.List(moves)
-            for move in moves
-                if board != "" and _text(move, "project id") == board
-                    who = if _text(move, "status") == column
-                        _text(move, "actor login")
-                    else
-                        ""
-        case _
-            pass
+    if _under(node, "content timelineItems nodes") is Json.List(moves)
+        for move in moves
+            if board != "" and _text(move, "project id") == board
+                who = if _text(move, "status") == column
+                    _text(move, "actor login")
+                else
+                    ""
     who
 
 # One card, with the issue it links. What is not there stays "".
 word _card(node: Json, board: String) -> Card
     let labels: List<String> = []
-    match _under(node, "content labels nodes")
-        case Json.List(found)
-            for label in found
-                list.append(labels, _text(label, "name"))
-        case _
-            pass
+    if _under(node, "content labels nodes") is Json.List(found)
+        for label in found
+            list.append(labels, _text(label, "name"))
     let column = _text(node, "fieldValueByName name")
     Card(
         column: column,

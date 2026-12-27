@@ -207,11 +207,8 @@ word _expand-home(part: String) -> String
     file.join(home, text.slice(part, 2))
 
 word _home() -> String
-    match basics.home()
-        case Option.Some(value)
-            return value
-        case Option.None
-            pass
+    if basics.home() is Option.Some(value)
+        return value
     ""
 
 word _trim-slash(path: String) -> String

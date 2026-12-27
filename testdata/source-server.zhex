@@ -50,11 +50,8 @@ word main()
     defer http.close(listener)
     file.write(int.to-string(http.port(listener)), console.arg(0) try) try
     while _parent-alive(lease)
-        match http.accept(listener, 100) try
-            case Option.Some(exchange)
-                if mode != "quiet"
-                    let sent = http.header-values(exchange.request.headers, "authorization")
-                    file.write(text.join(sent, ", ") + "\n", log, true) try
-                _answer(exchange, mode, target)
-            case Option.None
-                pass
+        if http.accept(listener, 100) try is Option.Some(exchange)
+            if mode != "quiet"
+                let sent = http.header-values(exchange.request.headers, "authorization")
+                file.write(text.join(sent, ", ") + "\n", log, true) try
+            _answer(exchange, mode, target)

@@ -27,12 +27,8 @@ word _lines() -> List<String>
     text.split(text.trim(file.read(path) catch ""), "\n")
 
 word _state() -> String
-    match env.get("QUOTA_STATE")
-        case Option.Some(folder)
-            if folder != ""
-                return file.join(folder, "quota.taken")
-        case Option.None
-            pass
+    if env.get("QUOTA_STATE") is Option.Some(folder) and folder != ""
+        return file.join(folder, "quota.taken")
     "quota.taken"
 
 # How many turns this conversation has already answered, over all runs.
@@ -119,11 +115,8 @@ word _answer-quota(id: Json, line: String, taken: Int) -> Unit
     let meters = _meters-of(spec, taken)
     var listed: List<Json> = []
     for id-of in ["primary", "secondary"]
-        match meters[id-of]
-            case Option.Some(meter)
-                list.append(listed, meter)
-            case Option.None
-                pass
+        if meters[id-of] is Option.Some(meter)
+            list.append(listed, meter)
     let pools: List<Json> = []
     if list.length(listed) > 0
         list.append(pools, Json.Object({"poolId": Json.Text("codex"), "meters": Json.List(listed)}))

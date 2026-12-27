@@ -86,12 +86,8 @@ word _run(path: String, given: Option<executor.Executor>, on-write: (String) -> 
         if verdict.fault != ""
             return _finish(path, Outcome("blocked", verdict.fault), on-write) try
         first = _feedback(job.body, verdict)
-    match given
-        case Option.None
-            if job.sources != ""
-                return _in-order(path, job, folder, conditions, first, on-write) try
-        case Option.Some(_)
-            pass
+    if given is Option.None and job.sources != ""
+        return _in-order(path, job, folder, conditions, first, on-write) try
     _with-agent(path, job, folder, conditions, first, given, on-write) try
 
 word _with-agent(path: String, job: task.Task, folder: String, conditions: List<String>, first: String, given: Option<executor.Executor>, on-write: (String) -> Unit) -> Outcome

@@ -185,11 +185,8 @@ word _guide-files(_definition: Agent) -> List<guide.Place>
     ]
 
 word _guide-home(name: String) -> String
-    match basics.home()
-        case Option.Some(folder)
-            return basics.app(folder, name)
-        case Option.None
-            pass
+    if basics.home() is Option.Some(folder)
+        return basics.app(folder, name)
     ""
 
 word _guide-state(definition: Agent, given: String, _hint: String) -> List<String>
@@ -379,14 +376,11 @@ word _load(definition: Agent, home: String) -> State
 
 # Files from before items kept more than their words.
 word _filled(parsed: Json) -> String
-    match parsed
-        case Json.Object(fields)
-            if not map.contains(fields, "more")
-                map.put(fields, "more", Json.Object({}))
-            if not map.contains(fields, "taken")
-                map.put(fields, "taken", Json.List([]))
-        case _
-            pass
+    if parsed is Json.Object(fields)
+        if not map.contains(fields, "more")
+            map.put(fields, "more", Json.Object({}))
+        if not map.contains(fields, "taken")
+            map.put(fields, "taken", Json.List([]))
     json.encode(parsed) try
 
 word _validate(state: State) -> Result<Unit, Error>
@@ -555,18 +549,12 @@ word _served(d: Agent, home: String) -> Agent
 word _look(definition: Agent, home: String, state: State) -> Unit
     var news = false
     for item in [one for one in state.items]
-        match _watching(state, item) try
-            case Option.Some(what)
-                match watch.look(what)
-                    case Option.Some(seen)
-                        let kept = _more(state, item.id)
-                        _wake-item(state, item.id, More(data: kept.data, phase: kept.phase, asked: kept.asked, seen: seen)) try
-                        journal.add(_kept-in(definition, home), $"item {item.id} has news {watch.shown(what)}") try
-                        news = true
-                    case Option.None
-                        pass
-            case Option.None
-                pass
+        if _watching(state, item) try is Option.Some(what)
+            if watch.look(what) is Option.Some(seen)
+                let kept = _more(state, item.id)
+                _wake-item(state, item.id, More(data: kept.data, phase: kept.phase, asked: kept.asked, seen: seen)) try
+                journal.add(_kept-in(definition, home), $"item {item.id} has news {watch.shown(what)}") try
+                news = true
     if news
         _save(home, state) try
 
@@ -718,23 +706,17 @@ word _work-waits(definition: Agent, home: String, looked: Map<String, Instant>) 
     if _next(state) >= 0
         return true
     for item in state.items
-        match _watching(state, item) try
-            case Option.Some(what)
-                let key = int.to-string(item.id)
-                let last = match looked[key]
-                    case Option.Some(when)
-                        duration.to-milliseconds(duration.between(when, instant.now()))
-                    case Option.None
-                        what.every-ms
-                if last >= what.every-ms
-                    map.put(looked, key, instant.now())
-                    match watch.look(what)
-                        case Option.Some(_)
-                            return true
-                        case Option.None
-                            pass
-            case Option.None
-                pass
+        if _watching(state, item) try is Option.Some(what)
+            let key = int.to-string(item.id)
+            let last = match looked[key]
+                case Option.Some(when)
+                    duration.to-milliseconds(duration.between(when, instant.now()))
+                case Option.None
+                    what.every-ms
+            if last >= what.every-ms
+                map.put(looked, key, instant.now())
+                if watch.look(what) is Option.Some(_)
+                    return true
     false
 
 const _nap-ms = 250

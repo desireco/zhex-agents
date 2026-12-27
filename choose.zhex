@@ -7,11 +7,8 @@ word _bad(message: String) -> Error
 
 ## The folder that holds named project files and their homes.
 word root() -> Result<String, Error>
-    match basics.home()
-        case Option.Some(folder)
-            return ok(basics.app(folder, "projects"))
-        case Option.None
-            pass
+    if basics.home() is Option.Some(folder)
+        return ok(basics.app(folder, "projects"))
     err(_bad("set HOME to use named projects"))
 
 ## The project file of name under root.

@@ -176,11 +176,8 @@ word test-fields-match-docs()
 ## The trier is set like the builder, has no default, and reads ## Try.
 word test-trier-settings()
     let plain = project.parse(_sample) try
-    match plain.trier
-        case Option.None
-            pass
-        case Option.Some(_)
-            check.fail("a trier without trier")
+    if plain.trier is Option.Some(_)
+        check.fail("a trier without trier")
     check.equal(plain.trier-auto, "no")
     check.equal(plain.try-list, [])
     let raw = text.replace(text.replace(_sample, "reviewer: opencode", "reviewer: me"), "base: main", "base: main\ntrier: codex\ntrier-model: a/b\ntrier-thinking: high\ntrier-max-cost: 0.50\ntrier-max-plan: 80\ntrier-auto: yes")

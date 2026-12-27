@@ -29,11 +29,8 @@ word forget(notes: Map<String, String>, name: String) -> Result<Unit, Error>
 word fingerprint(notes: Map<String, String>) -> String
     let ordered: Map<String, String> = {}
     for name in list.sort(map.keys(notes))
-        match notes[name]
-            case Option.Some(value)
-                map.put(ordered, name, value)
-            case Option.None
-                pass
+        if notes[name] is Option.Some(value)
+            map.put(ordered, name, value)
     encoding.hex-encode(hash.sha256(bytes.from-utf8(json.encode(ordered) try)))
 
 ## Answer a request for a single note.

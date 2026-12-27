@@ -20,21 +20,14 @@ word _doctor-command(request: Bool) -> String
     remote.login-command(script)
 
 word _add-missing(out: List<String>, item: Json) -> Unit
-    match remote.text-field(item)
-        case Option.Some(shown)
-            if shown != ""
-                list.append(out, shown)
-        case Option.None
-            pass
+    if remote.text-field(item) is Option.Some(shown) and shown != ""
+        list.append(out, shown)
 
 word _missing-from(value: Json) -> List<String>
     let out: List<String> = []
-    match value
-        case Json.List(items)
-            for item in items
-                _add-missing(out, item)
-        case _
-            pass
+    if value is Json.List(items)
+        for item in items
+            _add-missing(out, item)
     out
 
 word _missing-field(doc: Json) -> List<String>
@@ -134,12 +127,8 @@ word _dotenv-has(name: String) -> Bool
             false
 
 word _has-key() -> Bool
-    match env.get("OPENROUTER_API_KEY")
-        case Option.Some(value)
-            if text.trim(value) != ""
-                return true
-        case Option.None
-            pass
+    if env.get("OPENROUTER_API_KEY") is Option.Some(value) and text.trim(value) != ""
+        return true
     _dotenv-has("OPENROUTER_API_KEY")
 
 ## What this machine has: the runner's protocol version, git, bwrap, and each
@@ -198,11 +187,8 @@ word _doctor-request() -> Result<Unit, Error>
     let request = json.parse(line) try
     let facts = facts()
     let missing = _missing(request, facts)
-    match facts
-        case Json.Object(fields)
-            map.put(fields, "missing", Json.List([Json.Text(item) for item in missing]))
-        case _
-            pass
+    if facts is Json.Object(fields)
+        map.put(fields, "missing", Json.List([Json.Text(item) for item in missing]))
     print(json.encode(facts) try)
     ok()
 

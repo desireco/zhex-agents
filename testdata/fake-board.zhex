@@ -176,11 +176,8 @@ word main()
         let path = root + "/issue.json"
         if file.exists(path)
             let doc = json.parse(file.read(path) try) try
-            match doc
-                case Json.Object(fields)
-                    map.put(fields, "state", Json.Text("CLOSED"))
-                    file.write(json.encode(Json.Object(fields)) try, path) try
-                case _
-                    pass
+            if doc is Json.Object(fields)
+                map.put(fields, "state", Json.Text("CLOSED"))
+                file.write(json.encode(Json.Object(fields)) try, path) try
         return
     console.fail("unexpected gh: " + text.join(args, " "))

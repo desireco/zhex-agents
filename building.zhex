@@ -244,11 +244,7 @@ word _review(context: agent.Context, p: project.Project, item: agent.Item, work:
 
 ## True when a waiting ticket has its answer.
 word answered(ticket: String, at: saved.Progress) -> Bool
-    match review.saved(saved.review-folder(ticket, at))
-        case Option.Some(_)
-            true
-        case Option.None
-            false
+    review.saved(saved.review-folder(ticket, at)) is Option.Some(_)
 
 # What an answer leads to, the reviewer's or the owner's.
 word _after(context: agent.Context, item: agent.Item, work: Work, at: saved.Progress, reply: review.ResultOfReview) -> saved.Progress

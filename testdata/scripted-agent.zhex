@@ -181,23 +181,13 @@ word _usage-order(turn: acp.Turn, tokens: List<String>, fallback: String) -> Uni
         "sessionUpdate": Json.Text("usage_update"),
         "used": Json.Number(int.to-string(used))
     }
-    match _token(tokens, "cost")
-        case Option.Some(amount)
-            if amount != ""
-                map.put(fields, "cost", Json.Object({"amount": Json.Number(amount), "currency": Json.Text("USD")}))
-        case Option.None
-            pass
+    if _token(tokens, "cost") is Option.Some(amount) and amount != ""
+        map.put(fields, "cost", Json.Object({"amount": Json.Number(amount), "currency": Json.Text("USD")}))
     var windows: Map<String, Json> = {}
-    match _token(tokens, "5h")
-        case Option.Some(percent)
-            map.put(windows, "five_hour", _window(percent))
-        case Option.None
-            pass
-    match _token(tokens, "7d")
-        case Option.Some(percent)
-            map.put(windows, "seven_day", _window(percent))
-        case Option.None
-            pass
+    if _token(tokens, "5h") is Option.Some(percent)
+        map.put(windows, "five_hour", _window(percent))
+    if _token(tokens, "7d") is Option.Some(percent)
+        map.put(windows, "seven_day", _window(percent))
     if list.length(map.keys(windows)) > 0
         let limit = Json.Object({"unifiedWindows": Json.Object(windows)})
         map.put(fields, "_meta", Json.Object({"_claude/rateLimit": limit}))
@@ -233,16 +223,13 @@ word _usage-tokens(order: String, prefix: String, first-key: String) -> List<Str
 
 word on-prompt(turn: acp.Turn, params: Json) -> acp.Reply
     let words = prompt-text(params) catch ""
-    match env.get("TICKET_SCRIPT")
-        case Option.Some(path)
-            let reply = _ticket(turn, path, words) catch problem
-                return acp.Reply.Failure(1, error.message(problem))
-            if reply == "refused"
-                return acp.Reply.Ok(acp.prompt-result("cancelled"))
-            say(turn, reply)
-            return acp.Reply.Ok(acp.prompt-result("end_turn"))
-        case Option.None
-            pass
+    if env.get("TICKET_SCRIPT") is Option.Some(path)
+        let reply = _ticket(turn, path, words) catch problem
+            return acp.Reply.Failure(1, error.message(problem))
+        if reply == "refused"
+            return acp.Reply.Ok(acp.prompt-result("cancelled"))
+        say(turn, reply)
+        return acp.Reply.Ok(acp.prompt-result("end_turn"))
     file.write(words, "told") catch problem
         console.err(error.message(problem))
     let order = next-order(words) catch problem

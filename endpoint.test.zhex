@@ -56,11 +56,7 @@ word request-count(srv: test-support.Server) -> Int
     list.length(text.split(raw, "\n"))
 
 word has-field(doc: Json, name: String) -> Bool
-    match json.field(doc, name)
-        case Option.Some(_)
-            true
-        case Option.None
-            false
+    json.field(doc, name) is Option.Some(_)
 
 word _never-say(_words: String, _answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
     ok(executor.Reply(""))

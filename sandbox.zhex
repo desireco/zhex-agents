@@ -122,11 +122,8 @@ word _append-suffixes(paths: List<String>, home-dir: String) -> Unit
         list.append(paths, file.join(home-dir, suffix))
 
 word _append-home-hidden(paths: List<String>) -> Unit
-    match basics.home()
-        case Option.Some(home-dir)
-            _append-suffixes(paths, home-dir)
-        case Option.None
-            pass
+    if basics.home() is Option.Some(home-dir)
+        _append-suffixes(paths, home-dir)
 
 word _hidden-args(argv: List<String>, box: Box) -> Unit
     let paths: List<String> = []

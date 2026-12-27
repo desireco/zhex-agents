@@ -861,15 +861,12 @@ word _kill-at(root: String, phase: String) -> Unit
         let raw = file.read(root + "/home/tickets/1/land.json") catch ""
         if raw != ""
             let doc = json.parse(raw) catch (Json.Null)
-            match doc
-                case Json.Object(_)
-                    let at = json.text(doc, "phase") catch ""
-                    if at == phase
-                        proc.kill(child)
-                        proc.wait(child) catch 0
-                        return
-                case _
-                    pass
+            if doc is Json.Object(_)
+                let at = json.text(doc, "phase") catch ""
+                if at == phase
+                    proc.kill(child)
+                    proc.wait(child) catch 0
+                    return
         duration.sleep(duration.from-milliseconds(5)) catch problem
             console.err(error.message(problem))
     check.fail("never reached land phase " + phase)

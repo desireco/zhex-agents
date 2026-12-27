@@ -84,16 +84,13 @@ word _describe(home: String, item: agent.Item, at-opt: Option<saved.Progress>, j
         case Option.None
             saved.Progress()
     let landing = land.read(home, item.id) catch (Option.None)
-    match landing
-        case Option.Some(done)
-            if done.landed != "" and done.step != ""
-                return _Desc("landed " + land.short(done.landed) + "; stopped at " + done.step, done.reason, at.round)
-            if done.landed != ""
-                return _Desc("landed " + land.short(done.landed), "", at.round)
-            if done.step != ""
-                return _Desc("land stopped at " + done.step, done.reason, at.round)
-        case Option.None
-            pass
+    if landing is Option.Some(done)
+        if done.landed != "" and done.step != ""
+            return _Desc("landed " + land.short(done.landed) + "; stopped at " + done.step, done.reason, at.round)
+        if done.landed != ""
+            return _Desc("landed " + land.short(done.landed), "", at.round)
+        if done.step != ""
+            return _Desc("land stopped at " + done.step, done.reason, at.round)
     if item.status == "waiting"
         return _Desc("waiting for you", at.reason, at.round)
     if item.status == "blocked"
@@ -349,13 +346,10 @@ word _widest(values: List<String>) -> Int
     width
 
 word _width() -> Int
-    match env.get("COLUMNS")
-        case Option.Some(raw)
-            let cols = text.to-int(raw) catch 0
-            if cols > 0
-                return cols
-        case Option.None
-            pass
+    if env.get("COLUMNS") is Option.Some(raw)
+        let cols = text.to-int(raw) catch 0
+        if cols > 0
+            return cols
     let size = terminal.size() catch (cols: 0, rows: 0)
     if size.cols > 0
         return size.cols

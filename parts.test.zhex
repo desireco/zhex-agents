@@ -177,11 +177,7 @@ word test-watch-kinds()
     check.true(_news(large), "a large file of the same size")
 
 word _news(w: watch.Watch) -> Bool
-    match watch.look(w)
-        case Option.Some(_)
-            true
-        case Option.None
-            false
+    watch.look(w) is Option.Some(_)
 
 const _good = "{\"decision\":\"send\",\"why\":\"it is ready\",\"to\":\"Ann\"}"
 

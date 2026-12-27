@@ -121,12 +121,8 @@ word _worked(home: String, item: agent.Item) -> String
     build.worked
 
 word _landing(home: String, item: agent.Item) -> String
-    match land.read(home, item.id) try
-        case Option.Some(found)
-            if land.stopped(found)
-                return land.why(found)
-        case Option.None
-            pass
+    if land.read(home, item.id) try is Option.Some(found) and land.stopped(found)
+        return land.why(found)
     ""
 
 # What status calls stopped at a limit.

@@ -86,20 +86,14 @@ word start(name: String, home: String, who: executor.Executor, choose-model: Boo
 # A turn that failed may have lost its harness. Close it, so that the next
 # turn starts a new one.
 word _drop-talk(host: _Host, id: String) -> Unit
-    match host.talks[id]
-        case Option.Some(talk)
-            executor.close(talk)
-            map.remove(host.talks, id)
-        case Option.None
-            pass
+    if host.talks[id] is Option.Some(talk)
+        executor.close(talk)
+        map.remove(host.talks, id)
 
 word _close-all(host: _Host) -> Unit
     for id in map.keys(host.talks)
-        match host.talks[id]
-            case Option.Some(talk)
-                talk.close("")
-            case Option.None
-                pass
+        if host.talks[id] is Option.Some(talk)
+            talk.close("")
 
 word _failure(problem: Error) -> acp.Reply
     if error.code(problem) == "file-lock" and error.detail(problem, "reason") == "busy"
@@ -171,11 +165,8 @@ word _offer(host: _Host, id: String, cwd: String) -> Result<List<Json>, Error>
 
 # The conversation a session already has, or a new one from the executor.
 word _open-talk(host: _Host, id: String, session: String, cwd: String) -> Option<executor.Talk>
-    match host.talks[id]
-        case Option.Some(found)
-            return Option.Some(found)
-        case Option.None
-            pass
+    if host.talks[id] is Option.Some(found)
+        return Option.Some(found)
     let talk = executor.open(host.who, session, cwd) catch
         return Option.None
     Option.Some(talk)

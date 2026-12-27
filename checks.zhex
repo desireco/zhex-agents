@@ -108,11 +108,8 @@ word _environment(rules: Rules) -> Map<String, String>
     sandbox.environment("", [], _go-cache(rules.writable))
 
 word _home() -> String
-    match basics.home()
-        case Option.Some(folder)
-            return folder
-        case Option.None
-            pass
+    if basics.home() is Option.Some(folder)
+        return folder
     ""
 
 word _go-cache(writable: List<String>) -> String
@@ -175,11 +172,7 @@ word _options(folder: String, timeout-ms: Int, run: _Run) -> process.ProcessOpti
             process.ProcessOptions(workdir: folder, timeout-ms: timeout-ms, merge-stderr: true, max-bytes: 64_000_000, env: run.environment)
 
 word _confined(run: _Run) -> Bool
-    match run.box
-        case Option.Some(_)
-            true
-        case Option.None
-            false
+    run.box is Option.Some(_)
 
 word _exec-missing(result: process.ProcessResult, run: _Run) -> String
     if not _confined(run)

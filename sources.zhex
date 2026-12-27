@@ -223,12 +223,9 @@ word _spent(window: String, lines: List<usage.Line>, now: Instant, most: Int) ->
     for line in lines
         if line.turn and _in(window, line.at, now)
             turns += 1
-            match line.cost
-                case Option.Some(cost)
-                    sum += cost
-                    told += 1
-                case Option.None
-                    pass
+            if line.cost is Option.Some(cost)
+                sum += cost
+                told += 1
     let resets = if window == "5h"
         ""
     else
@@ -321,9 +318,6 @@ word row(source: Source, lines: List<usage.Line>, now: Instant) -> String
     if list.length(told) == 0
         list.append(told, "no limit")
     let head = [source.name, source.agent]
-    match closed(source, lines, now)
-        case Option.Some(why)
-            list.append(head, why)
-        case Option.None
-            pass
+    if closed(source, lines, now) is Option.Some(why)
+        list.append(head, why)
     text.join(list.append-all(head, told), "  ")
