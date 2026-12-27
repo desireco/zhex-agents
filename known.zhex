@@ -8,6 +8,8 @@
 # Claude Code decides about permissions itself in its "auto" mode, so it is
 # started in the mode that edits in its folder and asks for the rest.
 # /tmp/opencode is OpenCode's own scratch folder, where it tries things out.
+# claude goes where Claude Code's settings send it, which can be another
+# service; claude-plan always uses the owner's Claude sign-in (tools/claude.sh).
 
 use ask-keys
 use basics
@@ -24,12 +26,13 @@ const _known = {
     "opencode": "env OPENCODE_CONFIG_CONTENT={\"permission\":{\"external_directory\":{\"*\":\"ask\",\"/tmp/opencode/*\":\"allow\"}}} opencode acp",
     "codex": "env INITIAL_AGENT_MODE=workspace-write CODEX_CONFIG={\"approvals_reviewer\":\"user\"} npx -y @agentclientprotocol/codex-acp@2.18.0",
     "claude": "npx -y @agentclientprotocol/claude-agent-acp@0.119.2",
+    "claude-plan": "env CLAUDE_CODE_EXECUTABLE=zhex-claude npx -y @agentclientprotocol/claude-agent-acp@0.119.2",
     "pi": "npx -y pi-acp@0.0.36"
 }
 
 # The permission mode a known agent is put in; empty leaves its own.
 word _mode(agent: String) -> String
-    if agent == "claude"
+    if agent == "claude" or agent == "claude-plan"
         "acceptEdits"
     else
         ""

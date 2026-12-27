@@ -2026,6 +2026,7 @@ word test-install()
     check.true(file.exists(bin))
     check.true(file.exists(root + "/home/.local/bin/zhex-edit"))
     check.true(file.exists(root + "/home/.local/bin/harness"))
+    check.true(file.exists(root + "/home/.local/bin/zhex-claude"))
     check.true(text.contains(file.read(root + "/home/.zhex-agents/harness.md") try, "agent: zhex"))
     let help = process.run([bin, "help"], process.ProcessOptions(env: env1, timeout-ms: 8000)) try
     check.equal(help.exit-code, 0, help.stderr)

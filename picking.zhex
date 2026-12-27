@@ -37,7 +37,8 @@ word named(folder: String, order: String) -> Bool
 word source(folder: String, name: String) -> sources.Source
     if file.exists(file.join(folder, name + ".md"))
         return sources.read(folder, name) try
-    known.command(name) try
+    if name != "zhex"
+        known.command(name) try
     sources.Source(name, name)
 
 ## Refuse what is no order: every name has to be a source or a known agent, so

@@ -33,6 +33,10 @@ for name in $programs; do
     mv "$tmp/$name/$name" "$target/$name"
 done
 
+cp "$here/tools/claude.sh" "$tmp/zhex-claude"
+chmod 755 "$tmp/zhex-claude"
+mv "$tmp/zhex-claude" "$target/zhex-claude"
+
 settings=$HOME/.zhex-agents/harness.md
 if [ ! -e "$settings" ]; then
     mkdir -p "$HOME/.zhex-agents"
