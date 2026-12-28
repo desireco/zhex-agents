@@ -152,15 +152,15 @@ Add a test for the empty list to the parser tests.
 
 `zhex run runner.zhex task.md` prints `review` and exits 0 when the checks pass. See [docs/tasks.md](docs/tasks.md) for every field, several tasks, and exit statuses.
 
-## Chat
+## Talk with an agent
 
-Run `zhex run chat.zhex` in the folder you want to work in. Type a request and watch the agent work. Choose the agent with `--agent`, `--model` and `--thinking`; under `zhex run`, put them after `--`. Conversations are kept in `~/.zhex-agents/chat`. See [docs/chat.md](docs/chat.md).
+`harness`, one agent in your terminal, and `director`, a leader of several, are a project of their own: `zhex-harness`. They are built on what is here.
 
 ## For another agent
 
 Every program can tell another agent how to use it. `ticket --llm` prints one page: what it is for, every way to talk to it, the commands, how to wait, exit statuses, what only you decide, what it never does, how things stand now, and the longer pages. One line in a project's `AGENTS.md` is enough: *for tickets, run `ticket --llm` first*.
 
-`--llm config`, `--llm serve`, `--llm json` and `--llm files` print one longer page at a time. `runner --llm`, `chat --llm`, `reviewer --llm`, `write --llm` and `example --llm` work the same way. Under `zhex run`, write `llm` instead of `--llm`: `zhex run ticket.zhex llm`. It needs no project, account or state file, and changes nothing. `ticket status --json` prints one JSON document (version 1) for a program that wants data.
+`--llm config`, `--llm serve`, `--llm json` and `--llm files` print one longer page at a time. `runner --llm`, `reviewer --llm`, `write --llm` and `example --llm` work the same way. Under `zhex run`, write `llm` instead of `--llm`: `zhex run ticket.zhex llm`. It needs no project, account or state file, and changes nothing. `ticket status --json` prints one JSON document (version 1) for a program that wants data.
 
 ## An agent in Zed
 
@@ -197,7 +197,6 @@ A task can have a limit: `max-cost: 0.50` in dollars, or `max-plan: 80` for a sh
 | [docs/tasks.md](docs/tasks.md) | The task file and its fields, limits, exit statuses, several tasks, `runner --llm`. |
 | [docs/agents.md](docs/agents.md) | Known agents, what each does without asking, models, limits, cost, keys. |
 | [docs/checks.md](docs/checks.md) | Done-conditions and confined checks. |
-| [docs/chat.md](docs/chat.md) | The terminal chat, keys, commands, plain output and `--llm`. |
 | [docs/other-machines.md](docs/other-machines.md) | Running a task on another machine, `runner doctor`, installing the runner. |
 | [docs/lead.md](docs/lead.md) | From a goal to finished work: `lead` plans, hands the steps to `ticket` and judges what comes back. |
 | [docs/look.md](docs/look.md) | Several questions about a whole project, each finding checked by a second reader. |

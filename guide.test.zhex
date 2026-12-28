@@ -1,6 +1,5 @@
 use own
 use agent
-use chat
 use example
 use guide
 use manual
@@ -101,7 +100,7 @@ word test-length()
     defer test-support.clean(root)
     file.make-folder(root + "/home", parents: true) try
     let vars = {"HOME": root + "/home", "ZHEX_USAGE_DIR": root + "/usage"}
-    for file in ["ticket.zhex", "runner.zhex", "chat.zhex", "example.zhex", "reviewer.zhex"]
+    for file in ["ticket.zhex", "runner.zhex", "example.zhex", "reviewer.zhex"]
         for part in ["", "config", "serve", "json", "files"]
             let args = if part == ""
                 ["llm"]
@@ -133,11 +132,10 @@ word test-no-state()
     let words = {
         "ticket.zhex": "No projects yet",
         "runner.zhex": "No usage file yet",
-        "chat.zhex": "No conversations yet",
         "example.zhex": "No state yet for clerk",
         "reviewer.zhex": "No state yet for reviewer"
     }
-    for file in ["ticket.zhex", "runner.zhex", "chat.zhex", "example.zhex", "reviewer.zhex"]
+    for file in ["ticket.zhex", "runner.zhex", "example.zhex", "reviewer.zhex"]
         let out = _cli(file, ["llm"], vars) try
         check.equal(out.exit-code, 0, file + ": " + out.stderr)
         check.true(text.contains(out.stdout, _found(words, file)), out.stdout)
@@ -207,13 +205,6 @@ word test-damaged-state()
     let broken = _cli("example.zhex", ["llm"], vars) try
     check.equal(broken.exit-code, 0, broken.stderr)
     check.true(text.contains(broken.stdout, "damaged or unreadable"), broken.stdout)
-    file.make-folder(home + "/.zhex-agents/chat", parents: true) try
-    # Without its list the conversations are still there.
-    file.write("{bad", home + "/.zhex-agents/chat/index.json") try
-    file.write("{}", home + "/.zhex-agents/chat/one.json") try
-    let chat = _cli("chat.zhex", ["llm"], vars) try
-    check.equal(chat.exit-code, 0, chat.stderr)
-    check.true(text.contains(chat.stdout, "Conversations: 1 in"), chat.stdout)
 
 ## status --json has a version, one ticket's fields, instant times and decimal dollars.
 word test-status-json()
@@ -301,16 +292,6 @@ word test-tables-on-pages()
     _has-fields(runner-config.stdout, runner.options)
     let runner-first = _cli("runner.zhex", ["llm"], vars) try
     _has-commands(runner-first.stdout, "runner", runner.commands)
-    let chat-config = _cli("chat.zhex", ["llm", "config"], vars) try
-    check.equal(chat-config.exit-code, 0, chat-config.stderr)
-    _has-fields(chat-config.stdout, chat.environment)
-    _has-fields(chat-config.stdout, chat.options())
-    let chat-first = _cli("chat.zhex", ["llm"], vars) try
-    _has-commands(chat-first.stdout, "chat", chat.commands)
-    let chat-serve = _cli("chat.zhex", ["llm", "serve"], vars) try
-    check.true(text.contains(chat-serve.stdout, "does not serve"), chat-serve.stdout)
-    for m in serve.methods
-        check.false(text.contains(chat-serve.stdout, m.name), m.name)
     let example-config = _cli("example.zhex", ["llm", "config"], vars) try
     check.equal(example-config.exit-code, 0, example-config.stderr)
     _has-fields(example-config.stdout, example.environment)
@@ -337,9 +318,6 @@ word test-tables-on-pages()
     let runner-json = _cli("runner.zhex", ["llm", "json"], vars) try
     for part in ["task.md", "usage.jsonl", "doctor output"]
         check.true(text.contains(runner-json.stdout, part), part)
-    let chat-json = _cli("chat.zhex", ["llm", "json"], vars) try
-    for part in ["index.json", "<id>.json"]
-        check.true(text.contains(chat-json.stdout, part), part)
     let ticket-files = _cli("ticket.zhex", ["llm", "files"], vars) try
     for part in ["projects/<name>.md", "ticket-<number>", "usage.jsonl"]
         check.true(text.contains(ticket-files.stdout, part), part)
