@@ -2,13 +2,13 @@
 # finding checked in the code by a second reader who does not believe it. The
 # owner gets one list, without doubles, worst first.
 
+use own
 use agent
 use basics
 use decide
 use frontmatter
 use git
 use guide
-use known
 
 ## What was found: the first line, the whole text, and the question it answers.
 ## `state` is "" until a second reader has looked, then "true", "false" or
@@ -202,14 +202,14 @@ word _receive(state: agent.State, words: String) -> Result<agent.State, Error>
 
 ## Look over a project: look tell <folder>, then look run.
 word main()
-    let who = known.chosen("LOOK") catch problem
+    let who = own.chosen("LOOK") catch problem
         console.fail(error.message(problem))
     agent.start(agent.Agent(
         name: "look",
         executor: who,
         step: _step(_, _, _),
         receive: _receive,
-        limits: known.limits("LOOK", "5.00"),
+        limits: own.limits("LOOK", "5.00"),
         guide: guide.Guide(
             purpose: "Looks over a whole project with several questions, has every finding checked in the code by a second reader, and writes one list, worst first.",
             when-not: "Not for one change; use ticket try or reviewer.",
@@ -217,6 +217,6 @@ word main()
             owner: "The owner decides what is done about a finding.",
             never: "It changes nothing: every reader gets a copy of the last commit.",
             reads: ["a project's folder, or a file with `repository:` between two --- lines and the questions below, each beginning with a line `# name`"],
-            settings: known.settings("LOOK", "reads", "5.00"),
+            settings: own.settings("LOOK", "reads", "5.00"),
             files: [guide.Place("~/.zhex-agents/look/looks/<item>/findings.md", "what was found, worst first, and what was not so", "the owner reads it")],
             example: "look tell /work/app\nlook run --step-limit 60")))

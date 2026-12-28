@@ -2,6 +2,7 @@
 # commit, let the trier use it, and have it reviewed. Every phase is saved
 # before the next begins, so a stop at any point goes on from there.
 
+use own
 use agent
 use basics
 use board
@@ -74,7 +75,7 @@ word reviewer(p: project.Project, events: (executor.Event) -> Unit) -> executor.
     if p.reviewer.name == "me" or p.reviewer.sources != ""
         # An order is looked at when a review begins, not before.
         return nobody()
-    known.agent(p.reviewer.name, known.Choice(model: p.reviewer.model, thinking: p.reviewer.thinking, events: events)) try
+    own.agent(p.reviewer.name, known.Choice(model: p.reviewer.model, thinking: p.reviewer.thinking, events: events)) try
 
 # The one that takes this review or try: for an order of sources, the first
 # that has room now.
@@ -91,7 +92,7 @@ word _taken(role: project.Role) -> project.Role
 # The trier the project names, watched by the same counter as a reviewer. It is
 # refused at every permission, as a reviewer is.
 word _trier(role: project.Role, track: List<usage.Track>) -> executor.Executor
-    known.agent(role.name, known.Choice(model: role.model, thinking: role.thinking, events: usage.on-event(track, _), stop: usage.stop-reason(track, _))) try
+    own.agent(role.name, known.Choice(model: role.model, thinking: role.thinking, events: usage.on-event(track, _), stop: usage.stop-reason(track, _))) try
 
 word _builder-timeout-ms(p: project.Project) -> Int
     let test-timeout = text.to-int(basics.setting("ZHEX_TICKET_TEST_TIMEOUT_MS")) catch 0

@@ -2,6 +2,7 @@
 # step of its plan is a file, and each step that has begun is a ticket. Where a
 # step stands is what `ticket` says; nothing here keeps a second account of it.
 
+use own
 use agent
 use base
 use basics
@@ -388,14 +389,14 @@ word _receive(state: agent.State, words: String) -> Result<agent.State, Error>
 
 ## Lead other agents to a goal: lead tell goal.md, then lead run.
 word main()
-    let who = known.chosen("LEAD") catch problem
+    let who = own.chosen("LEAD") catch problem
         console.fail(error.message(problem))
     agent.start(agent.Agent(
         name: "lead",
         executor: who,
         step: _step(_, _, _),
         receive: _receive,
-        limits: known.limits("LEAD", "5.00"),
+        limits: own.limits("LEAD", "5.00"),
         guide: guide.Guide(
             purpose: "Takes a goal to finished work: plans it in steps, hands each to `ticket`, judges what comes back, sends it back or calls it ready, and remembers what was learned.",
             when-not: "Not for one ticket; use ticket.",
@@ -403,6 +404,6 @@ word main()
             owner: "The owner writes the goal, says yes to the plan, answers questions, and approves and lands every step.",
             never: "It never approves, lands, pushes, writes to GitHub or changes a project file.",
             reads: ["a goal file: `project:` between two --- lines, then the goal (`lead tell goal.md`); beside it `builder:`, an order of sources for every step, and `most:`, the dollars for all steps together"],
-            settings: known.settings("LEAD", "plans and judges", "5.00"),
+            settings: own.settings("LEAD", "plans and judges", "5.00"),
             files: [guide.Place("~/.zhex-agents/lead/goals/<item>/", "step-<n>.md, the ticket of each step; notes.md, what was learned", "the owner may change a step until it begins; it is asked about again")],
             example: "---\nproject: app\n---\n\nThe app greets people by name, also after a restart.")))

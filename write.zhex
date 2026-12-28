@@ -2,13 +2,13 @@
 # a copy of its base, asks the owner only what is theirs to decide, has a
 # second reader look for gaps, and writes the ticket once.
 
+use own
 use agent
 use base
 use basics
 use choose
 use decide
 use guide
-use known
 use project
 use std/process
 
@@ -273,14 +273,14 @@ word _post(context: agent.Context, state: agent.State, args: List<String>) -> Re
 
 ## Write a ticket from a wish: write tell <project> <wish or file>, then write run.
 word main()
-    let who = known.chosen("WRITE") catch problem
+    let who = own.chosen("WRITE") catch problem
         console.fail(error.message(problem))
     agent.start(agent.Agent(
         name: "write",
         executor: who,
         step: _step(_, _, _),
         receive: _receive,
-        limits: known.limits("WRITE", "5.00"),
+        limits: own.limits("WRITE", "5.00"),
         commands: [agent.Action(
             name: "post",
             usage: "post <item>",
@@ -294,6 +294,6 @@ word main()
             owner: "The owner decides what only they can: what users see, what costs money, what cannot be undone; answers its questions; edits the ticket; and runs `write post` to make an issue.",
             never: "It never changes a file of the project, never gives a permission, never posts an issue by itself, and never moves a card or sets a label.",
             reads: ["one of ticket's projects by name, and a wish: a sentence or the path of a Markdown file"],
-            settings: known.settings("WRITE", "writes tickets", "5.00"),
+            settings: own.settings("WRITE", "writes tickets", "5.00"),
             files: [guide.Place("~/.zhex-agents/write/tickets/<item>/ticket.md", "the ticket, the owner's from then on", "written once; the owner may edit it")],
             example: "write tell app \"The board should say when nothing is waiting.\"\nwrite run")))

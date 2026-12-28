@@ -1,0 +1,79 @@
+use parts
+use std/process
+
+word _sh(argv: List<String>, folder: String) -> String
+    let ran = process.run(argv, process.ProcessOptions(workdir: folder)) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    text.trim(ran.stdout)
+
+word _commit(folder: String) -> String
+    _sh(["git", "add", "."], folder) try
+    _sh(["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid", "commit", "-qm", "x"], folder) try
+    _sh(["git", "rev-parse", "HEAD"], folder) try
+
+# Two projects beside each other, the first with two files to copy.
+word _projects() -> String
+    let root = file.make-temp-folder("parts-test-") try
+    file.make-folder(root + "/a/tools", parents: true) try
+    file.make-folder(root + "/b") try
+    _sh(["git", "init", "-q"], root + "/a") try
+    file.write("one\n", root + "/a/one.zhex") try
+    file.write("run\n", root + "/a/tools/run.sh") try
+    file.write("from ../a\none.zhex\ntools/run.sh\n", root + "/b/parts.txt") try
+    root
+
+word test-parts-are-taken-and-checked()
+    let root = _projects() try
+    defer file.delete-tree(root) catch
+        pass
+    let here = root + "/b"
+    let first = _commit(root + "/a") try
+    check.equal(parts.run(here, ["take", "HEAD"]) try, "took 2 parts from " + text.slice(first, 0, 9))
+    check.equal(file.read(here + "/one.zhex") try, "one\n")
+    check.equal(_sh(["stat", "-c", "%a", "tools/run.sh"], here) try, "755")
+    check.equal((parts.parse(file.read(here + "/parts.txt") try) try).commit, first)
+    check.equal(parts.run(here, ["check"]) try, "2 parts are as they were taken")
+    # What is not committed there does not come along.
+    file.write("two\n", root + "/a/one.zhex") try
+    parts.run(here, ["take", "HEAD"]) try
+    check.equal(file.read(here + "/one.zhex") try, "one\n")
+    _commit(root + "/a") try
+    parts.run(here, ["take", "HEAD"]) try
+    check.equal(file.read(here + "/one.zhex") try, "two\n")
+
+# A copy that was changed here fails the check, and is not written over.
+word test-a-changed-part-is-refused()
+    let root = _projects() try
+    defer file.delete-tree(root) catch
+        pass
+    let here = root + "/b"
+    _commit(root + "/a") try
+    parts.run(here, ["take", "HEAD"]) try
+    file.write("mine\n", here + "/one.zhex") try
+    for args in [["check"], ["take", "HEAD"]]
+        let said = parts.run(here, args) catch problem
+            error.message(problem)
+        check.equal(said, "one.zhex was changed here; change it in ../a and take it again")
+    check.equal(file.read(here + "/one.zhex") try, "mine\n")
+    file.delete(here + "/one.zhex") try
+    let missing = parts.run(here, ["check"]) catch problem
+        error.message(problem)
+    check.true(text.starts-with(missing, "one.zhex is not there"), missing)
+
+# A file that is not in the other project leaves everything as it was.
+word test-a-missing-file-changes-nothing()
+    let root = _projects() try
+    defer file.delete-tree(root) catch
+        pass
+    _commit(root + "/a") try
+    file.write("from ../a\none.zhex\nnone.zhex\n", root + "/b/parts.txt") try
+    let said = parts.run(root + "/b", ["take", "HEAD"]) catch problem
+        error.message(problem)
+    check.true(text.contains(said, "none.zhex"), said)
+    check.false(file.exists(root + "/b/one.zhex"))
+
+word test-a-list-is-refused()
+    for raw in ["one.zhex", "", "from ../a\n../x.zhex", "from ../a\n/etc/x", "from ../a\none\none", "from ../a\nfrom ../b"]
+        let said = parts.parse(raw) catch problem
+            parts.Source(error.code(problem), "")
+        check.equal(said.folder, "parts", raw)

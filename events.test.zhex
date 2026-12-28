@@ -1,6 +1,7 @@
 # Event tests against the stand-in chat server and the scripted agent. They
 # need mktemp and Zhex on the PATH or named by the ZHEX environment variable.
 
+use own
 use endpoint
 use executor
 use harness

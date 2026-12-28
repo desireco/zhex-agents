@@ -2,11 +2,11 @@
 # decides what each is about, asks when it is not sure, and keeps a list for
 # each topic. It moves and changes nothing in the folder.
 
+use own
 use agent
 use basics
 use decide
 use guide
-use known
 use watch
 
 ## What it keeps between its steps: the texts it has dealt with, and the one
@@ -107,18 +107,18 @@ word _show-topics(context: agent.Context, state: agent.State, args: List<String>
 
 ## Sort the texts of a folder: reader tell <folder>, then reader run --stay.
 word main()
-    let who = known.chosen("READER") catch problem
+    let who = own.chosen("READER") catch problem
         console.fail(error.message(problem))
     let manual = guide.Guide(
         purpose: "Waits for texts in a folder and keeps a list of them for each topic; asks the owner when it is not sure.",
         owner: "The owner names the folder, answers its questions, and may change the lists.",
         never: "It never moves, changes or deletes a text.",
         files: [guide.Place("~/.zhex-agents/reader/topics/<topic>.md", "one line for each text of the topic", "program adds; the owner may change them")],
-        settings: known.settings("READER", "decides", "5.00"))
+        settings: own.settings("READER", "decides", "5.00"))
     agent.start(agent.Agent(
         name: "reader",
         executor: who,
         step: _step(_, _, _),
         guide: manual,
-        limits: known.limits("READER", "5.00"),
+        limits: own.limits("READER", "5.00"),
         commands: [agent.Action("topics", "topics [<topic>]", "Prints the lists, or one of them.", _show-topics(_, _, _))]))

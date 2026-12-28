@@ -1,8 +1,8 @@
+use own
 use agent
 use chat
 use example
 use guide
-use known
 use manual
 use project
 use reviewer
@@ -324,7 +324,7 @@ word test-tables-on-pages()
         check.true(text.contains(example-serve.stdout, m.name), m.name)
     let reviewer-config = _cli("reviewer.zhex", ["llm", "config"], vars) try
     check.equal(reviewer-config.exit-code, 0, reviewer-config.stderr)
-    _has-fields(reviewer-config.stdout, known.settings("REVIEWER", "reviews", "none", "codex"))
+    _has-fields(reviewer-config.stdout, own.settings("REVIEWER", "reviews", "none", "codex"))
     let reviewer-first = _cli("reviewer.zhex", ["llm"], vars) try
     _has-commands(reviewer-first.stdout, "reviewer", reviewer.commands)
     let reviewer-serve = _cli("reviewer.zhex", ["llm", "serve"], vars) try

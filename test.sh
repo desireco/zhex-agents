@@ -40,7 +40,7 @@ xargs -P "${JOBS:-$half}" -L 1 sh -c '
         exit 1
     fi' "$logs" < "$logs/runs" || failed=1
 
-(cd tools && "$ZHEX" test edit.test.zhex) > "$logs/tools.log" 2>&1 || { cat "$logs/tools.log"; failed=1; }
+(cd tools && "$ZHEX" test edit.test.zhex && "$ZHEX" test parts.test.zhex) > "$logs/tools.log" 2>&1 || { cat "$logs/tools.log"; failed=1; }
 
 for module in ./*.zhex tools/*.zhex; do
     case $module in *.test.zhex) continue ;; esac

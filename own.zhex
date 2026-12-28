@@ -1,0 +1,60 @@
+# Every agent by its name: those installed on the machine, which `known.zhex`
+# starts, and our own, which asks a model service itself.
+
+use basics
+use budget
+use endpoint
+use executor
+use guide
+use harness
+use known
+use money
+use scripted
+
+## An executor for an agent by its name, or for the whole command that starts
+## one. "zhex" is our own agent, on OpenRouter: it needs a model, and spends at
+## most one dollar on a conversation.
+word agent(name: String, options: known.Choice = known.Choice()) -> executor.Executor
+    if name == "zhex"
+        return _zhex(options) try
+    known.agent(name, options) try
+
+word _zhex(options: known.Choice) -> executor.Executor
+    if options.model == ""
+        return err(error.new("task-invalid", "agent zhex needs a model"))
+    let setup = zhex-setup(options.model, options.timeout-ms, options.thinking)
+    let settings = harness.Settings(turns: 1000, run-tokens: 0, max-cost: money.cost("1.00"), events: options.events)
+    harness.new(setup, settings)
+
+## The endpoint settings used by the zhex agent.
+word zhex-setup(model: String, timeout-ms: Int, thinking: String) -> endpoint.Setup
+    endpoint.Setup(
+        name: "zhex",
+        address: "https://openrouter.ai/api/v1",
+        model: model,
+        key-name: "OPENROUTER_API_KEY",
+        folder: "",
+        timeout-ms: timeout-ms,
+        thinking: thinking)
+
+## The agent the owner chose for a program with variables that begin with
+## `name`, such as LEAD and LEAD_MODEL. A test names a script with LEAD_SCRIPT.
+word chosen(name: String, fallback: String = "opencode") -> executor.Executor
+    let script = basics.setting(name + "_SCRIPT", "")
+    if script != ""
+        return scripted.from-file(script)
+    agent(basics.setting(name, fallback), known.Choice(model: basics.setting(name + "_MODEL", ""), thinking: basics.setting(name + "_THINKING", ""))) try
+
+## The most such a program may spend, from a variable such as LEAD_MAX_COST.
+word limits(name: String, fallback: String) -> budget.Limits
+    budget.Limits(max-cost: basics.setting(name + "_MAX_COST", fallback))
+
+## What the guide says about these variables. `does` tells what the agent is
+## chosen for.
+word settings(name: String, does: String, most: String, fallback: String = "opencode") -> List<guide.Field>
+    [
+        guide.Field(name: name, default: fallback, meaning: "The agent that " + does + "; take a strong one.", writer: "owner", example: "claude", where: "environment"),
+        guide.Field(name: name + "_MODEL", default: "the agent's own", meaning: "Its model.", writer: "owner", example: "some/model", where: "environment"),
+        guide.Field(name: name + "_THINKING", default: "the agent's own", meaning: "Its thinking level.", writer: "owner", example: "high", where: "environment"),
+        guide.Field(name: name + "_MAX_COST", default: most, meaning: "Most dollars it may use; empty for an agent that reports no cost.", writer: "owner", example: "2.00", where: "environment")
+    ]

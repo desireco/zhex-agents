@@ -1,8 +1,8 @@
+use own
 use basics
 use agent
 use checkout
 use guide
-use known
 use review
 
 ## The commands reviewer takes.
@@ -25,7 +25,7 @@ word _manual() -> guide.Guide
         never: "It never edits, commits, merges, pushes, or writes to an issue or board; the agent works in a copy that is thrown away.",
         reads: [],
         commands: commands,
-        settings: known.settings("REVIEWER", "reviews", "none", "codex"),
+        settings: own.settings("REVIEWER", "reviews", "none", "codex"),
         documents: [guide.Doc("reviews/<id>/result.json", "none", "reads and writes", "verdict, words")],
         files: [guide.Place("~/.zhex-agents/{name}/reviews/<id>/", "result.json, and the copy of a review that was stopped", "program only")],
         example: """
@@ -51,6 +51,6 @@ word _review(context: agent.Context, state: agent.State, item: agent.Item) -> Re
 
 ## Review a repository and Git range without granting permission requests.
 word main()
-    let who = known.chosen("REVIEWER", "codex") catch problem
+    let who = own.chosen("REVIEWER", "codex") catch problem
         console.fail(error.message(problem))
-    agent.start(agent.Agent(name: "reviewer", executor: who, step: _review(_, _, _), guide: _manual(), limits: known.limits("REVIEWER", "")))
+    agent.start(agent.Agent(name: "reviewer", executor: who, step: _review(_, _, _), guide: _manual(), limits: own.limits("REVIEWER", "")))

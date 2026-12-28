@@ -1,0 +1,11 @@
+use own
+
+## The repository zhex endpoint has one setup shared by the worker and runner.
+word test-zhex-endpoint-setup()
+    let setup = own.zhex-setup("test-model", 1234, "high")
+    check.equal(setup.name, "zhex")
+    check.equal(setup.address, "https://openrouter.ai/api/v1")
+    check.equal(setup.model, "test-model")
+    check.equal(setup.key-name, "OPENROUTER_API_KEY")
+    check.equal(setup.timeout-ms, 1234)
+    check.equal(setup.thinking, "high")

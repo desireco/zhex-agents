@@ -1,0 +1,135 @@
+# Copies files from another project, until Zhex has packages. parts.txt says
+# from where, from which commit, and which files, each with a fingerprint:
+#
+#     from ../zhex-agents 0123abc
+#     live.zhex 9f86d081884c7d65...
+#
+# zhex run tools/parts.zhex -- check          no copy was changed here
+# zhex run tools/parts.zhex -- take [commit]  copy anew, from origin/main or this commit
+#
+# A file is added by writing its name into the list. A copy is never changed
+# here: what has to be mended is mended where it comes from.
+
+use std/process
+
+## One file that is copied. `print` is its fingerprint, "" before the first time.
+type Part = record
+    name: String
+    print: String = ""
+
+## Where parts come from: the folder of the other project beside this one, the
+## commit, and the files.
+type Source = record
+    folder: String
+    commit: String
+    parts: List<Part> = []
+
+const _list = "parts.txt"
+
+word _bad(line: Int, what: String) -> Error
+    error.new("parts", $"{_list}:{line}: {what}")
+
+# A name stays inside the project.
+word _is-inside(name: String) -> Bool
+    not text.starts-with(name, "/") and not list.contains(text.split(name, "/"), "..")
+
+## Read the list.
+word parse(raw: String) -> Source
+    var source = Source("", "")
+    var number = 0
+    for line in text.split(raw, "\n")
+        number += 1
+        let words = [word-here for word-here in text.split(text.trim(line), " ") if word-here != ""]
+        if list.length(words) == 0 or text.starts-with(words[0], "#")
+            continue
+        if words[0] == "from"
+            if source.folder != "" or list.length(words) < 2
+                return err(_bad(number, "say once where the parts come from, as in `from ../zhex-agents`"))
+            source = source.with(folder: words[1], commit: if list.length(words) > 2 then words[2] else "")
+            continue
+        if source.folder == ""
+            return err(_bad(number, "say first where the parts come from, as in `from ../zhex-agents`"))
+        if not _is-inside(words[0]) or list.any(source.parts, _is-named(words[0], _))
+            return err(_bad(number, words[0] + " is outside this project or there twice"))
+        source = source.with(parts: list.concat([source.parts, [Part(words[0], if list.length(words) > 1 then words[1] else "")]]))
+    if source.folder == ""
+        return err(_bad(1, "say where the parts come from, as in `from ../zhex-agents`"))
+    source
+
+word _is-named(name: String, part: Part) -> Bool
+    part.name == name
+
+## The list as it is written.
+word written(source: Source) -> String
+    let rows = ["# Copied by tools/parts.zhex. Never change these files here.", text.trim("from " + source.folder + " " + source.commit)]
+    text.join(list.concat([rows, [text.trim(part.name + " " + part.print) for part in source.parts]]), "\n") + "\n"
+
+## The fingerprint of a file's bytes.
+word print-of(data: Bytes) -> String
+    encoding.hex-encode(hash.sha256(data))
+
+## What is wrong with the copies in this folder: a line for each, or none.
+word wrong(folder: String, source: Source) -> List<String>
+    let out: List<String> = []
+    for part in source.parts
+        let data = file.read-bytes(file.join(folder, part.name)) catch
+            list.append(out, part.name + " is not there; run `zhex run tools/parts.zhex -- take`")
+            continue
+        if print-of(data) != part.print
+            list.append(out, part.name + " was changed here; change it in " + source.folder + " and take it again")
+    out
+
+word _git(folder: String, args: List<String>) -> process.ProcessResult
+    let ran = process.run(list.concat([["git", "-C", folder], args]), process.ProcessOptions()) try
+    if ran.exit-code != 0
+        fail("parts", "git in " + folder + ": " + text.trim(ran.stderr))
+    ran
+
+# All of it is read before anything is written, so that a missing file leaves
+# the copies as they were.
+word _take(folder: String, source: Source, commit: String) -> Source
+    let from = file.join(folder, source.folder)
+    let at = text.trim((_git(from, ["rev-parse", "--verify", commit + "^{commit}"]) try).stdout)
+    let staged = file.make-temp-folder("parts-") try
+    defer file.delete-tree(staged) catch
+        pass
+    let names = [part.name for part in source.parts]
+    file.write("", staged + "/parts.tar") try
+    _git(from, list.concat([["archive", "--output", staged + "/parts.tar", at, "--"], names])) try
+    file.make-folder(staged + "/files") try
+    let opened = process.run(["tar", "-xf", staged + "/parts.tar", "-C", staged + "/files"], process.ProcessOptions()) try
+    if opened.exit-code != 0
+        fail("parts", "tar: " + text.trim(opened.stderr))
+    let parts: List<Part> = []
+    for name in names
+        list.append(parts, Part(name, print-of(file.read-bytes(file.join(staged + "/files", name)) try)))
+    for name in names
+        let target = file.join(folder, name)
+        file.make-folder(file.directory-of(target), parents: true) try
+        file.write-bytes(file.read-bytes(file.join(staged + "/files", name)) try, target) try
+        file.set-mode(target, if text.ends-with(name, ".sh") then 0o755 else 0o644) try
+    Source(source.folder, at, parts)
+
+## Check the copies in a folder, or take them anew.
+word run(folder: String, args: List<String>) -> String
+    let path = file.join(folder, _list)
+    let source = parse(file.read(path) try) try
+    if args == ["check"]
+        let found = wrong(folder, source)
+        if list.length(found) > 0
+            fail("parts", text.join(found, "\n"))
+        return $"{list.length(source.parts)} parts are as they were taken"
+    if list.length(args) >= 1 and list.length(args) <= 2 and args[0] == "take"
+        # A change made here would be lost without a word.
+        let changed = [line for line in wrong(folder, source.with(parts: [part for part in source.parts if part.print != ""])) if text.contains(line, "was changed here")]
+        if list.length(changed) > 0
+            fail("parts", text.join(changed, "\n"))
+        let next = _take(folder, source, if list.length(args) > 1 then args[1] else "origin/main") try
+        file.write(written(next), path) try
+        return $"took {list.length(next.parts)} parts from {text.slice(next.commit, 0, 9)}"
+    fail("usage", "zhex run tools/parts.zhex -- check | take [commit]")
+
+word main()
+    let said = run(".", console.args()) catch problem
+        console.fail(error.message(problem))
+    print(said)

@@ -2,6 +2,7 @@
 # the agent is blocked or the step limit is reached, and write the task file
 # after every step.
 
+use own
 use money
 use git
 use frontmatter
@@ -342,7 +343,7 @@ word _named-agent(job: task.Task, track: List<usage.Track>) -> executor.Executor
     known.agent(job.agent, known.Choice(timeout-ms: job.timeout-ms, model: job.model, thinking: job.thinking, events: events, stop: usage.stop-reason(track, _))) try
 
 word _zhex-agent(job: task.Task, events: (executor.Event) -> Unit) -> executor.Executor
-    let setup = known.zhex-setup(job.model, job.timeout-ms, job.thinking)
+    let setup = own.zhex-setup(job.model, job.timeout-ms, job.thinking)
     let limit = if job.max-cost == ""
         0
     else

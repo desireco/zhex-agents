@@ -16,14 +16,8 @@
 
 use ask-keys
 use basics
-use budget
-use endpoint
 use executor
-use guide
-use harness
 use live
-use money
-use scripted
 
 const _known = {
     "opencode": "env OPENCODE_CONFIG_CONTENT={\"permission\":{\"external_directory\":{\"*\":\"ask\",\"/tmp/opencode/*\":\"allow\"}}} opencode acp",
@@ -87,55 +81,12 @@ type Choice = record
     stop: (executor.Event) -> String = _never-stop
 
 ## An executor for a known agent, or for the whole command that starts one.
-## Without a choice it uses the agent's own model and thinking level.
-## "zhex" is the harness of this repository, on OpenRouter: it needs a model, and
-## spends at most one dollar on a conversation. An agent is started without the
-## keys that the owner's sources name for asking a service.
+## Without a choice it uses the agent's own model and thinking level. It is
+## started without the keys that the owner's sources name for asking a service.
+## Our own agent is not one of these: see `own.zhex`.
 word agent(name: String, options: Choice = Choice()) -> executor.Executor
-    if name == "zhex"
-        return _zhex(options) try
     let hidden = ask-keys.hidden-from(name, basics.app(basics.setting("HOME", ""), "sources"))
     live.new(name, command(name) try, options.timeout-ms, options.model, options.thinking, options.events, _mode(name), options.stop, hidden)
 
-word _zhex(options: Choice) -> executor.Executor
-    if options.model == ""
-        return err(error.new("task-invalid", "agent zhex needs a model"))
-    let setup = zhex-setup(options.model, options.timeout-ms, options.thinking)
-    let settings = harness.Settings(turns: 1000, run-tokens: 0, max-cost: money.cost("1.00"), events: options.events)
-    harness.new(setup, settings)
-
-## The endpoint settings used by the zhex agent.
-word zhex-setup(model: String, timeout-ms: Int, thinking: String) -> endpoint.Setup
-    endpoint.Setup(
-        name: "zhex",
-        address: "https://openrouter.ai/api/v1",
-        model: model,
-        key-name: "OPENROUTER_API_KEY",
-        folder: "",
-        timeout-ms: timeout-ms,
-        thinking: thinking)
-
 word _words(command: String) -> List<String>
     basics.words(command)
-
-## The agent the owner chose for a program with variables that begin with
-## `name`, such as LEAD and LEAD_MODEL. A test names a script with LEAD_SCRIPT.
-word chosen(name: String, fallback: String = "opencode") -> executor.Executor
-    let script = basics.setting(name + "_SCRIPT", "")
-    if script != ""
-        return scripted.from-file(script)
-    agent(basics.setting(name, fallback), Choice(model: basics.setting(name + "_MODEL", ""), thinking: basics.setting(name + "_THINKING", ""))) try
-
-## The most such a program may spend, from a variable such as LEAD_MAX_COST.
-word limits(name: String, fallback: String) -> budget.Limits
-    budget.Limits(max-cost: basics.setting(name + "_MAX_COST", fallback))
-
-## What the guide says about these variables. `does` tells what the agent is
-## chosen for.
-word settings(name: String, does: String, most: String, fallback: String = "opencode") -> List<guide.Field>
-    [
-        guide.Field(name: name, default: fallback, meaning: "The agent that " + does + "; take a strong one.", writer: "owner", example: "claude", where: "environment"),
-        guide.Field(name: name + "_MODEL", default: "the agent's own", meaning: "Its model.", writer: "owner", example: "some/model", where: "environment"),
-        guide.Field(name: name + "_THINKING", default: "the agent's own", meaning: "Its thinking level.", writer: "owner", example: "high", where: "environment"),
-        guide.Field(name: name + "_MAX_COST", default: most, meaning: "Most dollars it may use; empty for an agent that reports no cost.", writer: "owner", example: "2.00", where: "environment")
-    ]
