@@ -14,5 +14,5 @@ word test-known-choice-defaults()
     check.equal(picked.thinking, "")
 
 word test-known-names()
-    check.equal(known.names(), ["antigravity", "claude", "claude-plan", "codex", "opencode", "pi"])
+    check.equal(known.names(), ["antigravity", "claude", "claude-plan", "codex", "deepseek", "opencode", "pi"])
     check.true(list.contains(known.command("claude-plan") try, "CLAUDE_CODE_EXECUTABLE=zhex-claude"))

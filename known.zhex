@@ -11,6 +11,9 @@
 # Antigravity looks for another sign-in when it is started over SSH; ours is
 # the one of the desktop in both cases. Its terms allow this use of the whole,
 # unchanged program (antigravity.google/docs/faq, read 2026-12-28).
+# deepseek is DeepSeek's own harness, dsh, with the key its owner gave to it. It
+# is a developer preview, and cannot take up an earlier conversation in the way
+# we ask for it (github.com/deepseek-ai/deepseek-harness, read 2026-12-28).
 # claude goes where Claude Code's settings send it, which can be another
 # service; claude-plan always uses the owner's Claude sign-in (tools/claude.sh).
 
@@ -24,6 +27,7 @@ const _known = {
     "codex": "env INITIAL_AGENT_MODE=workspace-write CODEX_CONFIG={\"approvals_reviewer\":\"user\"} npx -y @agentclientprotocol/codex-acp@2.18.0",
     "claude": "npx -y @agentclientprotocol/claude-agent-acp@0.119.2",
     "claude-plan": "env CLAUDE_CODE_EXECUTABLE=zhex-claude npx -y @agentclientprotocol/claude-agent-acp@0.119.2",
+    "deepseek": "dsh --profile acp",
     "pi": "npx -y pi-acp@0.0.36",
     "antigravity": "env -u SSH_CONNECTION -u SSH_CLIENT agy acp"
 }
