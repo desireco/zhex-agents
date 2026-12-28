@@ -201,20 +201,23 @@ word path() -> Result<String, Error>
     ok(file.join(dir, "usage.jsonl"))
 
 word _append(job: task.Task, track: List<Track>) -> Result<Unit, Error>
+    let t = track[0]
+    note(job.agent, job.model, if t.turn.saw-cost then money.dollars(t.turn.cost) else "", t.session.plan, t.session.resets) try
+    ok()
+
+## Write down one turn of an agent: what it cost in dollars, how full its plan
+## was afterwards and when that begins anew, each "" when the agent did not
+## tell. A program that lets agents work without a task file uses this.
+word note(agent: String, model: String, cost: String, plan: String, resets: String) -> Unit
     let path = path() try
     file.make-folder-private(file.directory-of(path), parents: true) try
-    let t = track[0]
-    let cost = if t.turn.saw-cost
-        money.dollars(t.turn.cost)
-    else
-        "not reported"
     let doc = Json.Object({
         "time": Json.Text(instant.to-string(instant.now())),
-        "agent": Json.Text(label(job.agent)),
-        "model": Json.Text(job.model),
-        "cost": Json.Text(cost),
-        "plan": Json.Text(t.session.plan),
-        "resets": Json.Text(t.session.resets)
+        "agent": Json.Text(label(agent)),
+        "model": Json.Text(model),
+        "cost": Json.Text(if cost == "" then "not reported" else cost),
+        "plan": Json.Text(if plan == "" then "not reported" else plan),
+        "resets": Json.Text(resets)
     })
     file.write(json.encode(doc) try + "\n", path, true) try
     file.set-mode(path, 0o600) catch

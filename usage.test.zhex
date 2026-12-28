@@ -1,5 +1,7 @@
 use executor
+use std/process
 use task
+use test-support
 use usage
 
 const _task = "---\nstatus: next\nagent: codex\nmax-cost: 1.00\n---\n\nDo it.\n"
@@ -23,3 +25,14 @@ word test-after-reply()
             else
                 usage.after-reply(track, executor.Reply(words: "x", session-cost: cost))
         check.equal(_cost(track), "0.450000000")
+
+# A program without a task file writes its turns down, and they are read back.
+word test-a-noted-turn-is-read()
+    let folder = file.make-temp-folder("usage-note-") try
+    defer file.delete-tree(folder) catch
+        pass
+    file.write("use usage\n\nword main()\n    usage.note(\"codex\", \"m\", \"0.25\", \"7d 46%\", \"2027-01-01T00:00:00Z\") try\n    usage.note(\"pi\", \"\", \"\", \"\", \"\") try\n    for line in usage.lines(60000) try\n        print(line.agent + \"|\" + line.model + \"|\" + line.plan + \"|\" + (if line.cost is Option.Some(cost) then int.to-string(cost) else \"-\"))\n", folder + "/noted.zhex") try
+    test-support.copy-modules(folder) try
+    let ran = process.run([test-support.zhex(), "run", folder + "/noted.zhex"], process.ProcessOptions(env: {"ZHEX_USAGE_DIR": folder + "/usage"})) try
+    check.equal(ran.exit-code, 0, ran.stderr)
+    check.equal(text.trim(ran.stdout), "codex|m|7d 46%|250000000\npi|||-")
