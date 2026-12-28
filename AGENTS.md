@@ -29,5 +29,5 @@ Tickets are issues of `desireco/zhex` with the label `agents`; the board has the
 
 1. Take only what is in Ready, or what the owner asks for. No agent moves a card to Ready; new tickets go to Inbox.
 2. Say your plan in a comment and move the card to In Progress before you begin.
-3. There are no pull requests: commit with a short message such as `feat: … (desireco/zhex#12)`, and push to `main` when everything passes and the owner agrees.
+3. There are no pull requests: commit in small, focused commits — one change of one kind in each; a ticket may be several — with short messages such as `feat: … (desireco/zhex#12)`. Read your own diff once before you push, and mend what you find. When everything passes and every box of the ticket is true, push to `main` and close it; the owner's yes of 2026-12-28 stands for every ticket, so do not ask first.
 4. Tick the boxes that are true and close the ticket after the push, never before. What is not done goes back to Ready with a comment, by the owner.
