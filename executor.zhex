@@ -30,7 +30,8 @@ type Reply = record
     session-cost: String = ""
 
 ## Something an executor reports while it works. `Text` is words as they
-## arrive. `CommandStarted` names a command it began. `CommandEnded` gives the
+## arrive, and `Thought` what the model thinks before them, from agents that
+## tell it; it is no part of the reply. `CommandStarted` names a command it began. `CommandEnded` gives the
 ## command, its status line and its output. `Usage` gives the size of the
 ## conversation in tokens, total tokens used, cost text and elapsed time.
 ## `Plan` gives the last share of each plan window as text, such as
@@ -38,6 +39,7 @@ type Reply = record
 ## window starts again, or "" when the agent does not say.
 type Event = choice
     Text(words: String)
+    Thought(words: String)
     CommandStarted(command: String)
     CommandEnded(command: String, status: String, output: String)
     Usage(context: Int, tokens: Int, cost: String, elapsed-ms: Int)

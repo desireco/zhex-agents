@@ -15,6 +15,8 @@ word _describe(event: executor.Event) -> String
     match event
         case executor.Event.Text(words)
             "text:" + words
+        case executor.Event.Thought(words)
+            "thought:" + words
         case executor.Event.CommandStarted(command)
             "start:" + command
         case executor.Event.CommandEnded(command, status, output)
@@ -167,3 +169,15 @@ word test-live-ends-commands-by-id()
     check.true(list.contains(seen, "end:run tests|completed|all passed"), "the completed command ended")
     check.true(_has-prefix(seen, "start:build"), "the second title started")
     check.true(list.contains(seen, "end:build|failed|boom"), "the failed command ended")
+
+# What an agent thinks is told while it works, and is no part of its reply.
+word test-thinking-is-told-apart()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let seen: List<String> = []
+    let command = test-support.zhex() + " run " + test-support.repo() try + "/testdata/scripted-agent.zhex"
+    let who = known.agent(command, known.Choice(timeout-ms: 10_000, events: _record(seen, _))) try
+    let talk = executor.open(who, "", root) try
+    defer executor.close(talk)
+    check.equal((executor.say(talk, "script: think", no) try).words, "thought about it")
+    check.equal(seen[0], "thought:let me see")

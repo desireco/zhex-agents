@@ -31,3 +31,17 @@ Tickets are issues of `desireco/zhex` with the label `agents`; the board has the
 2. Say your plan in a comment and move the card to In Progress before you begin.
 3. There are no pull requests: commit in small, focused commits — one change of one kind in each; a ticket may be several — with short messages such as `feat: … (desireco/zhex#12)`. Read your own diff once before you push, and mend what you find. When everything passes and every box of the ticket is true, push to `main` and close it; the owner's yes of 2026-12-28 stands for every ticket, so do not ask first.
 4. Tick the boxes that are true and close the ticket after the push, never before. What is not done goes back to Ready with a comment, by the owner.
+
+## Zhex, where agents stumble
+
+Seen in the logs, again and again. Write it right the first time:
+
+- Lists are not joined with `+`: write `list.concat([a, b])`, which takes one list of lists. `list.append(xs, x)` changes `xs`.
+- `catch` and `try` cannot stand inside `[… for …]`, in an argument of a record or in the one-line `if … then … else`. Bind the value on a line before, or use `map.get(m, key, fallback)`.
+- `and`, `or`, `then`, `word`, `type`, `record`, `choice`, `flow`, `with`, `match`, `case`, `use`, `needs`, `in`, `is` are keywords and no names.
+- The one-line form has no `elif`, and one inside another needs parentheses: `if a then b else (if c then d else e)`.
+- An empty list or map needs its type: `let rows: List<Int> = []`, also as an argument. Types take `<…>`, never `[…]`.
+- `range` stands only in `for` and in `[… for …]`. `print` and `+` take texts and whole numbers; for anything else `value.show(x)`.
+- A name is defined once in a word, also in its branches. The third argument of `check.equal` is a text.
+- A last line without a newline or a second blank line fails `zhex fmt --check`: run `zhex fmt -w <file>` before the tests.
+- Change files with your edit tool or `zhex-edit`, not with Python. Look a word up with `zhex doc std/<name>` or `grep` in llms.txt, not by trying.

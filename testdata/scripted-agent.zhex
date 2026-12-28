@@ -258,6 +258,9 @@ word on-prompt(turn: acp.Turn, params: Json) -> acp.Reply
         say(turn, "done")
     elif order == "mode"
         say(turn, _mode(turn.conn))
+    elif order == "think"
+        emit(turn, Json.Object({"sessionUpdate": Json.Text("agent_thought_chunk"), "content": acp.text-block("let me see")}))
+        say(turn, "thought about it")
     elif order == "chatter"
         for _n in range(0, 40)
             say(turn, "still going ")
