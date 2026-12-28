@@ -292,7 +292,7 @@ word on-prompt(turn: acp.Turn, params: Json) -> acp.Reply
         emit(turn, Json.Object({"sessionUpdate": Json.Text("tool_call_update"), "toolCallId": Json.Text("t1"), "status": Json.Text("completed"), "content": Json.List([content])}))
         say(turn, "done")
     elif order == "tool-named-late"
-        # As OpenCode does it, and then as Codex does.
+        # As OpenCode does it, then as Codex does, and then as Pi does.
         for update in [
             "{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"l1\",\"title\":\"shell\",\"kind\":\"execute\",\"status\":\"pending\",\"rawInput\":{\"cwd\":\"/tmp\"}}",
             "{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"l1\",\"title\":\"ls -la\",\"kind\":\"execute\",\"status\":\"in_progress\",\"rawInput\":{\"command\":\"ls -la\"}}",
@@ -301,7 +301,12 @@ word on-prompt(turn: acp.Turn, params: Json) -> acp.Reply
             "{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"l2\",\"title\":\"read\",\"kind\":\"read\",\"status\":\"pending\",\"rawInput\":{}}",
             "{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"l2\",\"status\":\"completed\",\"rawInput\":{\"path\":\"a.md\"}}",
             "{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"l3\",\"title\":\"List files\",\"kind\":\"execute\",\"status\":\"in_progress\",\"rawInput\":{\"command\":[\"bash\",\"-lc\",\"ls src\"]}}",
-            "{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"l3\",\"status\":\"completed\"}"
+            "{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"l3\",\"status\":\"completed\"}",
+            "{\"sessionUpdate\":\"tool_call\",\"toolCallId\":\"l4\",\"title\":\"bash\",\"kind\":\"execute\",\"status\":\"pending\"}",
+            "{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"l4\",\"title\":\"ls x\",\"kind\":\"execute\",\"status\":\"pending\"}",
+            "{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"l4\",\"status\":\"in_progress\",\"_meta\":{\"terminal_output\":{\"data\":\"no \"}}}",
+            "{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"l4\",\"status\":\"in_progress\",\"_meta\":{\"terminal_output\":{\"data\":\"x\"}}}",
+            "{\"sessionUpdate\":\"tool_call_update\",\"toolCallId\":\"l4\",\"status\":\"completed\",\"_meta\":{\"terminal_exit\":{\"exit_code\":2}}}"
         ]
             emit(turn, json.parse(update) catch (Json.Null))
         say(turn, "done")

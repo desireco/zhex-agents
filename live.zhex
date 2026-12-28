@@ -16,6 +16,8 @@ type _Watch = record
     events: (executor.Event) -> Unit
     titles: Map<String, String>
     begun: List<String>
+    printed: Map<String, String>
+    exits: Map<String, Int>
     decide: (executor.Event) -> String
     stopped: List<String>
     last-cost: List<String>
@@ -70,7 +72,7 @@ word _open(command: List<String>, hide-env: List<String>, timeout-ms: Int, model
 
 word _say(client: acp.Client, session: String, timeout-ms: Int, events: (executor.Event) -> Unit, stop: (executor.Event) -> String, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
     let titles: Map<String, String> = {}
-    let watch = _Watch(client, instant.now(), timeout-ms, buffer.new(), [], events, titles, [], stop, [""], [""])
+    let watch = _Watch(client, instant.now(), timeout-ms, buffer.new(), [], events, titles, [], {}, {}, stop, [""], [""])
     let on-update = _on-update(watch, _)
     let on-permission = _on-permission(watch, answer, _)
     let refuse = acp.reject-reverse(_)
@@ -510,7 +512,18 @@ word _begin-tool(watch: _Watch, id: String, title: String) -> Unit
     events(executor.Event.CommandStarted(title))
 
 word _still-written(body: Json) -> Bool
-    (json.text(body, "status") catch "") == "pending" and json.field(body, "rawInput") is Option.Some(_) and _tool-target(body) == ""
+    (json.text(body, "status") catch "") == "pending" and _tool-target(body) == ""
+
+# Pi tells what a command printed, and its exit code, beside the update and
+# not in it.
+word _on-terminal(watch: _Watch, id: String, body: Json) -> Unit
+    let more = json.object(body, "_meta") catch
+        return
+    if json.field(more, "terminal_output") is Option.Some(output)
+        let before = watch.printed[id] catch ""
+        map.put(watch.printed, id, before + (json.text(output, "data") catch ""))
+    if json.field(more, "terminal_exit") is Option.Some(end)
+        map.put(watch.exits, id, json.int(end, "exit_code") catch -1)
 
 # What a tool works on: its command, or the file it names.
 word _tool-target(body: Json) -> String
@@ -543,12 +556,18 @@ word _on-tool-update(watch: _Watch, body: Json, events: (executor.Event) -> Unit
     let begun = list.contains(watch.begun, id)
     # A name that has begun stays, so that its end is told by the same one.
     let title = if begun then known else _tool-name(body, known)
+    _on-terminal(watch, id, body)
+    if not begun and map.contains(watch.titles, id)
+        map.put(watch.titles, id, title)
     if not begun and map.contains(watch.titles, id) and (over or not _still-written(body))
         map.put(watch.titles, id, title)
         _begin-tool(watch, id, title)
     if not over
         return
-    events(executor.Event.CommandEnded(title, status, _tool-text(body)))
+    let said = _tool-text(body)
+    let printed = watch.printed[id] catch ""
+    let code = watch.exits[id] catch 0
+    events(executor.Event.CommandEnded(title, if code == 0 then status else "exit " + code, if said == "" then printed else said))
 
 word _chunk-text(update: Json) -> String
     json.text(json.object(update, "content") try, "text") try

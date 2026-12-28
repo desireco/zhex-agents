@@ -145,7 +145,8 @@ word test-live-names-what-a-tool-does()
     check.equal(tools, [
         "start:ls -la", "end:ls -la|completed|",
         "start:read a.md", "end:read a.md|completed|",
-        "start:ls src", "end:ls src|completed|"])
+        "start:ls src", "end:ls src|completed|",
+        "start:ls x", "end:ls x|exit 2|no x"])
 
 word test-live-ends-commands-by-id()
     let root = test-support.scratch() try
