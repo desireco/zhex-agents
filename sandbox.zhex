@@ -130,6 +130,7 @@ word _hidden-args(argv: List<String>, box: Box) -> Unit
     let paths: List<String> = []
     _append-home-hidden(paths)
     list.append(paths, file.join(_cwd(), ".env"))
+    list.append(paths, file.join(_cwd(), basics.folder-keys))
     for path in box.hidden
         list.append(paths, path)
     let seen: Set<String> = set.new()

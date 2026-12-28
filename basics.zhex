@@ -110,14 +110,29 @@ word keys-file(owner: String) -> String
 word _key-in(path: String, name: String) -> String
     text.trim(dotenv(file.read(path) catch "")[name] catch "")
 
-## A key by its name, or "": from the environment, the owner's file of keys,
-## or .env in the present folder. The files are read here and never loaded, so
-## that programs started from here do not get the keys. The owner's file comes
-## before the folder, where a project may keep a key of its own.
+## The keys that hold in the present folder alone, where the harness and the
+## director keep their things. git leaves the folder out; a file that somebody
+## added to the repository all the same is another person's, and is not read.
+const folder-keys = ".zhex/.env"
+
+word _folder-key(name: String) -> String
+    if not file.exists(folder-keys)
+        return ""
+    let tracked = process.run(["git", "ls-files", "--error-unmatch", "--", folder-keys], process.ProcessOptions(timeout-ms: 5000)) catch
+        return ""
+    if tracked.exit-code == 0 then "" else _key-in(folder-keys, name)
+
+## A key by its name, or "": from the environment, the keys of the present
+## folder in .zhex/.env, the owner's file of keys, or .env in the present
+## folder, where a project may keep a key of its own. The files are read here
+## and never loaded, so that programs started from here do not get the keys.
 word key(name: String) -> String
     let given = text.trim(setting(name))
     if given != ""
         return given
+    let here = _folder-key(name)
+    if here != ""
+        return here
     let kept = if home() is Option.Some(owner)
         _key-in(keys-file(owner), name)
     else

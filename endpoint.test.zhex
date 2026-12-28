@@ -506,6 +506,14 @@ word test-the-key-of-the-owner-comes-first()
     check.equal(_which-key(root) try, "project|")
     file.write("ZHEX_ORDER_KEY=owner\n", root + "/home/.zhex-agents/.env") try
     check.equal(_which-key(root) try, "owner|")
+    # The folder's own keys come first, but not those of a repository.
+    file.make-folder(root + "/project/.zhex") try
+    file.write("ZHEX_ORDER_KEY=folder\n", root + "/project/.zhex/.env") try
+    check.equal(_which-key(root) try, "folder|")
+    test-support.sh(["git", "init", "-q"], root + "/project") try
+    check.equal(_which-key(root) try, "folder|")
+    test-support.sh(["git", "add", "-f", ".zhex/.env"], root + "/project") try
+    check.equal(_which-key(root) try, "owner|")
     check.equal(_which-key(root, "given") try, "given|")
 
 # What can be spent is the smaller of the account and the limit of the key.

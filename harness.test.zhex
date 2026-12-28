@@ -839,7 +839,10 @@ word test-default-hidden-files-and-key-in-a-child()
     let owner-secret = "owner-secret-455"
     file.make-folder(root + "/.zhex-agents") try
     file.write("ZHEX_PROBE_KEY=" + owner-secret + "\n", root + "/.zhex-agents/.env") try
-    let command = "cat " + root + "/.env; echo SEP; cat $HOME/.zhex-agents/.env; cp $HOME/.zhex-agents/.env copy; cat copy; echo SEP; cat \"$HOME/.ssh/id_rsa\"; echo SEP; printenv ZHEX_PROBE_KEY"
+    let folder-secret = "folder-secret-579"
+    file.make-folder(root + "/.zhex") try
+    file.write("ZHEX_PROBE_KEY=" + folder-secret + "\n", root + "/.zhex/.env") try
+    let command = "cat " + root + "/.env; echo SEP; cat " + root + "/.zhex/.env; cat $HOME/.zhex-agents/.env; cp $HOME/.zhex-agents/.env copy; cat copy; echo SEP; cat \"$HOME/.ssh/id_rsa\"; echo SEP; printenv ZHEX_PROBE_KEY"
     let turns: List<Json> = [_turn("", [_bash("call_1", command) try]), _turn("ok", [])]
     let script = write-script(root, "probe", turns) try
     let srv = test-support.start(root, "probe", "script", script) try
@@ -853,6 +856,7 @@ word test-default-hidden-files-and-key-in-a-child()
     let shown = transcript-content(session) try
     check.false(text.index-of(shown, dotenv-secret) >= 0, "the .env in the start folder was hidden")
     check.false(text.index-of(shown, owner-secret) >= 0, "the owner's keys were hidden")
+    check.false(text.index-of(shown, folder-secret) >= 0, "the folder's keys were hidden")
     check.false(text.index-of(shown, ssh-secret) >= 0, "the .ssh folder was hidden")
     check.false(text.index-of(shown, env-secret) >= 0, "the key was not in the command's environment")
     check.true(text.index-of(shown, "Permission denied") >= 0, shown)
