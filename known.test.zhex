@@ -14,7 +14,7 @@ word test-known-choice-defaults()
 
 ## The repository zhex endpoint has one setup shared by the worker and runner.
 word test-zhex-endpoint-setup()
-    check.equal(known.names(), ["claude", "claude-plan", "codex", "opencode", "pi"])
+    check.equal(known.names(), ["antigravity", "claude", "claude-plan", "codex", "opencode", "pi"])
     check.true(list.contains(known.command("claude-plan") try, "CLAUDE_CODE_EXECUTABLE=zhex-claude"))
     let setup = known.zhex-setup("test-model", 1234, "high")
     check.equal(setup.name, "zhex")

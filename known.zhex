@@ -8,6 +8,9 @@
 # Claude Code decides about permissions itself in its "auto" mode, so it is
 # started in the mode that edits in its folder and asks for the rest.
 # /tmp/opencode is OpenCode's own scratch folder, where it tries things out.
+# Antigravity looks for another sign-in when it is started over SSH; ours is
+# the one of the desktop in both cases. Its terms allow this use of the whole,
+# unchanged program (antigravity.google/docs/faq, read 2026-12-28).
 # claude goes where Claude Code's settings send it, which can be another
 # service; claude-plan always uses the owner's Claude sign-in (tools/claude.sh).
 
@@ -27,13 +30,16 @@ const _known = {
     "codex": "env INITIAL_AGENT_MODE=workspace-write CODEX_CONFIG={\"approvals_reviewer\":\"user\"} npx -y @agentclientprotocol/codex-acp@2.18.0",
     "claude": "npx -y @agentclientprotocol/claude-agent-acp@0.119.2",
     "claude-plan": "env CLAUDE_CODE_EXECUTABLE=zhex-claude npx -y @agentclientprotocol/claude-agent-acp@0.119.2",
-    "pi": "npx -y pi-acp@0.0.36"
+    "pi": "npx -y pi-acp@0.0.36",
+    "antigravity": "env -u SSH_CONNECTION -u SSH_CLIENT agy acp"
 }
 
 # The permission mode a known agent is put in; empty leaves its own.
 word _mode(agent: String) -> String
     if agent == "claude" or agent == "claude-plan"
         "acceptEdits"
+    elif agent == "antigravity"
+        "accept-edits"
     else
         ""
 
