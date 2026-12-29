@@ -32,12 +32,22 @@ const _known = {
     "antigravity": "env -u SSH_CONNECTION -u SSH_CLIENT agy acp"
 }
 
+const _known-full = {
+    "opencode": "env OPENCODE_CONFIG_CONTENT={\"permission\":{\"*\":\"allow\",\"external_directory\":{\"*\":\"allow\"}}} opencode acp",
+    "codex": "env INITIAL_AGENT_MODE=agent-full-access npx -y @agentclientprotocol/codex-acp@2.18.0",
+    "claude": "npx -y @agentclientprotocol/claude-agent-acp@0.119.2",
+    "claude-plan": "env CLAUDE_CODE_EXECUTABLE=zhex-claude npx -y @agentclientprotocol/claude-agent-acp@0.119.2",
+    "deepseek": "dsh --profile acp",
+    "pi": "npx -y pi-acp@0.0.36",
+    "antigravity": "env -u SSH_CONNECTION -u SSH_CLIENT agy acp --dangerously-skip-permissions"
+}
+
 # The permission mode a known agent is put in; empty leaves its own.
-word _mode(agent: String) -> String
+word _mode(agent: String, full-access: Bool = false) -> String
     if agent == "claude" or agent == "claude-plan"
-        "acceptEdits"
+        if full-access then "bypassPermissions" else "acceptEdits"
     elif agent == "antigravity"
-        "accept-edits"
+        if full-access then "" else "accept-edits"
     else
         ""
 
@@ -51,13 +61,14 @@ word names() -> List<String>
 ## npx -y pi-acp@0.0.36
 ## > command("my-agent --acp") try |> text.join(" ")
 ## my-agent --acp
-word command(agent: String) -> List<String>
+word command(agent: String, full-access: Bool = false) -> List<String>
     let words = _words(agent)
     if list.length(words) == 0
         return err(error.new("task-invalid", "agent names no agent and no command"))
     if list.length(words) > 1 or text.index-of(agent, "/") >= 0
         return words
-    match _known[words[0]]
+    let table = if full-access then _known-full else _known
+    match table[words[0]]
         case Option.Some(whole)
             _words(whole)
         case Option.None
@@ -83,6 +94,7 @@ type Choice = record
     thinking: String = ""
     events: (executor.Event) -> Unit = executor.ignore
     stop: (executor.Event) -> String = _never-stop
+    full-access: Bool = false
 
 ## An executor for a known agent, or for the whole command that starts one.
 ## Without a choice it uses the agent's own model and thinking level. It is
@@ -90,7 +102,7 @@ type Choice = record
 ## Our own agent is not one of these: see `own.zhex`.
 word agent(name: String, options: Choice = Choice()) -> executor.Executor
     let hidden = ask-keys.hidden-from(name, basics.app(basics.setting("HOME", ""), "sources"))
-    live.new(name, command(name) try, options.timeout-ms, options.model, options.thinking, options.events, _mode(name), options.stop, hidden)
+    live.new(name, command(name, options.full-access) try, options.timeout-ms, options.model, options.thinking, options.events, _mode(name, options.full-access), options.stop, hidden)
 
 word _words(command: String) -> List<String>
     basics.words(command)
