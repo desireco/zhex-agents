@@ -16,7 +16,7 @@ word _run(argv: List<String>, folder: String = ".", vars: Map<String, String> = 
     process.run(argv, process.ProcessOptions(workdir: folder, env: vars, timeout-ms: 20000)) try
 
 word _cli(file: String, args: List<String>, vars: Map<String, String>) -> process.ProcessResult
-    _run(list.append-all([test-support.zhex(), "run", file], args), ".", vars) try
+    _run(list.append-all([test-support.zhex(), "run", "src/" + file], args), ".", vars) try
 
 word _count(folder: String) -> Int
     let names: List<String> = file.list(folder) catch []

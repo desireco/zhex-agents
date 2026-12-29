@@ -10,8 +10,8 @@ Programs that run coding agents, written in [Zhex](https://github.com/desireco/z
 
 ## How to work
 
-- Tests first, in the `*.test.zhex` file beside the module, with the scripted agent and the small servers in `testdata/`. No test needs an account, a key or the network, starts a real agent, or reaches GitHub.
-- `zhex test <file>.test.zhex` runs one file, with `-k <words>` for some of its tests. `./test.sh` runs everything in about three minutes: give it that time. It has to end with exit status 0; the number of tests that passed alone says nothing.
+- Tests first, in `src/*.test.zhex` beside the module, with the scripted agent and the small servers in `testdata/`. No test needs an account, a key or the network, starts a real agent, or reaches GitHub.
+- `zhex test src/<file>.test.zhex` runs one file, with `-k <words>` for some of its tests. `./test.sh` runs everything in about three minutes: give it that time. It has to end with exit status 0; the number of tests that passed alone says nothing.
 - Keep it small and in the style that is there: small words, plain names, a `##` comment that says what a public word is for. Look for one rule instead of many cases. Do what the ticket says and nothing beside it.
 - A new module gets its line in `docs/developing.md`, in the layer it belongs to; it uses none of a later layer.
 - State is written whole, through `basics.write` or `task.replace-file`. A program that is killed goes on at the next run and repeats nothing that is done, and a test shows it.

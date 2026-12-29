@@ -18,7 +18,7 @@ word _setup(root: String, answers: List<String>) -> Unit
 word _look(root: String, args: List<String>) -> process.ProcessResult
     let vars = {"HOME": root + "/home", "LOOK_SCRIPT": root + "/script", "LOOK_MAX_COST": ""}
     file.make-folder(root + "/home", parents: true) try
-    process.run(list.append-all([test-support.zhex(), "run", test-support.repo() try + "/look.zhex", "--"], args), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 60_000)) try
+    process.run(list.append-all([test-support.zhex(), "run", test-support.repo() try + "/src/look.zhex", "--"], args), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 60_000)) try
 
 ## Two questions and three findings, each read again: one is so, one is worse,
 ## one is not so. The worst comes first and the project is as it was.

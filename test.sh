@@ -22,7 +22,7 @@ half=$(($(nproc) / 2))
 
 # A file with many tests would hold up all others at the end, so each of its
 # tests is a run of its own. A name that begins another one runs that as well.
-for file in ./*.test.zhex; do
+for file in ./src/*.test.zhex; do
     names=$(sed -n 's/^word \(test-[a-z0-9-]*\)(.*/\1/p' "$file")
     if [ "$(echo "$names" | wc -l)" -gt 30 ]; then
         for name in $names; do echo "$file $name"; done
@@ -31,7 +31,7 @@ for file in ./*.test.zhex; do
     fi
 done > "$logs/runs"
 xargs -P "${JOBS:-$half}" -L 1 sh -c '
-    log="$0/$1.$2.log"
+    log="$0/$(basename "$1").$2.log"
     if "$ZHEX" test "$1" ${2:+-k "$2"} > "$log" 2>&1; then
         echo "ok    $1${2:+ $2}: $(tail -n 1 "$log")"
     else
@@ -42,7 +42,7 @@ xargs -P "${JOBS:-$half}" -L 1 sh -c '
 
 (cd tools && "$ZHEX" test edit.test.zhex && "$ZHEX" test parts.test.zhex) > "$logs/tools.log" 2>&1 || { cat "$logs/tools.log"; failed=1; }
 
-for module in ./*.zhex tools/*.zhex; do
+for module in ./src/*.zhex tools/*.zhex; do
     case $module in *.test.zhex) continue ;; esac
     grep -q '^ *## >' "$module" || continue
     "$ZHEX" doctests "$module" || { echo "FAIL  the examples in $module"; failed=1; }
@@ -74,7 +74,7 @@ for page in docs/*.md; do
         failed=1
     fi
 done
-help=$("$ZHEX" run ticket.zhex help 2>/dev/null) || { echo "FAIL  ticket help"; failed=1; }
+help=$("$ZHEX" run src/ticket.zhex help 2>/dev/null) || { echo "FAIL  ticket help"; failed=1; }
 commands=$(grep '^|' README.md | grep -o '`ticket[^`]*`' | tr -d '`')
 if [ -z "$commands" ]; then
     echo "README.md has no ticket command table"
@@ -90,5 +90,5 @@ for command in $commands; do
     fi
 done
 
-echo "$(cat "$logs"/*.log | grep '^PASS' | sort -u | wc -l) tests passed in $(ls ./*.test.zhex | wc -l) files"
+echo "$(cat "$logs"/*.log | grep '^PASS' | sort -u | wc -l) tests passed in $(ls ./src/*.test.zhex | wc -l) files"
 exit $failed

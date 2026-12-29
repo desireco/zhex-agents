@@ -57,7 +57,7 @@ word _env(root: String) -> Map<String, String>
     {"HOME": root + "/home", "PROJECT": root + "/project.md", "ZHEX_GH": root + "/fake"}
 
 word _command(root: String) -> List<String>
-    [_zhex(), "run", _sh(["pwd"]) try + "/ticket.zhex", "-home", root + "/home"]
+    [_zhex(), "run", _sh(["pwd"]) try + "/src/ticket.zhex", "-home", root + "/home"]
 
 ## The test's own environment, with a git that takes its time over add first
 ## in the PATH.
@@ -284,7 +284,7 @@ word test-standalone()
     let head = _sh(["git", "rev-parse", "HEAD"], repo) try
     let worker = "env TICKET_SCRIPT=" + root + "/review " + _zhex() + " run " + _sh(["pwd"]) try + "/testdata/scripted-agent.zhex"
     for args in [["tell", repo + " HEAD"], ["run"]]
-        let ran = process.run(list.append-all([_zhex(), "run", "reviewer.zhex", "-home", root + "/home"], args), process.ProcessOptions(env: {"REVIEWER": worker})) try
+        let ran = process.run(list.append-all([_zhex(), "run", "src/reviewer.zhex", "-home", root + "/home"], args), process.ProcessOptions(env: {"REVIEWER": worker})) try
         check.equal(ran.exit-code, 0, ran.stderr)
     let sent = file.read(root + "/review.0") try
     for part in ["+mine", "+untracked", "truncated"]
@@ -305,7 +305,7 @@ word test-builders-three()
     file.write(text.replace(file.read(path) try, "\nrounds:", "\nbuilders: 3\nrounds:"), path) try
     for item in ["21", "22", "23"]
         _call(root, ["tell", item]) try
-    let vars = map.put(_env(root), "TICKET_PROGRAM", _zhex() + " run " + _sh(["pwd"]) try + "/ticket.zhex")
+    let vars = map.put(_env(root), "TICKET_PROGRAM", _zhex() + " run " + _sh(["pwd"]) try + "/src/ticket.zhex")
     let ran = process.run(list.append(_command(root) try, "run"), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 30000)) try
     check.equal(ran.exit-code, 0, ran.stderr)
     check.true(text.contains(ran.stdout, ": begins"), ran.stdout)
@@ -320,7 +320,7 @@ word test-builders-refill()
     file.write(text.replace(file.read(path) try, "\nrounds:", "\nbuilders: 2\nrounds:"), path) try
     for item in ["21", "22", "23"]
         _call(root, ["tell", item]) try
-    let vars = map.put(_env(root), "TICKET_PROGRAM", _zhex() + " run " + _sh(["pwd"]) try + "/ticket.zhex")
+    let vars = map.put(_env(root), "TICKET_PROGRAM", _zhex() + " run " + _sh(["pwd"]) try + "/src/ticket.zhex")
     let ran = process.run(list.append(_command(root) try, "run"), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 30000)) try
     check.equal(ran.exit-code, 0, ran.stderr)
     check.equal([item.status for item in _items(root) try], ["done", "done", "done"])
@@ -333,7 +333,7 @@ word test-builders-one-fails()
     let path = root + "/project.md"
     file.write(text.replace(file.read(path) try, "\nrounds:", "\nbuilders: 3\nrounds:"), path) try
     let wrapper = root + "/worker"
-    file.write("#!/bin/sh\nif test \"$3\" = 1; then exit 1; fi\nexec " + _zhex() + " run " + _sh(["pwd"]) try + "/ticket.zhex \"$@\"\n", wrapper) try
+    file.write("#!/bin/sh\nif test \"$3\" = 1; then exit 1; fi\nexec " + _zhex() + " run " + _sh(["pwd"]) try + "/src/ticket.zhex \"$@\"\n", wrapper) try
     file.set-mode(wrapper, 0o700) try
     for item in ["21", "22", "23"]
         _call(root, ["tell", item]) try
@@ -350,7 +350,7 @@ word test-builders-told-meanwhile()
     let path = root + "/project.md"
     file.write(text.replace(file.read(path) try, "\nrounds:", "\nbuilders: 2\nrounds:"), path) try
     let wrapper = root + "/worker"
-    let ticket-program = _zhex() + " run " + _sh(["pwd"]) try + "/ticket.zhex"
+    let ticket-program = _zhex() + " run " + _sh(["pwd"]) try + "/src/ticket.zhex"
     file.write("#!/bin/sh\necho started > " + root + "/started-$3\nif test \"$3\" = 1 || test \"$3\" = 2; then while test ! -f " + root + "/release-$3; do sleep .02; done; fi\nexec " + ticket-program + " \"$@\"\n", wrapper) try
     file.set-mode(wrapper, 0o700) try
     for item in ["21", "22"]
@@ -374,7 +374,7 @@ word _setup-crew(root: String, builders: Int, hold: String = "") -> Map<String, 
     let path = root + "/project.md"
     file.write(text.replace(file.read(path) try, "\nrounds:", "\nbuilders: " + builders + "\nrounds:"), path) try
     let wrapper = root + "/worker"
-    let program = _zhex() + " run " + _sh(["pwd"]) try + "/ticket.zhex"
+    let program = _zhex() + " run " + _sh(["pwd"]) try + "/src/ticket.zhex"
     file.write("#!/bin/sh\necho $$ > " + root + "/started-$3\ncase \"" + hold + "\" in *$3*) while test ! -f " + root + "/go-$3; do sleep .02; done;; esac\nexec " + program + " \"$@\"\n", wrapper) try
     file.set-mode(wrapper, 0o700) try
     map.put(_env(root), "TICKET_PROGRAM", wrapper)
@@ -457,7 +457,7 @@ word test-builders-two()
     file.write(text.replace(file.read(path) try, "\nrounds:", "\nbuilders: 2\nrounds:"), path) try
     for item in ["21", "22"]
         _call(root, ["tell", item]) try
-    let vars = map.put(_env(root), "TICKET_PROGRAM", _zhex() + " run " + _sh(["pwd"]) try + "/ticket.zhex")
+    let vars = map.put(_env(root), "TICKET_PROGRAM", _zhex() + " run " + _sh(["pwd"]) try + "/src/ticket.zhex")
     let ran = process.run(list.append(_command(root) try, "run"), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 12000)) try
     check.equal(ran.exit-code, 0, ran.stderr)
     check.equal([item.status for item in _items(root) try], ["done", "done"])
@@ -1716,7 +1716,7 @@ word _named-env(root: String) -> Map<String, String>
     {"HOME": root + "/home", "PROJECT": "", "ZHEX_GH": root + "/fake"}
 
 word _named-command() -> List<String>
-    [_zhex(), "run", _sh(["pwd"]) try + "/ticket.zhex"]
+    [_zhex(), "run", _sh(["pwd"]) try + "/src/ticket.zhex"]
 
 word _ncall(root: String, args: List<String>) -> String
     let ran = process.run(list.append-all(_named-command() try, args), process.ProcessOptions(workdir: root, env: _named-env(root), timeout-ms: 12000)) try

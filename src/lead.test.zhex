@@ -31,11 +31,11 @@ word _setup(root: String, builds: String, decisions: List<String>) -> Unit
     _ticket(root, ["add", "app", root + "/app.md"]) try
 
 word _vars(root: String) -> Map<String, String>
-    {"HOME": root + "/home", "LEAD_SCRIPT": root + "/decisions", "LEAD_MAX_COST": "", "LEAD_TICKET": test-support.zhex() + " run " + test-support.repo() try + "/ticket.zhex --"}
+    {"HOME": root + "/home", "LEAD_SCRIPT": root + "/decisions", "LEAD_MAX_COST": "", "LEAD_TICKET": test-support.zhex() + " run " + test-support.repo() try + "/src/ticket.zhex --"}
 
 word _program(root: String, name: String, args: List<String>) -> process.ProcessResult
     file.make-folder(root + "/home", parents: true) try
-    process.run(list.append-all([test-support.zhex(), "run", test-support.repo() try + "/" + name + ".zhex", "--"], args), process.ProcessOptions(workdir: root, env: _vars(root) try, timeout-ms: 60_000)) try
+    process.run(list.append-all([test-support.zhex(), "run", test-support.repo() try + "/src/" + name + ".zhex", "--"], args), process.ProcessOptions(workdir: root, env: _vars(root) try, timeout-ms: 60_000)) try
 
 word _ticket(root: String, args: List<String>) -> String
     let ran = _program(root, "ticket", args) try
@@ -48,7 +48,7 @@ word _lead(root: String, args: List<String>) -> String
     ran.stdout
 
 word _lead-env(root: String, args: List<String>, vars: Map<String, String>) -> String
-    let ran = process.run(list.append-all([test-support.zhex(), "run", test-support.repo() try + "/lead.zhex"], args), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 60_000)) try
+    let ran = process.run(list.append-all([test-support.zhex(), "run", test-support.repo() try + "/src/lead.zhex"], args), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 60_000)) try
     check.equal(ran.exit-code, 0, ran.stderr)
     ran.stdout
 
@@ -206,7 +206,7 @@ word test-hands-on()
     defer test-support.clean(root)
     _setup(root, "build", [_plan("# A\nneeds: none\n\nx\n") try, _ready("none") try]) try
     file.write("---\nproject: app\nbuilder: opencode\nmost: 10.00 dollars\n---\n\nA goal.\n", root + "/goal.md") try
-    let real = test-support.zhex() + " run " + test-support.repo() try + "/ticket.zhex --"
+    let real = test-support.zhex() + " run " + test-support.repo() try + "/src/ticket.zhex --"
     file.write("#!/bin/sh\nif [ \"$1\" = run ]; then printf '%s\\n' \"$@\" >> " + root + "/ticket.args; exit 0; fi\nexec " + real + " \"$@\"\n", root + "/ticket") try
     file.set-mode(root + "/ticket", 0o700) try
     let vars = map.put(_vars(root) try, "LEAD_TICKET", root + "/ticket")
@@ -293,7 +293,7 @@ word test-killed()
     let back = _json({"decision": "send-back", "why": "a gap", "words": "once more", "learned": "none"}) try
     _setup(root, "build\nfix", [_plan("# A\nneeds: none\n\nx\n") try, back, _ready("none") try]) try
     # A ticket that kills its caller once after each kind of command.
-    let real = test-support.zhex() + " run " + test-support.repo() try + "/ticket.zhex --"
+    let real = test-support.zhex() + " run " + test-support.repo() try + "/src/ticket.zhex --"
     file.write("#!/bin/sh\n" + real + " \"$@\"\ncode=$?\nif [ \"$1\" != status ] && [ ! -f " + root + "/killed-$1 ]; then\n    touch " + root + "/killed-$1\n    kill -9 $PPID\nfi\nexit $code\n", root + "/ticket") try
     file.set-mode(root + "/ticket", 0o700) try
     let vars = map.put(_vars(root) try, "LEAD_TICKET", root + "/ticket")
@@ -301,7 +301,7 @@ word test-killed()
     _lead(root, ["run"]) try
     _lead(root, ["answer", "1", "yes"]) try
     for _i in range(0, 6)
-        process.run([test-support.zhex(), "run", test-support.repo() try + "/lead.zhex", "run"], process.ProcessOptions(workdir: root, env: vars, timeout-ms: 60_000)) try
+        process.run([test-support.zhex(), "run", test-support.repo() try + "/src/lead.zhex", "run"], process.ProcessOptions(workdir: root, env: vars, timeout-ms: 60_000)) try
     for one in ["tell", "run", "show", "change"]
         check.true(file.exists(root + "/killed-" + one), one)
     check.true(text.contains(_lead(root, ["status"]) try, "step 1 is ready"), _lead(root, ["status"]) try)

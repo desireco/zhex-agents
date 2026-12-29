@@ -93,7 +93,7 @@ word test-one-conversation-per-run()
     let root = scratch-loop() try
     defer test-support.clean(root)
     let path = given(root, "a, b, done") try
-    let ran = process.run([test-support.zhex(), "run", "runner.zhex", path], process.ProcessOptions()) try
+    let ran = process.run([test-support.zhex(), "run", "src/runner.zhex", path], process.ProcessOptions()) try
     check.equal(ran.exit-code, 0)
     check.equal(test-support.field(path, "status") try, "review")
     check.equal(test-support.field(path, "attempts") try, "3")
@@ -143,7 +143,7 @@ word test-the-count-goes-on-after-a-kill()
     let root = scratch-loop() try
     defer test-support.clean(root)
     let path = given-still(root, "idle, silent, idle, idle, idle, idle, done") try
-    let killed = process.run([test-support.zhex(), "run", "runner.zhex", path], process.ProcessOptions(timeout-ms: 2500)) try
+    let killed = process.run([test-support.zhex(), "run", "src/runner.zhex", path], process.ProcessOptions(timeout-ms: 2500)) try
     check.true(killed.timed-out)
     check.equal(test-support.field(path, "quiet") try, "1")
     check.equal((loop.run(path) try).reason, "stuck: three turns without a change")
@@ -199,7 +199,7 @@ word test-model-and-thinking-reach-a-served-agent()
     let root = scratch-loop() try
     defer test-support.clean(root)
     let path = given(root, "done", "model: glm-latest\nthinking: high\n") try
-    let ran = process.run([test-support.zhex(), "run", "runner.zhex", path], process.ProcessOptions()) try
+    let ran = process.run([test-support.zhex(), "run", "src/runner.zhex", path], process.ProcessOptions()) try
     check.equal(ran.exit-code, 0, ran.stderr)
     check.equal(test-support.field(path, "status") try, "review")
     check.true(text.index-of(ran.stderr, "nexus-fireworks/accounts/fireworks/routers/glm-latest") >= 0, ran.stderr)
@@ -260,7 +260,7 @@ word test-killed-run-is-continued()
     let root = scratch-loop() try
     defer test-support.clean(root)
     let path = given(root, "a, silent, done") try
-    let killed = process.run([test-support.zhex(), "run", "runner.zhex", path], process.ProcessOptions(timeout-ms: 3000)) try
+    let killed = process.run([test-support.zhex(), "run", "src/runner.zhex", path], process.ProcessOptions(timeout-ms: 3000)) try
     check.true(killed.timed-out)
     check.equal(test-support.field(path, "status") try, "building")
     check.equal(test-support.field(path, "attempts") try, "1")
@@ -274,7 +274,7 @@ word test-killed-during-checks()
     defer test-support.clean(root)
     file.write("test -f " + root + "/once && exit 0\ntouch " + root + "/once\nsleep 30\n", root + "/check") try
     let path = given(root, "done, blocked", "", "next", "\n## Done when\n\n- sh " + root + "/check\n") try
-    let killed = process.run([test-support.zhex(), "run", "runner.zhex", path], process.ProcessOptions(timeout-ms: 2500)) try
+    let killed = process.run([test-support.zhex(), "run", "src/runner.zhex", path], process.ProcessOptions(timeout-ms: 2500)) try
     check.true(killed.timed-out)
     check.equal(test-support.field(path, "status") try, "building")
     check.equal((loop.run(path) try).status, "review")
@@ -463,7 +463,7 @@ word test-confined-check-needs-bwrap-before-claim()
     let linked = process.run(["ln", "-s", "/bin/bash", root + "/bin/bash"], process.ProcessOptions()) try
     check.equal(linked.exit-code, 0, linked.stderr)
     let env-map: Map<String, String> = {"PATH": root + "/bin", "HOME": root}
-    let runner = test-support.sh(["pwd"], ".") try + "/runner.zhex"
+    let runner = test-support.sh(["pwd"], ".") try + "/src/runner.zhex"
     let ran = process.run([test-support.zhex(), "run", runner, path], process.ProcessOptions(workdir: root, env: env-map)) try
     check.equal(ran.exit-code, 1, ran.stderr)
     check.true(text.index-of(ran.stderr, "not-confined") >= 0, ran.stderr)
@@ -543,7 +543,7 @@ word test-a-limit-stops-the-turn()
     let root = scratch-loop() try
     defer test-support.clean(root)
     let path = given(root, "linger", "max-cost: 0.50\n") try
-    let ran = process.run([test-support.zhex(), "run", "runner.zhex", path], process.ProcessOptions(timeout-ms: 30_000)) try
+    let ran = process.run([test-support.zhex(), "run", "src/runner.zhex", path], process.ProcessOptions(timeout-ms: 30_000)) try
     check.equal(ran.exit-code, 1, ran.stderr)
     check.false(ran.timed-out, "the run ended on its own")
     check.false(file.exists(root + "/work/lingered"), "the cancelled turn did not write its file")
@@ -603,7 +603,7 @@ word test-codex-plan-under-the-limit()
     defer test-support.clean(root)
     let path = given-quota(root, "done|5h=0;7d=31", "max-plan: 80\n") try
     let usage-dir = root + "/own-usage"
-    let ran = process.run([test-support.zhex(), "run", "runner.zhex", path], process.ProcessOptions(env: {"ZHEX_USAGE_DIR": usage-dir})) try
+    let ran = process.run([test-support.zhex(), "run", "src/runner.zhex", path], process.ProcessOptions(env: {"ZHEX_USAGE_DIR": usage-dir})) try
     check.equal(ran.exit-code, 0, ran.stderr)
     check.equal(test-support.field(path, "status") try, "review")
     check.equal(test-support.field(path, "plan") try, "5h 0%, 7d 31%")
@@ -679,7 +679,7 @@ word test-goes-on-with-the-next()
     file.write("---\nagent: env QUOTA_SCRIPT=" + root + "/orders " + zhex + " run " + repo + "/testdata/quota-agent.zhex\nlimit-week: 80\n---\n", sources + "/luna.md") try
     file.write("---\nagent: env TICKET_SCRIPT=" + root + "/nexus " + zhex + " run " + repo + "/testdata/scripted-agent.zhex\n---\n", sources + "/nexus.md") try
     let path = given(root, "done", "sources: luna, nexus\n") try
-    let ran = process.run([zhex, "run", "runner.zhex", path], process.ProcessOptions(env: {"HOME": home, "ZHEX_USAGE_DIR": root + "/usage", "TICKET_CHECKS_LOCK": root + "/checks.lock"}, timeout-ms: 30_000)) try
+    let ran = process.run([zhex, "run", "src/runner.zhex", path], process.ProcessOptions(env: {"HOME": home, "ZHEX_USAGE_DIR": root + "/usage", "TICKET_CHECKS_LOCK": root + "/checks.lock"}, timeout-ms: 30_000)) try
     check.equal(ran.exit-code, 0, ran.stderr)
     check.equal(test-support.field(path, "source") try, "nexus")
     check.equal(test-support.field(path, "worked") try, "luna, nexus")
@@ -698,7 +698,7 @@ word test-dollars-close-a-source()
     let program = " " + test-support.zhex() + " run " + test-support.repo() try + "/testdata/scripted-agent.zhex\n"
     file.write("---\nagent:" + program + "limit-day: 1.00 dollars\n---\n", folder + "/nexus.md") try
     let path = given(root, "cost 0.60;say=continue, cost 1.20;say=continue, cost 1.80;say=continue", "sources: nexus\nstep-limit: 5\n") try
-    let ran = process.run([test-support.zhex(), "run", "runner.zhex", path], process.ProcessOptions(env: {"HOME": root + "/home", "ZHEX_USAGE_DIR": root + "/usage"}, timeout-ms: 30_000)) try
+    let ran = process.run([test-support.zhex(), "run", "src/runner.zhex", path], process.ProcessOptions(env: {"HOME": root + "/home", "ZHEX_USAGE_DIR": root + "/usage"}, timeout-ms: 30_000)) try
     check.true(text.contains(ran.stderr, "no source has room: nexus is closed until"), ran.stderr)
     check.equal(test-support.field(path, "attempts") try, "2")
     check.equal(test-support.field(path, "status") try, "building")
@@ -719,7 +719,7 @@ word test-empty-in-the-middle()
     file.write("---\nagent: env QUOTA_SCRIPT=" + root + "/orders " + zhex + " run " + repo + "/testdata/quota-agent.zhex\n---\n", sources + "/luna.md") try
     file.write("---\nagent: env TICKET_SCRIPT=" + root + "/nexus " + zhex + " run " + repo + "/testdata/scripted-agent.zhex\n---\n", sources + "/nexus.md") try
     let path = given(root, "done", "sources: luna, nexus\n") try
-    let ran = process.run([zhex, "run", "runner.zhex", path], process.ProcessOptions(env: {"HOME": home, "ZHEX_USAGE_DIR": root + "/usage", "TICKET_CHECKS_LOCK": root + "/checks.lock"}, timeout-ms: 30_000)) try
+    let ran = process.run([zhex, "run", "src/runner.zhex", path], process.ProcessOptions(env: {"HOME": home, "ZHEX_USAGE_DIR": root + "/usage", "TICKET_CHECKS_LOCK": root + "/checks.lock"}, timeout-ms: 30_000)) try
     check.equal(ran.exit-code, 0, ran.stderr)
     check.equal(test-support.field(path, "source") try, "nexus")
     check.equal(test-support.field(path, "worked") try, "luna, nexus")
@@ -740,7 +740,7 @@ word test-other-errors-stop()
     file.write("---\nagent: env QUOTA_SCRIPT=" + root + "/orders " + zhex + " run " + repo + "/testdata/quota-agent.zhex\n---\n", sources + "/luna.md") try
     file.write("---\nagent: env TICKET_SCRIPT=" + root + "/nexus " + zhex + " run " + repo + "/testdata/scripted-agent.zhex\n---\n", sources + "/nexus.md") try
     let path = given(root, "done", "sources: luna, nexus\n") try
-    let ran = process.run([zhex, "run", "runner.zhex", path], process.ProcessOptions(env: {"HOME": home, "ZHEX_USAGE_DIR": root + "/usage", "TICKET_CHECKS_LOCK": root + "/checks.lock"}, timeout-ms: 30_000)) try
+    let ran = process.run([zhex, "run", "src/runner.zhex", path], process.ProcessOptions(env: {"HOME": home, "ZHEX_USAGE_DIR": root + "/usage", "TICKET_CHECKS_LOCK": root + "/checks.lock"}, timeout-ms: 30_000)) try
     check.not-equal(ran.exit-code, 0)
     check.equal(test-support.field(path, "source") try, "luna")
     check.equal(test-support.field(path, "worked") try, "luna")
@@ -764,7 +764,7 @@ word test-no-room-keeps-the-task()
     file.write("---\nagent: env " + zhex + " run " + repo + "/testdata/scripted-agent.zhex\n---\n", sources + "/nexus.md") try
     let path = given(root, "done", "sources: luna, nexus\n") try
     let before = file.read(path) try
-    let ran = process.run([zhex, "run", "runner.zhex", path], process.ProcessOptions(env: {"HOME": home, "ZHEX_USAGE_DIR": root + "/usage", "TICKET_CHECKS_LOCK": root + "/checks.lock"}, timeout-ms: 30_000)) try
+    let ran = process.run([zhex, "run", "src/runner.zhex", path], process.ProcessOptions(env: {"HOME": home, "ZHEX_USAGE_DIR": root + "/usage", "TICKET_CHECKS_LOCK": root + "/checks.lock"}, timeout-ms: 30_000)) try
     check.not-equal(ran.exit-code, 0)
     check.equal(file.read(path) try, before)
 word test-codex-quota-never-answers()
@@ -776,7 +776,7 @@ word test-codex-quota-never-answers()
     check.equal(test-support.field(path, "plan") try, "not reported")
 
 word run-with-usage(path: String, folder: String) -> process.ProcessResult
-    process.run([test-support.zhex(), "run", "runner.zhex", path], process.ProcessOptions(env: {"ZHEX_USAGE_DIR": folder})) try
+    process.run([test-support.zhex(), "run", "src/runner.zhex", path], process.ProcessOptions(env: {"ZHEX_USAGE_DIR": folder})) try
 
 word test-usage-record-and-report()
     let root = scratch-loop() try
@@ -806,7 +806,7 @@ word test-usage-record-and-report()
         "plan": Json.Text("not reported")
     })) try
     file.write(old + "\n", usage-path, true) try
-    let ran = process.run([test-support.zhex(), "run", "runner.zhex", "usage"], process.ProcessOptions(env: {"ZHEX_USAGE_DIR": usage-dir})) try
+    let ran = process.run([test-support.zhex(), "run", "src/runner.zhex", "usage"], process.ProcessOptions(env: {"ZHEX_USAGE_DIR": usage-dir})) try
     check.equal(ran.exit-code, 0, ran.stderr)
     check.true(text.index-of(ran.stdout, "last 24 hours") >= 0, ran.stdout)
     check.true(text.index-of(ran.stdout, "last 5 hours") >= 0, ran.stdout)
@@ -836,7 +836,7 @@ word test-usage-lists-turns-without-cost()
     check.true(text.contains(late.stderr, "turn-timeout"), late.stderr)
     let after = text.split(text.trim(file.read(usage-dir + "/usage.jsonl") try), "\n")
     check.equal(list.length(after), 2)
-    let ran = process.run([test-support.zhex(), "run", "runner.zhex", "usage"], process.ProcessOptions(env: {"ZHEX_USAGE_DIR": usage-dir})) try
+    let ran = process.run([test-support.zhex(), "run", "src/runner.zhex", "usage"], process.ProcessOptions(env: {"ZHEX_USAGE_DIR": usage-dir})) try
     check.equal(ran.exit-code, 0, ran.stderr)
     check.true(text.index-of(ran.stdout, "2 turns") >= 0, ran.stdout)
     check.true(text.index-of(ran.stdout, "cost not reported") >= 0, ran.stdout)

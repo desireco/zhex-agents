@@ -126,7 +126,7 @@ word _env(root: String) -> Map<String, String>
     {"HOME": root + "/home", "PROJECT": root + "/project.md", "ZHEX_GH": root + "/fake"}
 
 word _command(root: String) -> List<String>
-    [test-support.zhex(), "run", test-support.repo() try + "/ticket.zhex", "-home", root + "/home"]
+    [test-support.zhex(), "run", test-support.repo() try + "/src/ticket.zhex", "-home", root + "/home"]
 
 word _run-env(root: String, args: List<String>, vars: Map<String, String>) -> process.ProcessResult
     process.run(list.append-all(_command(root) try, args), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 30000)) try
@@ -527,7 +527,7 @@ word test-guide-length()
             ["llm"]
         else
             ["llm", part]
-        let base = [test-support.zhex(), "run", test-support.repo() try + "/ticket.zhex"]
+        let base = [test-support.zhex(), "run", test-support.repo() try + "/src/ticket.zhex"]
         let ran = process.run(list.append-all(base, args), process.ProcessOptions(workdir: root, env: vars, timeout-ms: 20000)) try
         check.equal(ran.exit-code, 0, ran.stderr)
         if part == ""
@@ -684,7 +684,7 @@ word test-run-unnamed-board-card()
     file.make-folder(projects + "/demo", parents: true) try
     file.write(file.read(root + "/project.md") try, projects + "/demo.md") try
     let vars = {"HOME": root + "/home", "ZHEX_GH": root + "/fake"}
-    let ran = process.run([test-support.zhex(), "run", test-support.repo() try + "/ticket.zhex", "run"], process.ProcessOptions(workdir: root, env: vars, timeout-ms: 30000)) try
+    let ran = process.run([test-support.zhex(), "run", test-support.repo() try + "/src/ticket.zhex", "run"], process.ProcessOptions(workdir: root, env: vars, timeout-ms: 30000)) try
     check.equal(ran.exit-code, 0, ran.stderr)
     let state-path = projects + "/demo/state.json"
     let items = (json.decode(file.read(state-path) try, agent.State()) try).items
@@ -706,7 +706,7 @@ word test-run-unnamed-no-board()
     file.make-folder(projects + "/demo", parents: true) try
     file.write(raw, projects + "/demo.md") try
     let vars = {"HOME": root + "/home", "ZHEX_GH": root + "/fake"}
-    let ran = process.run([test-support.zhex(), "run", test-support.repo() try + "/ticket.zhex", "run"], process.ProcessOptions(workdir: root, env: vars, timeout-ms: 30000)) try
+    let ran = process.run([test-support.zhex(), "run", test-support.repo() try + "/src/ticket.zhex", "run"], process.ProcessOptions(workdir: root, env: vars, timeout-ms: 30000)) try
     check.equal(ran.exit-code, 0, ran.stderr)
     check.false(file.exists(root + "/gh.log"))
 

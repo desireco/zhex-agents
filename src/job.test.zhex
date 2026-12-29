@@ -207,7 +207,7 @@ word test-plan()
     test-support.sh(["sh", "testdata/stage-editor.sh", root]) try
     test-support.sh(["cp", "testdata/test-plan.zhex.in", root + "/plan.zhex"]) try
     file.write(_worker() try, root + "/worker") try
-    file.write(test-support.zhex() + "\nrun\n" + test-support.sh(["pwd"], ".") try + "/runner.zhex", root + "/runner") try
+    file.write(test-support.zhex() + "\nrun\n" + test-support.sh(["pwd"], ".") try + "/src/runner.zhex", root + "/runner") try
     test-support.sh([test-support.zhex(), "compile", "--target=native", "-o", "bin", "plan.zhex"], root) try
     let plan = ["./bin/bin", "--home", root]
     test-support.sh(list.append-all(plan[:], ["tell", "ship"]), root) try

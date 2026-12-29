@@ -23,7 +23,7 @@ word make-remote-home(root: String) -> String
     home
 
 word compile-runner(root: String) -> String
-    test-support.sh([test-support.zhex(), "compile", "--target=native", "-o", root + "/build", test-support.repo() try + "/runner.zhex"], ".") try
+    test-support.sh([test-support.zhex(), "compile", "--target=native", "-o", root + "/build", test-support.repo() try + "/src/runner.zhex"], ".") try
     root + "/build/build"
 
 word install-remote(binary: String, remote-home: String) -> Unit
@@ -98,7 +98,7 @@ word run-task(root: String, path: String, extra-env: Map<String, String> = {}) -
     let env-map: Map<String, String> = {"ZHEX_SSH": root + "/ssh.sh"}
     for key, value in extra-env
         map.put(env-map, key, value)
-    process.run([test-support.zhex(), "run", test-support.repo() try + "/runner.zhex", path], process.ProcessOptions(env: env-map, timeout-ms: 30_000)) try
+    process.run([test-support.zhex(), "run", test-support.repo() try + "/src/runner.zhex", path], process.ProcessOptions(env: env-map, timeout-ms: 30_000)) try
 
 word wait-status(path: String, wanted: String, timeout-ms: Int) -> Unit
     let start = instant.now()
@@ -305,7 +305,7 @@ word test-broken-and-interrupted-runs-stop-and-continue()
     let path = root + "/task.md"
     let _written = write-task(path, root, "chatter, done") try
     let env-map: Map<String, String> = {"ZHEX_SSH": root + "/ssh.sh"}
-    let child = proc.spawn([test-support.zhex(), "run", test-support.repo() try + "/runner.zhex", path], ".", true, env-map, "file:" + root + "/runner.log") try
+    let child = proc.spawn([test-support.zhex(), "run", test-support.repo() try + "/src/runner.zhex", path], ".", true, env-map, "file:" + root + "/runner.log") try
     defer proc.kill(child)
     wait-status(path, "building", 20000) try
     let _taken = test-support.wait-file(root + "/work/taken", 20000) try
@@ -330,7 +330,7 @@ word test-broken-and-interrupted-runs-stop-and-continue()
     let path2 = root + "/task2.md"
     file.write(task-text(root, agent, root + "/work2", "", "silent, done", "\n## Done when\n\n- true\n"), path2) try
     let pidfile = root + "/runner.pid"
-    let argv = ["sh", "-c", "echo $$ > " + pidfile + "; exec \"$@\"", "sh", test-support.zhex(), "run", test-support.repo() try + "/runner.zhex", path2]
+    let argv = ["sh", "-c", "echo $$ > " + pidfile + "; exec \"$@\"", "sh", test-support.zhex(), "run", test-support.repo() try + "/src/runner.zhex", path2]
     let interrupted = proc.spawn(argv, ".", true, env-map, "file:" + root + "/runner2.log") try
     defer proc.kill(interrupted)
     wait-status(path2, "building", 20000) try
@@ -389,13 +389,13 @@ word test-doctor-install-and-missing-runner()
     let shown = process.run([binary, "doctor", "--machine", "sidian"], process.ProcessOptions(env: env-map)) try
     check.equal(shown.exit-code, 0, shown.stderr)
     check.equal(json.int(json.parse(text.trim(shown.stdout)) try, "version") try, remote.protocol)
-    let through = process.run([test-support.zhex(), "run", test-support.repo() try + "/runner.zhex", "--", "doctor", "--machine", "sidian"], process.ProcessOptions(env: env-map)) try
+    let through = process.run([test-support.zhex(), "run", test-support.repo() try + "/src/runner.zhex", "--", "doctor", "--machine", "sidian"], process.ProcessOptions(env: env-map)) try
     check.equal(through.exit-code, 0, through.stderr)
     check.equal(json.int(json.parse(text.trim(through.stdout)) try, "version") try, remote.protocol)
     let args = file.read(root + "/ssh-args.log") try
     check.true(text.index-of(args, "StrictHostKeyChecking=yes") >= 0, args)
     test-support.sh(["rm", "-f", runner], ".") try
-    let refused = process.run([test-support.zhex(), "run", test-support.repo() try + "/runner.zhex", "machine", "install", "sidian"], process.ProcessOptions(env: env-map)) try
+    let refused = process.run([test-support.zhex(), "run", test-support.repo() try + "/src/runner.zhex", "machine", "install", "sidian"], process.ProcessOptions(env: env-map)) try
     check.true(refused.exit-code != 0)
     check.true(text.index-of(refused.stderr, "compile") >= 0, refused.stderr)
     check.false(file.exists(runner))
@@ -424,9 +424,9 @@ word test-many-same-worktree-on-a-machine()
     file.write(task-text(root, agent, root + "/work/sub", "", "x, x, done", "\n## Done when\n\n- true\n"), b) try
     let env-map: Map<String, String> = {
         "ZHEX_SSH": root + "/ssh.sh",
-        "RUNNER": test-support.zhex() + " run " + test-support.repo() try + "/runner.zhex"
+        "RUNNER": test-support.zhex() + " run " + test-support.repo() try + "/src/runner.zhex"
     }
-    let ran = process.run([test-support.zhex(), "run", test-support.repo() try + "/many.zhex", tasks, "2"], process.ProcessOptions(env: env-map, timeout-ms: 30_000)) try
+    let ran = process.run([test-support.zhex(), "run", test-support.repo() try + "/src/many.zhex", tasks, "2"], process.ProcessOptions(env: env-map, timeout-ms: 30_000)) try
     check.equal(ran.exit-code, 0, ran.stderr + ran.stdout)
     check.equal(test-support.field(a, "status") try, "review")
     check.equal(test-support.field(b, "status") try, "review")

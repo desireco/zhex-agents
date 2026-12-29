@@ -7,13 +7,13 @@ The tests use a scripted agent, a scripted executor, and a stand-in chat server 
 The runner and the harness build into one native binary:
 
 ```bash
-zhex compile --target=native -o runner-native runner.zhex
+zhex compile --target=native -o runner-native src/runner.zhex
 ```
 
 `./test.sh` runs everything a change has to pass: the format, every test file, as many at a time as half the machine's processors and at least four, the examples in the comments, and the checks on these pages and their links. It ends with the number of tests that ran. `JOBS` changes how many files run at once, and `ZHEX=/path/to/zhex ./test.sh` names a `zhex` that is not on your PATH. One file alone:
 
 ```bash
-zhex test loop.test.zhex
+zhex test src/loop.test.zhex
 ```
 
 GitHub runs the same script on every push to `main`, every pull request, and once a day, with Zhex built from its `main` branch: the programs here need it, so a change there can break them.
@@ -21,8 +21,8 @@ GitHub runs the same script on every push to `main`, every pull request, and onc
 To run the command tests against a compiled clerk, set `AGENT_BINARY` to the binary inside the output folder:
 
 ```bash
-zhex compile --target=native -o clerk-native example.zhex
-AGENT_BINARY=clerk-native/clerk-native zhex test agent.test.zhex
+zhex compile --target=native -o clerk-native src/example.zhex
+AGENT_BINARY=clerk-native/clerk-native zhex test src/agent.test.zhex
 ```
 
 ## How state is written
@@ -31,7 +31,7 @@ State is written whole, through `basics.replace` or `basics.write`, after every 
 
 ## Modules
 
-There are four layers. A module uses only its own layer and the ones above it here, and `layers.test.zhex` checks that. An agent that has nothing to do with code needs the first two.
+All program and test modules live in `src/` (Zhex resolves `use <name>` next to the importing file). There are four layers. A module uses only its own layer and the ones above it here, and `src/layers.test.zhex` checks that. An agent that has nothing to do with code needs the first two.
 
 ### 1. The framework
 

@@ -952,7 +952,7 @@ word test-runner-zhex-uses-default-sessions()
     let contents = "---\nid: harness-default\ntitle: Default sessions\nstatus: next\nagent: zhex\nmodel: test-model\nworkdir: " + root + "/work\n---\n\nDo it.\n\n## Done when\n\n- true\n"
     file.write(contents, path) try
     let env-map: Map<String, String> = {"HOME": root, "OPENROUTER_API_KEY": ""}
-    let ran = process.run([test-support.zhex(), "run", test-support.repo() try + "/runner.zhex", path], process.ProcessOptions(workdir: root, env: env-map)) try
+    let ran = process.run([test-support.zhex(), "run", test-support.repo() try + "/src/runner.zhex", path], process.ProcessOptions(workdir: root, env: env-map)) try
     check.equal(ran.exit-code, 1, ran.stderr)
     let after = file.read(path) try
     check.true(text.index-of(after, "status: building") >= 0, after)

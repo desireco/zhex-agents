@@ -16,7 +16,7 @@ word scratch-many(count: Int) -> String
     root
 
 word runner-command() -> String
-    test-support.zhex() + " run " + test-support.repo() try + "/runner.zhex"
+    test-support.zhex() + " run " + test-support.repo() try + "/src/runner.zhex"
 
 word write-task(folder: String, name: String, workdir: String, script: String, priority: String = "", status: String = "next") -> String
     let path = file.join(folder, name)
@@ -30,7 +30,7 @@ word write-task(folder: String, name: String, workdir: String, script: String, p
     path
 
 word run-many-runner(folder: String, jobs: String, runner: String) -> process.ProcessResult
-    let argv: List<String> = [test-support.zhex(), "run", test-support.repo() try + "/many.zhex", folder]
+    let argv: List<String> = [test-support.zhex(), "run", test-support.repo() try + "/src/many.zhex", folder]
     if jobs != ""
         list.append(argv, jobs)
     process.run(argv, process.ProcessOptions(env: {"RUNNER": runner})) try
@@ -40,7 +40,7 @@ word run-many(folder: String, jobs: String = "") -> process.ProcessResult
 
 word start-many(folder: String, jobs: String, pidfile: String) -> Proc
     let runner = runner-command() try
-    let argv: List<String> = ["sh", "-c", "echo $$ > " + pidfile + "; exec \"$@\"", "sh", test-support.zhex(), "run", test-support.repo() try + "/many.zhex", folder]
+    let argv: List<String> = ["sh", "-c", "echo $$ > " + pidfile + "; exec \"$@\"", "sh", test-support.zhex(), "run", test-support.repo() try + "/src/many.zhex", folder]
     if jobs != ""
         list.append(argv, jobs)
     proc.spawn(argv, ".", true, {"RUNNER": runner}, "inherit") try
@@ -251,7 +251,7 @@ word test-read-error-ends-task()
     let bad = write-task(tasks, "bad.md", root + "/work1", "done") try
     let good = write-task(tasks, "good.md", root + "/work2", "done") try
     let script = root + "/runner.sh"
-    let body = "#!/bin/sh\ncase \"$1\" in\n  *bad.md)\n    head -c 1100000 /dev/zero | tr '\\0' 'x'\n    echo\n    sleep 30\n    ;;\n  *)\n    exec " + test-support.zhex() + " run " + test-support.repo() try + "/runner.zhex \"$1\"\n    ;;\nesac\n"
+    let body = "#!/bin/sh\ncase \"$1\" in\n  *bad.md)\n    head -c 1100000 /dev/zero | tr '\\0' 'x'\n    echo\n    sleep 30\n    ;;\n  *)\n    exec " + test-support.zhex() + " run " + test-support.repo() try + "/src/runner.zhex \"$1\"\n    ;;\nesac\n"
     file.write(body, script) try
     let started = instant.now()
     let result = run-many-runner(tasks, "2", "sh " + script) try

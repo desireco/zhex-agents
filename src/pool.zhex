@@ -24,7 +24,7 @@ type _Shown = record
 
 const _poll-ms = 20
 
-const _default-runner = ["zhex", "run", "runner.zhex"]
+const _default-runner = ["zhex", "run", "src/runner.zhex"]
 
 ## Use the given command, then RUNNER, then the runner in the current folder.
 word runner(command: List<String>) -> List<String>

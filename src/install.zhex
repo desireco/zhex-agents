@@ -49,7 +49,7 @@ word command(args: List<String>) -> Result<Unit, Error>
     remote.check-host(host) try
     let self = _self() try
     if not self.compiled
-        return err(error.new("machine-install", "compile the runner first: zhex compile --target=native -o <folder> runner.zhex, then run the compiled runner with machine install " + host))
+        return err(error.new("machine-install", "compile the runner first: zhex compile --target=native -o <folder> src/runner.zhex, then run the compiled runner with machine install " + host))
     let data = file.read-bytes(self.path) try
     let child = proc.spawn(remote.ssh-argv(host, _install-command()), ".", false, remote.ssh-env(), "inherit") catch problem
         return err(error.new("machine-unreachable", "cannot reach " + host + ": " + error.message(problem)))

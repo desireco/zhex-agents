@@ -126,7 +126,7 @@ word _example(root: String) -> List<String>
                     path
                 case Option.None
                     "zhex"
-            [zhex, "run", "example.zhex", "-home", root]
+            [zhex, "run", "src/example.zhex", "-home", root]
 
 word _call(root: String, args: List<String>, script: String = "ok", code: Int = 0) -> String
     let options = process.ProcessOptions(env: {"CLERK_SCRIPT": script}, timeout-ms: 3000)

@@ -22,7 +22,7 @@ programs="ticket lead look write zhex-edit zhex-show zhex-same"
 for name in $programs; do
     case $name in
         zhex-*) source=$here/tools/${name#zhex-}.zhex ;;
-        *) source=$here/$name.zhex ;;
+        *) source=$here/src/$name.zhex ;;
     esac
     "$zhex" compile --target=native -o "$tmp/$name" "$source"
     chmod 755 "$tmp/$name/$name"

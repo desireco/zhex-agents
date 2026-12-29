@@ -35,7 +35,7 @@ word test-copy-modules()
 word test-server-ends-when-its-program-is-killed()
     let root = test-support.scratch() try
     defer test-support.clean(root)
-    file.write(file.read(test-support.repo() try + "/test-support.zhex") try, root + "/test-support.zhex") try
+    file.write(file.read(test-support.repo() try + "/src/test-support.zhex") try, root + "/test-support.zhex") try
     file.write(_holder, root + "/holder.zhex") try
     let ready = root + "/ready"
     let helper-pidfile = root + "/holder.pid"

@@ -68,7 +68,7 @@ word test-a-refusal-that-stops-is-named()
 word test-served-clerk()
     let root = test-support.scratch() try
     defer test-support.clean(root)
-    let path = test-support.sh(["pwd"], ".") try + "/example.zhex"
+    let path = test-support.sh(["pwd"], ".") try + "/src/example.zhex"
     let who = live.new("clerk", ["env", "CLERK_SCRIPT=blocked: missing", test-support.zhex(), "run", path, "serve", "-home", root])
     let answer = executor.choose("reject_once", _)
     let talk = executor.open(who, "", root) try
@@ -85,7 +85,7 @@ word test-two-deep()
     let root = test-support.scratch() try
     defer test-support.clean(root)
     let repo = test-support.sh(["pwd"], ".") try
-    file.write(text.join([test-support.zhex(), "run", repo + "/example.zhex", "serve", "-home", root + "/inner"], "\n"), root + "/command") try
+    file.write(text.join([test-support.zhex(), "run", repo + "/src/example.zhex", "serve", "-home", root + "/inner"], "\n"), root + "/command") try
     test-support.sh(["sh", "testdata/stage-editor.sh", root], ".") try
     let who = live.new("outer", [test-support.zhex(), "run", root + "/test-editor.zhex", "serve", "-home", root])
     let talk = executor.open(who, "", root) try
@@ -154,7 +154,7 @@ word test-served-disconnect()
 word test-served-errors()
     let root = test-support.scratch() try
     defer test-support.clean(root)
-    let path = test-support.sh(["pwd"], ".") try + "/example.zhex"
+    let path = test-support.sh(["pwd"], ".") try + "/src/example.zhex"
     let who = live.new("clerk", ["env", "CLERK_SCRIPT=fail: tired", test-support.zhex(), "run", path, "serve", "-home", root])
     for id in ["../outside", random.uuid() try]
         let bad = executor.open(who, id, root) catch problem
@@ -286,7 +286,7 @@ word test-a-talk-says-what-it-offers()
     check.equal(code, "thinking-unknown")
     check.equal(refused.model, "")
     let repo = test-support.sh(["pwd"], ".") try
-    let clerk = executor.open(live.new("clerk", ["env", "CLERK_SCRIPT=ok", test-support.zhex(), "run", repo + "/example.zhex", "serve", "-home", root + "/clerk"], 10_000), "", root) try
+    let clerk = executor.open(live.new("clerk", ["env", "CLERK_SCRIPT=ok", test-support.zhex(), "run", repo + "/src/example.zhex", "serve", "-home", root + "/clerk"], 10_000), "", root) try
     defer executor.close(clerk)
     check.equal(clerk.choices.model, "Default")
     check.equal(list.length(clerk.choices.models), 1)
@@ -378,7 +378,7 @@ word test-the-log-line-shows-model-and-level()
     check.equal(picked.exit-code, 0, picked.stderr)
     check.true(text.index-of(picked.stderr, "nexus-fireworks/accounts/fireworks/routers/glm-latest") >= 0, picked.stderr)
     check.true(text.index-of(picked.stderr, "high") >= 0, picked.stderr)
-    let clerk = [test-support.zhex(), "run", repo + "/example.zhex", "serve", "-home", root + "/clerk"]
+    let clerk = [test-support.zhex(), "run", repo + "/src/example.zhex", "serve", "-home", root + "/clerk"]
     let silent = probe(root, clerk, "", "") try
     check.equal(silent.exit-code, 0, silent.stderr)
     check.equal(text.trim(silent.stderr), "model: Default")

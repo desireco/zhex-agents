@@ -81,7 +81,8 @@ word keep-in(root: String) -> Unit
 
 ## Copy program modules into root without copying any test module.
 word copy-modules(root: String) -> Unit
-    let source = repo() try
+    let base = repo() try
+    let source = if file.exists(file.join(base, "src")) then file.join(base, "src") else base
     for name in file.list(source) try
         if text.ends-with(name, ".zhex") and not text.ends-with(name, ".test.zhex")
             file.write(file.read(file.join(source, name)) try, file.join(root, name)) try

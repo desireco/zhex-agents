@@ -45,7 +45,7 @@ word _setup(root: String, answers: List<String>, tickets: String = "owner/repo")
         test-support.sh(list.append-all(["git"], args), repo) try
     file.make-folder(root + "/home", parents: true) try
     file.write(_project(repo, root, tickets), root + "/app.md") try
-    let added = process.run([test-support.zhex(), "run", test-support.repo() try + "/ticket.zhex", "--", "add", "app", root + "/app.md"], process.ProcessOptions(workdir: root, env: _vars(root), timeout-ms: 60_000)) try
+    let added = process.run([test-support.zhex(), "run", test-support.repo() try + "/src/ticket.zhex", "--", "add", "app", root + "/app.md"], process.ProcessOptions(workdir: root, env: _vars(root), timeout-ms: 60_000)) try
     check.equal(added.exit-code, 0, added.stderr)
     file.write(text.join(answers, "\n===\n"), root + "/script") try
 
@@ -54,7 +54,7 @@ word _vars(root: String) -> Map<String, String>
 
 word _write(root: String, args: List<String>) -> process.ProcessResult
     file.make-folder(root + "/home", parents: true) try
-    process.run(list.append-all([test-support.zhex(), "run", test-support.repo() try + "/write.zhex", "--"], args), process.ProcessOptions(workdir: root, env: _vars(root), timeout-ms: 60_000)) try
+    process.run(list.append-all([test-support.zhex(), "run", test-support.repo() try + "/src/write.zhex", "--"], args), process.ProcessOptions(workdir: root, env: _vars(root), timeout-ms: 60_000)) try
 
 word _ok(root: String, args: List<String>) -> String
     let ran = _write(root, args) try
@@ -178,7 +178,7 @@ word test-write-killed()
         case Option.None
             ""
     let vars = map.put(_vars(root), "PATH", root + "/bin:" + old)
-    let killed = process.run([test-support.zhex(), "run", test-support.repo() try + "/write.zhex", "--", "run"], process.ProcessOptions(workdir: root, env: vars, timeout-ms: 60_000)) try
+    let killed = process.run([test-support.zhex(), "run", test-support.repo() try + "/src/write.zhex", "--", "run"], process.ProcessOptions(workdir: root, env: vars, timeout-ms: 60_000)) try
     check.not-equal(killed.exit-code, 0, "the run was not killed")
     let path = _ticket-path(root, 1)
     check.false(file.exists(path))
@@ -254,7 +254,7 @@ word test-write-post()
     check.true(text.contains(again.stderr, address), again.stderr)
     check.equal(text.trim(file.read(root + "/gh-count") try), "x")
     file.write(_project(root + "/repo", root, ""), root + "/bare.md") try
-    let added = process.run([test-support.zhex(), "run", test-support.repo() try + "/ticket.zhex", "--", "add", "bare", root + "/bare.md"], process.ProcessOptions(workdir: root, env: _vars(root), timeout-ms: 60_000)) try
+    let added = process.run([test-support.zhex(), "run", test-support.repo() try + "/src/ticket.zhex", "--", "add", "bare", root + "/bare.md"], process.ProcessOptions(workdir: root, env: _vars(root), timeout-ms: 60_000)) try
     check.equal(added.exit-code, 0, added.stderr)
     _ok(root, ["tell", "bare", "another wish"]) try
     _ok(root, ["run"]) try
@@ -284,7 +284,7 @@ word test-write-post-stopped()
 word test-write-rules()
     let here = test-support.repo() try
     let parts = frontmatter.split(file.read(here + "/skills/write-a-ticket/SKILL.md") try) try
-    let source = file.read(here + "/write.zhex") try
+    let source = file.read(here + "/src/write.zhex") try
     # The text stands in a block, so every line that is not empty is indented.
     let lines = ["    " + line for line in text.split(parts.body, "\n")]
     let block = text.replace(text.join(lines, "\n"), "\n    \n", "\n\n")

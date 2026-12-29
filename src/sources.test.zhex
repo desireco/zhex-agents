@@ -203,7 +203,7 @@ word test-command()
     let root = test-support.scratch() try
     defer test-support.clean(root)
     let folder = root + "/.zhex-agents/sources"
-    let ask = [test-support.zhex(), "run", test-support.repo() try + "/ticket.zhex", "sources"]
+    let ask = [test-support.zhex(), "run", test-support.repo() try + "/src/ticket.zhex", "sources"]
     let options = process.ProcessOptions(workdir: root, env: {"HOME": root}, timeout-ms: 30_000)
     let none = process.run(ask, options) try
     check.equal(none.exit-code, 0, none.stderr)
