@@ -27,6 +27,10 @@ type _Plan = record
     share: Int
     resets: String = ""
 
+type _Opened = record
+    id: String
+    can-image: Bool
+
 word _never(_event: executor.Event) -> String
     ""
 
@@ -67,23 +71,23 @@ word _open(command: List<String>, hide-env: List<String>, timeout-ms: Int, model
     let client = acp.spawn(_without(command, hide-env), folder, stderr-mode, timeout-ms) catch problem
         _clean-stderr(err-folder)
         return err(problem)
-    let id = _open-session(client, session, folder, model, thinking, mode) catch problem
+    let opened = _open-session(client, session, folder, model, thinking, mode) catch problem
         acp.close(client)
         let tail = _stderr-tail(err-path)
         _clean-stderr(err-folder)
         return err(_with-stderr(_named(problem, timeout-ms), tail))
-    let say = _say(client, id, timeout-ms, events, stop, err-path, _, _)
+    let say = _say(client, opened.id, opened.can-image, timeout-ms, events, stop, err-path, _, _)
     let ask = _ask-quota(client, events, _)
     let close = _close(client, err-folder, _)
-    ok(executor.Talk(id, say, close, _saying(client, id), _choosing(client, id, _, _), ask))
+    ok(executor.Talk(opened.id, say, close, _saying(client, opened.id), _choosing(client, opened.id, _, _), ask))
 
-word _say(client: acp.Client, session: String, timeout-ms: Int, events: (executor.Event) -> Unit, stop: (executor.Event) -> String, err-path: String, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+word _say(client: acp.Client, session: String, can-image: Bool, timeout-ms: Int, events: (executor.Event) -> Unit, stop: (executor.Event) -> String, err-path: String, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
     let titles: Map<String, String> = {}
     let watch = _Watch(client, instant.now(), timeout-ms, buffer.new(), [], events, titles, [], {}, {}, stop, [""], [""])
     let on-update = _on-update(watch, _)
     let on-permission = _on-permission(watch, answer, _)
     let refuse = acp.reject-reverse(_)
-    let result = acp.prompt(client, session, acp.text-prompt(words), on-update, on-permission, refuse) catch problem
+    let result = acp.prompt(client, session, _prompt-content(words, can-image), on-update, on-permission, refuse) catch problem
         let named = _named(problem, timeout-ms)
         let tail = if _is-closed(named) then _stderr-tail(err-path, true) else ""
         return err(_with-stderr(named, tail))
@@ -150,8 +154,9 @@ word _named(problem: Error, limit-ms: Int) -> Error
     else
         problem
 
-# Start a session, or resume the one the task names, and return its id.
-word _open-session(client: acp.Client, session: String, folder: String, model: String, thinking: String, mode: String) -> String
+# Start a session, or resume the one the task names, and return its id and
+# whether the agent accepts native image blocks in prompts.
+word _open-session(client: acp.Client, session: String, folder: String, model: String, thinking: String, mode: String) -> _Opened
     let info = acp.initialize(client, acp.client-capabilities()) try
     var id = session
     if session == ""
@@ -163,7 +168,7 @@ word _open-session(client: acp.Client, session: String, folder: String, model: S
         let refuse = acp.reject-reverse(_)
         acp.load-session(client, session, folder, [], skip, refuse) try
     _configure(client, id, model, thinking, mode) try
-    id
+    _Opened(id, _can-image(info))
 
 # Set the model first, then the thinking level and the permission mode, each by
 # category, and say which model and level are in use. The mode comes last:
@@ -311,6 +316,46 @@ word _announce(client: acp.Client, session: String)
 
 word _can-resume(info: acp.AgentInfo) -> Bool
     json.bool(info.agent-capabilities, "loadSession") catch false
+
+word _can-image(info: acp.AgentInfo) -> Bool
+    let prompt = json.object(info.agent-capabilities, "promptCapabilities") catch (Json.Null)
+    json.bool(prompt, "image") catch false
+
+word _image-mime(path: String) -> String
+    let low = text.lower(path)
+    if text.ends-with(low, ".png")
+        "image/png"
+    elif text.ends-with(low, ".jpg") or text.ends-with(low, ".jpeg")
+        "image/jpeg"
+    elif text.ends-with(low, ".webp")
+        "image/webp"
+    elif text.ends-with(low, ".gif")
+        "image/gif"
+    else
+        ""
+
+word _prompt-content(words: String, can-image: Bool) -> List<Json>
+    let blocks: List<Json> = [acp.text-block(words)]
+    if not can-image
+        return blocks
+    for line in text.split(words, "\n")
+        let trimmed = text.trim(line)
+        if not (text.starts-with(trimmed, "[Attached image: ") and text.ends-with(trimmed, "]"))
+            continue
+        let path = text.trim(text.slice(trimmed, 17, text.length(trimmed) - 1))
+        let mime = _image-mime(path)
+        if mime == "" or not file.exists(path)
+            continue
+        let data = file.read-bytes(path) catch (bytes.from-utf8(""))
+        let size = bytes.length(data)
+        if size == 0 or size > 10_485_760
+            continue
+        list.append(blocks, Json.Object({
+            "type": Json.Text("image"),
+            "mimeType": Json.Text(mime),
+            "data": Json.Text(encoding.base64-encode(data))
+        }))
+    blocks
 
 word _overdue(watch: _Watch) -> Bool
     duration.to-milliseconds(duration.between(watch.started, instant.now())) > watch.limit-ms

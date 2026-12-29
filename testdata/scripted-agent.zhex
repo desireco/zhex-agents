@@ -258,6 +258,16 @@ word on-prompt(turn: acp.Turn, params: Json) -> acp.Reply
         say(turn, "done")
     elif order == "mode"
         say(turn, _mode(turn.conn))
+    elif order == "images"
+        let empty: List<Json> = []
+        let items = json.list(params, "prompt") catch (empty)
+        let seen: List<String> = []
+        for item in items
+            if (json.text(item, "type") catch "") == "image"
+                let mime = json.text(item, "mimeType") catch ""
+                let data = json.text(item, "data") catch ""
+                list.append(seen, mime + ":" + int.to-string(text.length(data)))
+        say(turn, if list.length(seen) == 0 then "none" else text.join(seen, ","))
     elif order == "think"
         emit(turn, Json.Object({"sessionUpdate": Json.Text("agent_thought_chunk"), "content": acp.text-block("let me see")}))
         say(turn, "thought about it")
@@ -505,7 +515,10 @@ word main()
     let prompt = on-prompt(_, _)
     let load = on-load(_, _)
     let set-option = on-set-config-option(_, _)
-    let abilities = Json.Object({"loadSession": Json.Bool(true)})
+    let abilities = if (env.get("SCRIPT_IMAGES") catch "") == "1"
+        Json.Object({"loadSession": Json.Bool(true), "promptCapabilities": Json.Object({"image": Json.Bool(true)})})
+    else
+        Json.Object({"loadSession": Json.Bool(true)})
     acp.serve(acp.Agent(
         name: "scripted",
         version: "1",

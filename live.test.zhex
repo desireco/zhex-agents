@@ -525,3 +525,19 @@ word test-startup-stderr-is-surfaced()
     let failed = open-failure(who, "", root)
     check.true(text.contains(failed.message, "bwrap: setting up uid map: Permission denied"), failed.message)
     check.false(text.contains(failed.message, "closed its output"), failed.message)
+
+word test-attached-images-are-sent-when-agent-supports-them()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let img = root + "/shot.png"
+    file.write("PNGDATA", img) try
+    let prompt = "script: images, images\n[Attached image: " + img + "]"
+    let no-img = live.new("scripted", scripted-argv() try, 10_000)
+    let talk1 = executor.open(no-img, "", root) try
+    defer executor.close(talk1)
+    check.equal((executor.say(talk1, prompt, executor.choose("allow_once", _)) try).words, "none")
+    let with-img = live.new("scripted", list.concat([["env", "SCRIPT_IMAGES=1"], scripted-argv() try]), 10_000)
+    let talk2 = executor.open(with-img, "", root) try
+    defer executor.close(talk2)
+    let reply = executor.say(talk2, prompt, executor.choose("allow_once", _)) try
+    check.equal(reply.words, "image/png:" + int.to-string(text.length(encoding.base64-encode(bytes.from-utf8("PNGDATA")))))
