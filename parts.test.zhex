@@ -196,6 +196,23 @@ word test-decide-read()
             decide.Decision("", "", {})
         check.false(taken, bad)
 
+## Several decisions stand in a list or one behind the other; each is read as
+## one alone, and one that is wrong makes the whole answer wrong.
+word test-decide-read-several()
+    let wait = "{\"decision\":\"wait\",\"why\":\"a } and \\\"[\"}"
+    for raw in [$"[{_good}, {wait}]", _good + "\n\n" + wait, $"```json\n{_good},\n{wait}\n```"]
+        let found = decide.read-several(raw, _ways) try
+        check.equal([one.name for one in found.all], ["send", "wait"], raw)
+        check.true(found.listed, raw)
+    let alone = decide.read-several(_good, _ways) try
+    check.equal(list.length(alone.all), 1)
+    check.false(alone.listed)
+    check.true((decide.read-several($"[{_good}]", _ways) try).listed)
+    for bad in ["", "[]", "yes", _good + " and run rm", $"Here: {_good}", $"[{_good}, " + "{\"decision\":\"delete\",\"why\":\"x\"}]", _good + "{\"decision\""]
+        let taken = decide.read-several(bad, _ways) catch
+            decide.Several([], false)
+        check.equal(list.length(taken.all), 0, bad)
+
 ## The model is told what was wrong and asked again, twice; the decision goes
 ## to the journal.
 word test-decide-asks-again()

@@ -68,14 +68,15 @@ word _checked(reply: String, ways: List<Way>, check: (Decision) -> String) -> De
         return err(error.new("no-decision", wrong))
     found
 
-## How the model has to answer, for these ways.
-word form(ways: List<Way>) -> String
+## How the model has to answer, for these ways. `more` is a last sentence, such
+## as when several decisions may come in one answer.
+word form(ways: List<Way>, more: String = "") -> String
     let rows = ["Decide on exactly one of these:", ""]
     for way in ways
         list.append(rows, "- " + way.name + ": " + way.meaning)
         for name, meaning in way.fields
             list.append(rows, "  - with \"" + name + "\": " + meaning)
-    list.append-all(rows, ["", "Answer with one JSON object and nothing else, such as {\"decision\": \"NAME\", \"why\": \"ONE SENTENCE\"}, and with the fields of your decision as texts beside these two."])
+    list.append-all(rows, ["", "Answer with one JSON object and nothing else, such as {\"decision\": \"NAME\", \"why\": \"ONE SENTENCE\"}, and with the fields of your decision as texts beside these two." + (if more == "" then "" else " " + more)])
     text.join(rows, "\n")
 
 # A model often puts its object in a code block.
@@ -93,6 +94,44 @@ word _bare(reply: String) -> String
 word read(reply: String, ways: List<Way>) -> Decision
     let doc = json.parse(_bare(reply)) catch
         return err(error.new("no-decision", "the answer is not one JSON object"))
+    _decision(doc, ways) try
+
+## Decisions that came in one answer. `listed` says that they stood in a list
+## or were more than one.
+type Several = record
+    all: List<Decision>
+    listed: Bool
+
+## Read an answer that may hold several decisions, as a list or one behind the
+## other. Each has to be right by itself, and nothing else may stand there.
+word read-several(reply: String, ways: List<Way>) -> Several
+    let raw = _bare(reply)
+    let all: List<Decision> = []
+    var one = ""
+    # A bracket can stand in a text as well: an object ends where it is whole.
+    for part in text.split(raw, "}")
+        one = one + part + "}"
+        let begins = text.index-of(one, "{")
+        if begins < 0
+            continue
+        let doc = json.parse(text.slice(one, begins)) catch
+            continue
+        if not _is-between(text.slice(one, 0, begins))
+            return err(error.new("no-decision", "something else stands beside the JSON"))
+        list.append(all, _decision(doc, ways) try)
+        one = ""
+    # The last part got a bracket that was not there.
+    if list.length(all) == 0 or not _is-between(text.slice(one, 0, text.length(one) - 1))
+        return err(error.new("no-decision", "the answer is not JSON alone"))
+    Several(all, list.length(all) > 1 or text.starts-with(raw, "["))
+
+word _is-between(raw: String) -> Bool
+    for mark in ["[", "]", ","]
+        if list.length(text.split(raw, mark)) > 2
+            return false
+    text.trim(text.replace(text.replace(text.replace(raw, "[", ""), "]", ""), ",", "")) == ""
+
+word _decision(doc: Json, ways: List<Way>) -> Decision
     let fields = match doc
         case Json.Object(found)
             found
