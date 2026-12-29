@@ -517,3 +517,11 @@ word test-usage-update-cancels-at-the-limit()
         code = error.code(problem)
         executor.Reply("")
     check.equal(code, "limit-reached")
+
+word test-startup-stderr-is-surfaced()
+    let root = test-support.scratch() try
+    defer test-support.clean(root)
+    let who = live.new("broken", ["sh", "-c", "echo 'bwrap: setting up uid map: Permission denied' >&2; exit 1"], 10_000)
+    let failed = open-failure(who, "", root)
+    check.true(text.contains(failed.message, "bwrap: setting up uid map: Permission denied"), failed.message)
+    check.false(text.contains(failed.message, "closed its output"), failed.message)

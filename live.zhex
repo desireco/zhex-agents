@@ -61,23 +61,32 @@ word _without(command: List<String>, names: List<String>) -> List<String>
     list.append-all(out, command)
 
 word _open(command: List<String>, hide-env: List<String>, timeout-ms: Int, model: String, thinking: String, mode: String, events: (executor.Event) -> Unit, stop: (executor.Event) -> String, session: String, folder: String) -> Result<executor.Talk, Error>
-    let client = acp.spawn(_without(command, hide-env), folder, "inherit", timeout-ms) try
+    let err-folder = file.make-temp-folder("zhex-live-") catch ""
+    let err-path = if err-folder == "" then "" else file.join(err-folder, "stderr")
+    let stderr-mode = if err-path == "" then "inherit" else "file:" + err-path
+    let client = acp.spawn(_without(command, hide-env), folder, stderr-mode, timeout-ms) catch problem
+        _clean-stderr(err-folder)
+        return err(problem)
     let id = _open-session(client, session, folder, model, thinking, mode) catch problem
         acp.close(client)
-        return err(_named(problem, timeout-ms))
-    let say = _say(client, id, timeout-ms, events, stop, _, _)
+        let tail = _stderr-tail(err-path)
+        _clean-stderr(err-folder)
+        return err(_with-stderr(_named(problem, timeout-ms), tail))
+    let say = _say(client, id, timeout-ms, events, stop, err-path, _, _)
     let ask = _ask-quota(client, events, _)
-    let close = _close(client, _)
+    let close = _close(client, err-folder, _)
     ok(executor.Talk(id, say, close, _saying(client, id), _choosing(client, id, _, _), ask))
 
-word _say(client: acp.Client, session: String, timeout-ms: Int, events: (executor.Event) -> Unit, stop: (executor.Event) -> String, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
+word _say(client: acp.Client, session: String, timeout-ms: Int, events: (executor.Event) -> Unit, stop: (executor.Event) -> String, err-path: String, words: String, answer: (executor.Question) -> String) -> Result<executor.Reply, Error>
     let titles: Map<String, String> = {}
     let watch = _Watch(client, instant.now(), timeout-ms, buffer.new(), [], events, titles, [], {}, {}, stop, [""], [""])
     let on-update = _on-update(watch, _)
     let on-permission = _on-permission(watch, answer, _)
     let refuse = acp.reject-reverse(_)
     let result = acp.prompt(client, session, acp.text-prompt(words), on-update, on-permission, refuse) catch problem
-        return err(_named(problem, timeout-ms))
+        let named = _named(problem, timeout-ms)
+        let tail = if _is-closed(named) then _stderr-tail(err-path, true) else ""
+        return err(_with-stderr(named, tail))
     if watch.stopped[0] != ""
         return err(error.new("limit-reached", watch.stopped[0]))
     if _overdue(watch)
@@ -91,8 +100,38 @@ word _say(client: acp.Client, session: String, timeout-ms: Int, events: (executo
     events(executor.Event.Usage(tokens, tokens, watch.last-cost[0], elapsed))
     ok(executor.Reply(words: _tidy(buffer.to-text(watch.reply) try), tokens: tokens, session-cost: watch.last-cost[0]))
 
-word _close(client: acp.Client, _reason: String) -> Unit
+word _close(client: acp.Client, err-folder: String, _reason: String) -> Unit
     acp.close(client)
+    _clean-stderr(err-folder)
+
+word _clean-stderr(err-folder: String) -> Unit
+    if err-folder != ""
+        file.delete-tree(err-folder) catch
+            pass
+
+word _is-closed(problem: Error) -> Bool
+    let low = text.lower(error.message(problem))
+    text.contains(low, "closed its output") or text.contains(low, "agent is gone") or text.contains(low, "writing to its input failed") or text.contains(low, "eof") or text.contains(low, "broken pipe")
+
+word _stderr-tail(path: String, wait: Bool = false) -> String
+    if path == ""
+        return ""
+    var raw = file.read(path) catch ""
+    if text.trim(raw) == "" and wait
+        duration.sleep(duration.from-milliseconds(25)) catch
+            pass
+        raw = file.read(path) catch ""
+    let lines = [text.trim(line) for line in text.split(raw, "\n") if text.trim(line) != ""]
+    if list.length(lines) == 0
+        return ""
+    let kept = if list.length(lines) > 3 then lines[list.length(lines) - 3:] else lines
+    let joined = text.join(kept, "; ")
+    if text.length(joined) > 300 then text.slice(joined, text.length(joined) - 300) else joined
+
+word _with-stderr(problem: Error, tail: String) -> Error
+    if tail == "" or not _is-closed(problem)
+        return problem
+    error.new(error.code(problem), tail)
 
 word _timeout(what: String, limit-ms: Int) -> Error
     error.new("turn-timeout", "the turn " + what + " " + limit-ms + " ms")
