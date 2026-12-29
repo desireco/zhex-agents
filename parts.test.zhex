@@ -215,6 +215,18 @@ word test-decide-read-several()
             decide.Several([], false)
         check.equal(list.length(taken.all), 0, bad)
 
+## What a decision may have is told as such, may be missing, and may come as a
+## list or a number.
+word test-decide-what-may-be-there()
+    let ways = [decide.Way("start", "begin", {"task": "what"}, {"files": "the files", "after": "who comes first"})]
+    check.true(text.contains(decide.form(ways), "  - and, when it helps, \"files\": the files"), decide.form(ways))
+    let bare = decide.read("{\"decision\":\"start\",\"why\":\"w\",\"task\":\"t\"}", ways) try
+    check.equal(decide.field(bare, "files"), "")
+    let full = decide.read("{\"decision\":\"start\",\"why\":\"w\",\"task\":\"t\",\"files\":[\"a.js\",\"b.js\"],\"after\":2}", ways) try
+    check.equal(decide.field(full, "files") + "|" + decide.field(full, "after"), "a.js, b.js|2")
+    let empty = decide.read("{\"decision\":\"start\",\"why\":\"w\",\"task\":\"t\",\"files\":[],\"after\":null}", ways) try
+    check.equal(decide.field(empty, "files") + decide.field(empty, "after"), "")
+
 ## The model is told what was wrong and asked again, twice; the decision goes
 ## to the journal.
 word test-decide-asks-again()

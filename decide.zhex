@@ -5,11 +5,13 @@ use agent
 use executor
 
 ## One thing the model may choose. `meaning` tells it when. `fields` are the
-## texts it has to give with it, each with what belongs in it.
+## texts it has to give with it, each with what belongs in it; `may` are those
+## it can leave out, and can give as a list as well.
 type Way = record
     name: String
     meaning: String
     fields: Map<String, String> = {}
+    may: Map<String, String> = {}
 
 ## What was chosen, why, and the texts that came with it.
 type Decision = record
@@ -76,6 +78,8 @@ word form(ways: List<Way>, more: String = "") -> String
         list.append(rows, "- " + way.name + ": " + way.meaning)
         for name, meaning in way.fields
             list.append(rows, "  - with \"" + name + "\": " + meaning)
+        for name, meaning in way.may
+            list.append(rows, "  - and, when it helps, \"" + name + "\": " + meaning)
     list.append-all(rows, ["", "Answer with one JSON object and nothing else, such as {\"decision\": \"NAME\", \"why\": \"ONE SENTENCE\"}, and with the fields of your decision as texts beside these two." + (if more == "" then "" else " " + more)])
     text.join(rows, "\n")
 
@@ -148,12 +152,26 @@ word _decision(doc: Json, ways: List<Way>, needs-why: Bool = true) -> Decision
         if value == "" and (wanted != "why" or needs-why)
             return err(error.new("no-decision", name + " needs the text \"" + wanted + "\""))
         map.put(given, wanted, value)
+    for wanted in map.keys(same[0].may)
+        map.put(given, wanted, _loose(map.get(fields, wanted, Json.Null)))
     for key in map.keys(fields)
         if key != "decision" and not map.contains(given, key)
             return err(error.new("no-decision", name + " takes no \"" + key + "\""))
     let why = given["why"] catch ""
     map.remove(given, "why")
     Decision(name, why, given)
+
+# A text, a number, or a list of them with commas between.
+word _loose(value: Json) -> String
+    match value
+        case Json.Text(words)
+            text.trim(words)
+        case Json.List(all)
+            text.join([_loose(one) for one in all], ", ")
+        case Json.Null
+            ""
+        case _
+            json.encode(value) catch ""
 
 ## A text that came with the decision; "" when there is none.
 word field(found: Decision, name: String) -> String
