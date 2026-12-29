@@ -1,47 +1,68 @@
-# Change texts in files, all of them or none. The edits come on standard input:
-#
-#     === path/of/the/file
-#     <<<<
-#     the text as it is, any number of lines
-#     ====
-#     the text as it should be
-#     >>>>
-#
-# One file may have several edits; they are made in order. Every text has to
-# be in its file exactly once. Nothing is escaped and nothing is written
-# before every edit is known to fit.
+# Change texts in files, all of them or none. `_form` shows how the edits are
+# written; they come on standard input. They are made in order. Every text has
+# to be in its file exactly once, or stands behind `<<<< all`. Nothing is
+# escaped, and nothing is written before every edit is known to fit.
 
-## One change of one file, as it was read.
+const _form = """
+    zhex-edit changes texts in files, all of the edits or none:
+
+    zhex-edit <<'E'
+    === path/of/the/file
+    <<<<
+    the text as it is, any number of lines, with its spaces
+    ====
+    the text as it should be, or nothing
+    >>>>
+    E
+
+    More edits follow each other, for the same file or behind another `===` line.
+    Whole lines are compared or parts of one: nothing is escaped and nothing is a pattern.
+    The text has to be in the file once; `<<<< all` changes every place it is at.
+    When the text itself holds such marks, make yours longer: <<<<<<, ======, >>>>>>.
+    """
+
+## One change of one file, as it was read; `all` changes every place.
 type Edit = record
     path: String
     old: String = ""
     new: String = ""
+    all: Bool = false
 
 word _bad(line: Int, what: String) -> Error
     error.new("edit", "line " + line + ": " + what)
+
+# How many of the mark a line is made of, 0 when there is something else.
+word _marks(line: String, mark: String) -> Int
+    let many = text.length(line)
+    if many >= 4 and line == text.repeat(mark, many) then many else 0
 
 ## Read the edits out of the text above.
 word parse(raw: String) -> List<Edit>
     let out: List<Edit> = []
     var path = ""
     var part = ""
+    var size = 0
+    var all = false
     var old: List<String> = []
     var new: List<String> = []
     var number = 0
     for line in text.split(raw, "\n")
         number = number + 1
+        let begins = _marks(if text.ends-with(line, " all") then text.slice(line, 0, text.length(line) - 4) else line, "<")
         if part == "" and text.starts-with(line, "=== ")
             path = text.trim(text.slice(line, 4))
-        elif part == "" and line == "<<<<"
+        elif part == "" and begins > 0
             if path == ""
                 return err(_bad(number, "say which file first, as in `=== notes.txt`"))
             part = "old"
+            size = begins
+            all = text.ends-with(line, " all")
             old = []
             new = []
-        elif part == "old" and line == "===="
+        elif part == "old" and _marks(line, "=") == size
             part = "new"
-        elif part == "new" and line == ">>>>"
-            list.append(out, Edit(path, text.join(old, "\n"), text.join(new, "\n")))
+        elif part == "new" and _marks(line, ">") == size
+            list.append(out, Edit(path, text.join(old, "\n"), text.join(new, "\n"), all))
             part = ""
         elif part == "old"
             list.append(old, line)
@@ -50,21 +71,34 @@ word parse(raw: String) -> List<Edit>
         elif text.trim(line) != ""
             return err(_bad(number, "this is in no edit: " + line))
     if part != ""
-        return err(_bad(number, "the last edit has no end, `>>>>`"))
+        return err(_bad(number, "the last edit has no end, `" + text.repeat(">", size) + "`"))
     out
 
-# The line of the file that is most like the first line that was looked for.
+# What the file has where the text was looked for: where its first line is.
 word _near(raw: String, old: String) -> String
-    let first = text.split(old, "\n")[0]
-    let wanted = text.trim(first)
-    var number = 0
-    for line in text.split(raw, "\n")
-        number = number + 1
-        if wanted != "" and text.contains(line, wanted)
-            if not text.contains(line, first)
-                return $"; line {number} has its first line with other spaces before it"
-            return "; its first line is at line " + number + ", what follows differs"
+    let wanted = text.split(old, "\n")
+    let first = wanted[0]
+    let lines = text.split(raw, "\n")
+    for i in range(0, list.length(lines))
+        if text.trim(first) != "" and text.contains(lines[i], text.trim(first))
+            let why = if text.contains(lines[i], first)
+                "; its first line is at line " + (i + 1) + ", what follows differs"
+            else
+                $"; line {i + 1} has its first line with other spaces before it"
+            let there = [lines[k] for k in range(i, i + list.length(wanted)) if k < list.length(lines)]
+            return why + ". The file has there:\n" + text.join(there, "\n") + "\nand not"
     ""
+
+# The lines at which the text begins.
+word _places(raw: String, old: String) -> List<Int>
+    let out: List<Int> = []
+    var line = 1
+    let parts = text.split(raw, old)
+    for i in range(0, list.length(parts) - 1)
+        line += list.length(text.split(parts[i], "\n")) - 1
+        list.append(out, line)
+        line += list.length(text.split(old, "\n")) - 1
+    out
 
 ## The text with one edit made.
 ## > made("a b c", Edit("x", "b", "d")) try
@@ -76,12 +110,15 @@ word made(raw: String, one: Edit) -> String
     let found = list.length(parts) - 1
     if found == 0
         return err(error.new("edit", one.path + ": this text is not there" + _near(raw, one.old) + ":\n" + one.old))
-    if found > 1
-        return err(error.new("edit", one.path + ": this text is there " + found + " times, and has to be there once:\n" + one.old))
+    if found > 1 and not one.all
+        let at = text.join([int.to-string(line) for line in _places(raw, one.old)], ", ")
+        return err(error.new("edit", $"{one.path}: this text is there {found} times, at the lines {at}. Take more of the lines around it, or `<<<< all` for every place:\n{one.old}"))
     text.join(parts, one.new)
 
+## Make the edits; for each file, where it changed.
 word apply(edits: List<Edit>) -> List<String>
     let files: Map<String, String> = {}
+    let places: Map<String, List<Int>> = {}
     for one in edits
         let raw = match files[one.path]
             case Option.Some(known)
@@ -89,15 +126,35 @@ word apply(edits: List<Edit>) -> List<String>
             case Option.None
                 file.read(one.path) try
         files[one.path] = made(raw, one) try
+        # What stands below moves by the lines that came or went.
+        let more = list.length(text.split(one.new, "\n")) - list.length(text.split(one.old, "\n"))
+        let known: List<Int> = map.get(places, one.path, [])
+        var gone = 0
+        for line in _places(raw, one.old)
+            let at = line + gone
+            places[one.path] = list.concat([[if past > at then past + more else past for past in map.get(places, one.path, known)], [at]])
+            gone += more
     for path, raw in files
         file.write(raw, path) try
-    map.keys(files)
+    let out: List<String> = []
+    for path, lines in places
+        let shown = [int.to-string(line) for line in list.sort(lines)]
+        list.append(out, path + (if list.length(shown) == 1 then ": line " else ": lines ") + text.join(shown, ", "))
+    out
 
 word main()
+    let args = console.args()
+    if args == ["--help"] or args == ["-h"]
+        print(text.trim(_form))
+        return
+    if list.length(args) > 0
+        console.fail("the edits come on standard input, and no file is named behind the command\n\n" + text.trim(_form))
     let raw = file.read("/dev/stdin") catch problem
         console.fail(error.message(problem))
     let edits = parse(raw) catch problem
-        console.fail(error.message(problem))
-    let paths = apply(edits) catch problem
+        console.fail(error.message(problem) + "; nothing was written\n\n" + text.trim(_form))
+    if list.length(edits) == 0
+        console.fail("there is no edit\n\n" + text.trim(_form))
+    let changed = apply(edits) catch problem
         console.fail(error.message(problem) + "\nnothing was written")
-    print("edited " + text.join(paths, ", "))
+    print("edited " + text.join(changed, "\nedited "))

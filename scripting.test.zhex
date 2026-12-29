@@ -33,3 +33,11 @@ word test-the-prompt-names-what-is-there()
     check.false(text.contains(some, "zhex-edit"), some)
     let all = scripting.prompt(["zhex", "zhex-edit", "zhex-show"], "/x/zhex.md")
     check.true(text.contains(all, "zhex-edit <<'E'") and text.contains(all, "zhex-show <file>"), all)
+
+# An agent with tools of its own hears of zhex-edit too, with its form, as the
+# name alone was not enough: it went on with Python.
+word test-other-agents-are-told-how-to-change-files()
+    check.equal(scripting.editing(["zhex"]), "")
+    let told = scripting.editing(["zhex", "zhex-edit"])
+    check.true(text.contains(told, "never with Python"), told)
+    check.true(text.contains(told, "zhex-edit <<'E'\n=== path/of/the/file\n<<<<\n"), told)

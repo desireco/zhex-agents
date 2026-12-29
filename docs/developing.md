@@ -70,6 +70,6 @@ What every agent is made of. `reader.zhex` below uses all of it.
 
 The programs you talk with, `harness` and `director`, are a project of their own, `zhex-harness`. It copies what it needs from here with `tools/parts.zhex`: a change of a module here reaches it when the parts are taken anew.
 
-`tools/` holds small programs for work on files: `zhex-edit` changes texts in files, all or none; `zhex-show` prints a definition by its name; `zhex-same` runs a program on every target and compares. They are not part of the layers.
+`tools/` holds small programs for work on files: `zhex-edit` changes texts in files, all or none, says at which lines, and shows its form with `--help`; `zhex-show` prints a definition by its name; `zhex-same` runs a program on every target and compares. They are not part of the layers.
 
 `install.sh` compiles `ticket.zhex`, `lead.zhex`, `look.zhex`, `write.zhex` and the tools into `~/.local/bin` or the folder given, `test.sh` runs all checks, and `THIRD_PARTY.md` holds FreeHand's copyright and licence.

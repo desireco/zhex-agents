@@ -36,7 +36,8 @@ const _guide-words = """>
 
 const _edit-words = """>
     Change texts in files with zhex-edit. Every old text has to be in its file exactly once,
-    nothing is escaped, and nothing is written unless all of the edits fit:
+    or stands behind `<<<< all`. Nothing is escaped, one call may hold many edits in many
+    files, and nothing is written unless all of them fit:
 
     """
 
@@ -57,6 +58,22 @@ const _show-words = """>
     and types of a Go file, with their line numbers.
 
     """
+
+const _other-edits = """>
+    Change texts in files with your own edit tool or with zhex-edit, and never with Python,
+    Perl, awk or sed. zhex-edit takes many edits in many files in one call, and what comes next
+    can follow it at once, as in `zhex-edit <<'E' && make test`. Every old text has to be in its
+    file exactly once, or stands behind `<<<< all`. Nothing is escaped, and nothing is written
+    unless all of the edits fit:
+
+    """
+
+## What an agent with tools of its own is told about changing files, or "" when
+## zhex-edit is not installed.
+word editing(there: List<String>) -> String
+    if not list.contains(there, "zhex-edit")
+        return ""
+    text.trim(_other-edits) + "\n\n" + text.trim(_edit-form)
 
 ## The part of the prompt for these programs, with the place of the guide, or
 ## "" when Zhex is not installed.

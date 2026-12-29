@@ -41,3 +41,51 @@ word test-what-is-nearly-there-is-said()
             check.true(text.contains(error.message(problem), pair[1]), error.message(problem))
             continue
         check.fail(pair[0])
+
+# Who does not know the form sees it: with --help, with nothing at all, and
+# behind every mistake in it.
+word test-the-form-is-shown()
+    for args in [["--help"], ["notes.txt"], []]
+        let ran = _ran(args, "") try
+        check.equal(ran.exit-code, if args == ["--help"] then 0 else 1)
+        check.true(text.contains(ran.stdout + ran.stderr, "<<<<\nthe text as it is"), ran.stdout + ran.stderr)
+    let ran = _ran([], "=== a\nhello\n") try
+    check.true(text.contains(ran.stderr, "line 2: this is in no edit") and text.contains(ran.stderr, ">>>>"), ran.stderr)
+
+word test-every-place-at-once()
+    let edits = edit.parse("=== a\n<<<< all\nb\n====\nc\n>>>>\n") try
+    check.true(edits[0].all)
+    check.equal(edit.made("b and b", edits[0]) try, "c and c")
+    let nothing = edit.made("none", edits[0]) catch problem
+        error.message(problem)
+    check.true(text.contains(nothing, "is not there"), nothing)
+
+# A text that holds the marks itself stands between longer ones.
+word test-longer-marks()
+    let edits = edit.parse("=== a\n<<<<<<\nTitle\n====\n>>>>\n======\nNew\n<<<<\n>>>>>>\n") try
+    check.equal(edits, [edit.Edit("a", "Title\n====\n>>>>", "New\n<<<<")])
+
+# What is there instead is shown, so that nobody has to read the file again.
+word test-the-file-is-shown-where-it-differs()
+    let differs = _why("zero\none\nthree\nfour", "one\ntwo")
+    check.true(text.contains(differs, "The file has there:\none\nthree\nand not:\none\ntwo"), differs)
+    let twice = _why("b\na\nb", "b")
+    check.true(text.contains(twice, "2 times, at the lines 1, 3"), twice)
+
+word _why(raw: String, old: String) -> String
+    edit.made(raw, edit.Edit("x", old, "")) catch problem
+        error.message(problem)
+
+word test-it-says-where-it-changed()
+    let made = process.run(["mktemp", "-d"]) try
+    let root = text.trim(made.stdout)
+    file.write("one\ntwo\nthree\n", root + "/a") try
+    let ran = _ran([], "=== " + root + "/a\n<<<<\none\n====\n1\n1\n>>>>\n<<<<\nthree\n====\n3\n>>>>\n") try
+    check.equal(ran.stdout, "edited " + root + "/a: lines 1, 4\n", ran.stderr)
+    check.equal(file.read(root + "/a") try, "1\n1\ntwo\n3\n")
+    file.delete(root + "/a") try
+    file.delete(root) try
+
+word _ran(args: List<String>, raw: String) -> process.ProcessResult
+    let zhex = env.get("ZHEX") catch "zhex"
+    process.run(list.concat([[zhex, "run", "edit.zhex", "--"], args]), process.ProcessOptions(stdin: raw)) try

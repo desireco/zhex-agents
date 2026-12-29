@@ -44,4 +44,4 @@ Seen in the logs, again and again. Write it right the first time:
 - `range` stands only in `for` and in `[… for …]`. `print` and `+` take texts and whole numbers; for anything else `value.show(x)`.
 - A name is defined once in a word, also in its branches. The third argument of `check.equal` is a text.
 - A last line without a newline or a second blank line fails `zhex fmt --check`: run `zhex fmt -w <file>` before the tests.
-- Change files with your edit tool or `zhex-edit`, not with Python. Look a word up with `zhex doc std/<name>` or `grep` in llms.txt, not by trying.
+- Change files with your edit tool or `zhex-edit`, not with Python; `zhex-edit --help` shows its form, and one call takes many edits in many files. Look a word up with `zhex doc std/<name>` or `grep` in llms.txt, not by trying.
