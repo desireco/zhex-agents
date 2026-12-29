@@ -208,6 +208,8 @@ word test-decide-read-several()
     check.equal(list.length(alone.all), 1)
     check.false(alone.listed)
     check.true((decide.read-several($"[{_good}]", _ways) try).listed)
+    # A whole plan is not refused because one reason is missing.
+    check.equal((decide.read-several("{\"decision\":\"send\",\"to\":\"Ann\"}", _ways) try).all[0].why, "")
     for bad in ["", "[]", "yes", _good + " and run rm", $"Here: {_good}", $"[{_good}, " + "{\"decision\":\"delete\",\"why\":\"x\"}]", _good + "{\"decision\""]
         let taken = decide.read-several(bad, _ways) catch
             decide.Several([], false)

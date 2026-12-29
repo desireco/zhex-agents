@@ -103,7 +103,8 @@ type Several = record
     listed: Bool
 
 ## Read an answer that may hold several decisions, as a list or one behind the
-## other. Each has to be right by itself, and nothing else may stand there.
+## other. Each has to be right by itself, but may leave out why, and nothing
+## else may stand there.
 word read-several(reply: String, ways: List<Way>) -> Several
     let raw = _bare(reply)
     let all: List<Decision> = []
@@ -118,7 +119,7 @@ word read-several(reply: String, ways: List<Way>) -> Several
             continue
         if not _is-between(text.slice(one, 0, begins))
             return err(error.new("no-decision", "something else stands beside the JSON"))
-        list.append(all, _decision(doc, ways) try)
+        list.append(all, _decision(doc, ways, false) try)
         one = ""
     # The last part got a bracket that was not there.
     if list.length(all) == 0 or not _is-between(text.slice(one, 0, text.length(one) - 1))
@@ -131,7 +132,7 @@ word _is-between(raw: String) -> Bool
             return false
     text.trim(text.replace(text.replace(text.replace(raw, "[", ""), "]", ""), ",", "")) == ""
 
-word _decision(doc: Json, ways: List<Way>) -> Decision
+word _decision(doc: Json, ways: List<Way>, needs-why: Bool = true) -> Decision
     let fields = match doc
         case Json.Object(found)
             found
@@ -144,13 +145,13 @@ word _decision(doc: Json, ways: List<Way>) -> Decision
     let given: Map<String, String> = {}
     for wanted in list.append-all(["why"], map.keys(same[0].fields))
         let value = text.trim(json.text(doc, wanted) catch "")
-        if value == ""
+        if value == "" and (wanted != "why" or needs-why)
             return err(error.new("no-decision", name + " needs the text \"" + wanted + "\""))
         map.put(given, wanted, value)
     for key in map.keys(fields)
         if key != "decision" and not map.contains(given, key)
             return err(error.new("no-decision", name + " takes no \"" + key + "\""))
-    let why = json.text(doc, "why") try
+    let why = given["why"] catch ""
     map.remove(given, "why")
     Decision(name, why, given)
 
