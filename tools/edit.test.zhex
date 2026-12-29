@@ -86,6 +86,51 @@ word test-it-says-where-it-changed()
     file.delete(root + "/a") try
     file.delete(root) try
 
+# When line 0 of `old` is a common repeated line (like `if x == ""`), `_near`
+# locates the right hunk by its distinctive lines and names the first differing line.
+word test-near-locates-distinctive-hunk()
+    let file-text = "if x == \"\"\n    return 1\n\nword other()\n    pass\n\nif x == \"\"\n    compute-unique-score(alpha, beta)\n    return 99\n"
+    let msg = _why(file-text, "if x == \"\"\n    compute-unique-score(alpha, beta)\n    return 42")
+    check.true(text.contains(msg, "line 7"), msg)
+    check.true(text.contains(msg, "first diff at line 9"), msg)
+    check.true(text.contains(msg, "compute-unique-score(alpha, beta)"), msg)
+    check.false(text.contains(msg, "return 1"), msg)
+    # Also when line 0 itself has a typo, distinctive line 1 anchors the hunk.
+    let typo = _why(file-text, "if y == \"\"\n    compute-unique-score(alpha, beta)\n    return 99")
+    check.true(text.contains(typo, "closest match at line 7, first difference at line 7"), typo)
+    check.true(text.contains(typo, "compute-unique-score(alpha, beta)"), typo)
+
+# Creating a new file works in the same atomic batch as editing existing files,
+# and fails atomically if another edit fails or if the target file is non-empty.
+word test-new-file-creation-is-atomic()
+    let made = process.run(["mktemp", "-d"]) try
+    let root = text.trim(made.stdout)
+    defer file.delete-tree(root) catch
+        pass
+    file.write("one\n", root + "/a") try
+    # Batch with a failing edit creates nothing.
+    let bad = "=== " + root + "/sub/created.zhex\n<<<< new\nword hi()\n    print(\"hi\")\n>>>>\n=== " + root + "/a\n<<<<\nmissing\n====\ntwo\n>>>>\n"
+    let failed = _ran([], bad) try
+    check.not-equal(failed.exit-code, 0)
+    check.false(file.exists(root + "/sub/created.zhex"))
+    check.equal(file.read(root + "/a") try, "one\n")
+    # Valid atomic batch edits existing file and creates a new one in a subdir.
+    let good = "=== " + root + "/sub/created.zhex\n<<<< new\nword hi()\n    print(\"hi\")\n>>>>\n=== " + root + "/a\n<<<<\none\n====\ntwo\n>>>>\n"
+    let ok-run = _ran([], good) try
+    check.equal(ok-run.exit-code, 0, ok-run.stderr)
+    check.equal(file.read(root + "/sub/created.zhex") try, "word hi()\n    print(\"hi\")\n")
+    check.equal(file.read(root + "/a") try, "two\n")
+    check.true(text.contains(ok-run.stdout, "new file"), ok-run.stdout)
+    # `=== new <path>` with empty old block works too, and non-empty existing file is refused.
+    let form-two = "=== new " + root + "/second.zhex\n<<<<\n====\nlet n = 1\n>>>>\n"
+    let second = _ran([], form-two) try
+    check.equal(second.exit-code, 0, second.stderr)
+    check.equal(file.read(root + "/second.zhex") try, "let n = 1\n")
+    let exists-err = _ran([], "=== " + root + "/second.zhex\n<<<< new\noverwrite\n>>>>\n") try
+    check.not-equal(exists-err.exit-code, 0)
+    check.true(text.contains(exists-err.stderr, "already exists and is not empty"), exists-err.stderr)
+    check.equal(file.read(root + "/second.zhex") try, "let n = 1\n")
+
 word _ran(args: List<String>, raw: String) -> process.ProcessResult
     let zhex = env.get("ZHEX") catch "zhex"
     process.run(list.concat([[zhex, "run", "edit.zhex", "--"], args]), process.ProcessOptions(stdin: raw)) try

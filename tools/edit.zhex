@@ -1,6 +1,7 @@
 # Change texts in files, all of them or none. `_form` shows how the edits are
 # written; they come on standard input. They are made in order. Every text has
-# to be in its file exactly once, or stands behind `<<<< all`. Nothing is
+# to be in its file exactly once, or stands behind `<<<< all`. New files (or
+# empty ones) are written behind `<<<< new` or `=== new path`. Nothing is
 # escaped, and nothing is written before every edit is known to fit.
 
 const _form = """
@@ -18,15 +19,18 @@ const _form = """
     More edits follow each other, for the same file or behind another `===` line.
     Whole lines are compared or parts of one: nothing is escaped and nothing is a pattern.
     The text has to be in the file once; `<<<< all` changes every place it is at.
+    To create a new file (or write an empty one), use `<<<< new` ... `>>>>` (or `=== new path`).
     When the text itself holds such marks, make yours longer: <<<<<<, ======, >>>>>>.
     """
 
-## One change of one file, as it was read; `all` changes every place.
+## One change of one file, as it was read; `all` changes every place, and
+## `create` writes a new (or empty) file.
 type Edit = record
     path: String
     old: String = ""
     new: String = ""
     all: Bool = false
+    create: Bool = false
 
 word _bad(line: Int, what: String) -> Error
     error.new("edit", "line " + line + ": " + what)
@@ -36,33 +40,52 @@ word _marks(line: String, mark: String) -> Int
     let many = text.length(line)
     if many >= 4 and line == text.repeat(mark, many) then many else 0
 
+word _open-marks(line: String) -> (size: Int, mode: String)
+    if text.ends-with(line, " all")
+        let n = _marks(text.slice(line, 0, text.length(line) - 4), "<")
+        return (size: n, mode: if n > 0 then "all" else "")
+    if text.ends-with(line, " new")
+        let n = _marks(text.slice(line, 0, text.length(line) - 4), "<")
+        return (size: n, mode: if n > 0 then "new" else "")
+    (size: _marks(line, "<"), mode: "")
+
 ## Read the edits out of the text above.
 word parse(raw: String) -> List<Edit>
     let out: List<Edit> = []
     var path = ""
+    var header-new = false
     var part = ""
     var size = 0
     var all = false
+    var create = false
     var old: List<String> = []
     var new: List<String> = []
     var number = 0
     for line in text.split(raw, "\n")
         number = number + 1
-        let begins = _marks(if text.ends-with(line, " all") then text.slice(line, 0, text.length(line) - 4) else line, "<")
-        if part == "" and text.starts-with(line, "=== ")
+        let opened = _open-marks(line)
+        if part == "" and text.starts-with(line, "=== new ")
+            path = text.trim(text.slice(line, 8))
+            header-new = true
+        elif part == "" and text.starts-with(line, "=== ")
             path = text.trim(text.slice(line, 4))
-        elif part == "" and begins > 0
+            header-new = false
+        elif part == "" and opened.size > 0
             if path == ""
                 return err(_bad(number, "say which file first, as in `=== notes.txt`"))
-            part = "old"
-            size = begins
-            all = text.ends-with(line, " all")
+            size = opened.size
+            all = opened.mode == "all"
+            create = opened.mode == "new"
+            part = if create then "new" else "old"
             old = []
             new = []
         elif part == "old" and _marks(line, "=") == size
             part = "new"
+        elif part == "new" and create and list.length(new) == 0 and _marks(line, "=") == size
+            pass
         elif part == "new" and _marks(line, ">") == size
-            list.append(out, Edit(path, text.join(old, "\n"), text.join(new, "\n"), all))
+            let is-create = create or (header-new and list.length(old) == 0 and not all)
+            list.append(out, Edit(path, text.join(old, "\n"), text.join(new, "\n"), all, is-create))
             part = ""
         elif part == "old"
             list.append(old, line)
@@ -74,20 +97,73 @@ word parse(raw: String) -> List<Edit>
         return err(_bad(number, "the last edit has no end, `" + text.repeat(">", size) + "`"))
     out
 
-# What the file has where the text was looked for: where its first line is.
+word _window-score(lines: List<String>, wanted: List<String>, start: Int, counts: Map<String, Int>) -> Int
+    var score = 0
+    for k in range(0, list.length(wanted))
+        let at = start + k
+        if at < 0 or at >= list.length(lines)
+            continue
+        let wt = text.trim(wanted[k])
+        let lt = text.trim(lines[at])
+        if lines[at] == wanted[k]
+            if wt == ""
+                score += 10
+            else
+                let rare = if map.get(counts, wt, 2) == 1 then 80 else 0
+                score += 100 + rare + text.length(wt)
+        elif wt != "" and lt == wt
+            let rare = if map.get(counts, wt, 2) == 1 then 50 else 0
+            score += 70 + rare + text.length(wt)
+        elif wt != "" and text.contains(lines[at], wt)
+            score += 30
+    if start >= 0 and start < list.length(lines) and text.trim(wanted[0]) != "" and text.trim(lines[start]) == text.trim(wanted[0])
+        score += 5
+    score
+
+# What the file has where the text was looked for: scores candidate windows
+# across all non-empty lines of `old` (so common repeated first lines like
+# `if x == ""` do not point at the wrong hunk) and names the first differing line.
 word _near(raw: String, old: String) -> String
     let wanted = text.split(old, "\n")
-    let first = wanted[0]
     let lines = text.split(raw, "\n")
-    for i in range(0, list.length(lines))
-        if text.trim(first) != "" and text.contains(lines[i], text.trim(first))
-            let why = if text.contains(lines[i], first)
-                "; its first line is at line " + (i + 1) + ", what follows differs"
-            else
-                $"; line {i + 1} has its first line with other spaces before it"
-            let there = [lines[k] for k in range(i, i + list.length(wanted)) if k < list.length(lines)]
-            return why + ". The file has there:\n" + text.join(there, "\n") + "\nand not"
-    ""
+    let counts: Map<String, Int> = {}
+    for line in lines
+        let trimmed = text.trim(line)
+        if trimmed != ""
+            map.put(counts, trimmed, map.get(counts, trimmed, 0) + 1)
+    let seen: Map<Int, Bool> = {}
+    var best-start = -1
+    var best-score = 0
+    for w in range(0, list.length(wanted))
+        let needle = text.trim(wanted[w])
+        if needle == ""
+            continue
+        for i in range(0, list.length(lines))
+            if text.trim(lines[i]) == needle or text.contains(lines[i], needle)
+                let start = if i - w < 0 then 0 else i - w
+                if map.contains(seen, start)
+                    continue
+                map.put(seen, start, true)
+                let score = _window-score(lines, wanted, start, counts)
+                if score > best-score
+                    best-score = score
+                    best-start = start
+    if best-start < 0
+        return ""
+    var diff-k = 0
+    while diff-k < list.length(wanted)
+        if best-start + diff-k >= list.length(lines) or lines[best-start + diff-k] != wanted[diff-k]
+            break
+        diff-k += 1
+    let why = if diff-k == 0 and text.trim(wanted[0]) != "" and text.trim(lines[best-start]) == text.trim(wanted[0])
+        $"; line {best-start + 1} has its first line with other spaces before it"
+    elif diff-k > 0 and lines[best-start] == wanted[0]
+        $"; its first line is at line {best-start + 1}, what follows differs (first diff at line {best-start + diff-k + 1})"
+    else
+        let spaces-only = best-start + diff-k < list.length(lines) and text.trim(lines[best-start + diff-k]) == text.trim(wanted[diff-k])
+        $"; closest match at line {best-start + 1}, first difference at line {best-start + diff-k + 1}" + (if spaces-only then " (spaces differ)" else "")
+    let there = [lines[k] for k in range(best-start, best-start + list.length(wanted)) if k < list.length(lines)]
+    why + ". The file has there:\n" + text.join(there, "\n") + "\nand not"
 
 # The lines at which the text begins.
 word _places(raw: String, old: String) -> List<Int>
@@ -104,6 +180,10 @@ word _places(raw: String, old: String) -> List<Int>
 ## > made("a b c", Edit("x", "b", "d")) try
 ## a d c
 word made(raw: String, one: Edit) -> String
+    if one.create
+        if raw != ""
+            return err(error.new("edit", one.path + ": file already exists and is not empty"))
+        return if one.new == "" then "" else (if text.ends-with(one.new, "\n") then one.new else one.new + "\n")
     if one.old == ""
         return err(error.new("edit", one.path + ": the text to look for is empty"))
     let parts = text.split(raw, one.old)
@@ -119,7 +199,20 @@ word made(raw: String, one: Edit) -> String
 word apply(edits: List<Edit>) -> List<String>
     let files: Map<String, String> = {}
     let places: Map<String, List<Int>> = {}
+    let created: Map<String, Bool> = {}
+    let order: List<String> = []
     for one in edits
+        if not list.contains(order, one.path)
+            list.append(order, one.path)
+        if one.create
+            let raw = match files[one.path]
+                case Option.Some(known)
+                    known
+                case Option.None
+                    if file.exists(one.path) then (file.read(one.path) try) else ""
+            files[one.path] = made(raw, one) try
+            created[one.path] = true
+            continue
         let raw = match files[one.path]
             case Option.Some(known)
                 known
@@ -134,12 +227,20 @@ word apply(edits: List<Edit>) -> List<String>
             let at = line + gone
             places[one.path] = list.concat([[if past > at then past + more else past for past in map.get(places, one.path, known)], [at]])
             gone += more
-    for path, raw in files
-        file.write(raw, path) try
+    for path in order
+        if map.get(created, path, false)
+            let dir = file.directory-of(path)
+            if dir != "" and dir != "." and not file.exists(dir)
+                file.make-folder(dir, parents: true) try
+        file.write(map.get(files, path, ""), path) try
     let out: List<String> = []
-    for path, lines in places
-        let shown = [int.to-string(line) for line in list.sort(lines)]
-        list.append(out, path + (if list.length(shown) == 1 then ": line " else ": lines ") + text.join(shown, ", "))
+    for path in order
+        let lines = map.get(places, path, [])
+        if map.get(created, path, false) and list.length(lines) == 0
+            list.append(out, path + ": new file")
+        else
+            let shown = [int.to-string(line) for line in list.sort(lines)]
+            list.append(out, path + (if list.length(shown) == 1 then ": line " else ": lines ") + text.join(shown, ", "))
     out
 
 word main()
