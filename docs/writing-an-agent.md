@@ -1,6 +1,6 @@
 # Writing an agent
 
-An agent is a Zhex program built on `agent.zhex`. This agent needs no account. Save it beside `agent.zhex`:
+An agent is a Zhex program built on `src/agent.zhex`. This agent needs no account. Save it in `src/` beside `agent.zhex`:
 
 ```zhex
 use agent
@@ -15,10 +15,10 @@ word main()
 Try the longer example from this folder:
 
 ```bash
-zhex run example.zhex init
-zhex run example.zhex tell "File the receipt"
-zhex run example.zhex run
-zhex run example.zhex status
+zhex run src/example.zhex init
+zhex run src/example.zhex tell "File the receipt"
+zhex run src/example.zhex run
+zhex run src/example.zhex status
 ```
 
 The clerk keeps its items, notes and session in `~/.zhex-agents/clerk/state.json`. A compiled agent takes `--home <folder>` and `run --step-limit <number>`. With `zhex run`, use `-home` and `-step-limit`. Zhex reserves flags that start with two dashes.
@@ -42,7 +42,7 @@ word main()
 
 `clerk --llm` prints one page in nine parts: what it is for, every way to talk to it, the commands with an example and what comes back, how to wait, exit statuses and what to do after each, what only the owner may decide, what it never does, how things stand now, and the names of the longer pages. `--llm config`, `--llm serve`, `--llm json` and `--llm files` print one longer page at a time. The first page is at most 5,000 characters, the config page at most 9,000, and each other page at most 6,000, checked by a test. The text of a ticket or a reply is never on a page, since it is not to be trusted as an instruction.
 
-`--llm` is looked at before any other word: no project, home folder, network or lock, and it changes nothing. Under `zhex run`, write `llm` instead of `--llm`, as in `zhex run example.zhex llm`. Every agent program also answers `status --json` with one version 1 document: `version`, `items` with `id`, `words`, `status`, `result`, and `notes` names.
+`--llm` is looked at before any other word: no project, home folder, network or lock, and it changes nothing. Under `zhex run`, write `llm` instead of `--llm`, as in `zhex run src/example.zhex llm`. Every agent program also answers `status --json` with one version 1 document: `version`, `items` with `id`, `words`, `status`, `result`, and `notes` names.
 
 The framework supplies the commands `init`, `tell`, `run`, `answer`, `status`, `help`, `serve` and `--llm`, the options `--home` and `--step-limit`, `HOME`, exit statuses, the state and session documents and files, and the ACP methods and session options. The task fields in `task.zhex` (`fields()`) and the project fields in `project.zhex` (`fields()`) are one list with default, meaning, who writes it and an example; the parsers take their known names from that list, and a test compares the tables in `docs/` with it. Environment variables and commands are tables too. `ticket`, `reviewer`, `example`, `runner` and `chat` have guides.
 
@@ -65,7 +65,7 @@ Only your account can read the state file. Only one run can hold the folder; wha
 
 ## The exact words
 
-`zhex doc agent.zhex` prints every public word of a module with its types and what it is for; the records stand at the top of each file. The parts below are in `agent.zhex`, `decide.zhex`, `watch.zhex`, `journal.zhex` and `budget.zhex`.
+`zhex doc src/agent.zhex` prints every public word of a module with its types and what it is for; the records stand at the top of each file. The parts below are in `agent.zhex`, `decide.zhex`, `watch.zhex`, `journal.zhex` and `budget.zhex`.
 
 ## Work in steps
 
@@ -147,14 +147,14 @@ word main()
 
 ## Let the owner choose who thinks
 
-`known.chosen("CLERK")` gives the agent that the variable `CLERK` names, OpenCode without it, with `CLERK_MODEL` and `CLERK_THINKING`. `known.limits("CLERK", "2.00")` takes the limit from `CLERK_MAX_COST`, and `known.settings` says all four in the guide:
+`use own` gives three words for choosing an agent from environment variables. `own.chosen("CLERK")` gives the agent that the variable `CLERK` names, OpenCode without it, with `CLERK_MODEL` and `CLERK_THINKING`. `own.limits("CLERK", "2.00")` takes the limit from `CLERK_MAX_COST`, and `own.settings` says all four in the guide:
 
 ```zhex
 agent.start(agent.Agent(
     name: "clerk",
-    executor: known.chosen("CLERK") try,
-    limits: known.limits("CLERK", "2.00"),
-    guide: guide.Guide(settings: known.settings("CLERK", "files receipts", "2.00"))))
+    executor: own.chosen("CLERK") try,
+    limits: own.limits("CLERK", "2.00"),
+    guide: guide.Guide(settings: own.settings("CLERK", "files receipts", "2.00"))))
 ```
 
 A test sets `CLERK_SCRIPT` to a file of answers with lines of `===` between them, and needs no account.
@@ -182,10 +182,10 @@ word main()
 `reader.zhex` uses all of this in about 120 lines, and has nothing to do with code: it waits for texts in a folder, decides which topic each belongs to, asks when it is not sure, remembers the answers and keeps a list for each topic.
 
 ```bash
-zhex run reader.zhex tell ~/inbox
-zhex run reader.zhex run -stay
-zhex run reader.zhex answer 1 "Garden"
-zhex run reader.zhex topics
+zhex run src/reader.zhex tell ~/inbox
+zhex run src/reader.zhex run -stay
+zhex run src/reader.zhex answer 1 "Garden"
+zhex run src/reader.zhex topics
 ```
 
 ## Hand out work
@@ -221,15 +221,15 @@ Each retry or send-back uses the permissions, model, thinking level and step lim
 
 `job.run-all(context, item, jobs, 2) try` runs up to two jobs at once. Give each job a different name. The pool runs jobs in separate processes and keeps jobs in the same worktree apart. Results come back in the order given. Each task has a log beside it.
 
-The pool starts `zhex run runner.zhex` from the current folder, or the command in `RUNNER`. To start the agent elsewhere, set `runner` on `agent.Agent` to a list such as `["zhex", "run", "/work/zhex-agents/runner.zhex"]` or `["/work/bin/runner"]`. The step gets that list in `context.runner`. A nonempty list takes precedence over `RUNNER`.
+The pool starts `zhex run src/runner.zhex` from the current folder, or the command in `RUNNER`. To start the agent elsewhere, set `runner` on `agent.Agent` to a list such as `["zhex", "run", "/work/zhex-agents/src/runner.zhex"]` or `["/work/bin/runner"]`. The step gets that list in `context.runner`. A nonempty list takes precedence over `RUNNER`.
 
 ## A reviewer
 
 `reviewer.zhex` is a small agent that reviews a change in a git repository, uncommitted work included. It changes nothing: the agent it thinks with works in a copy that is thrown away.
 
 ```bash
-zhex run reviewer.zhex tell "/path/to/repository main..my-branch"
-zhex run reviewer.zhex run
+zhex run src/reviewer.zhex tell "/path/to/repository main..my-branch"
+zhex run src/reviewer.zhex run
 ```
 
 It thinks with Codex and Codex's own settings unless you say otherwise. Set `REVIEWER` to another known agent, `REVIEWER_MODEL` to a model, and `REVIEWER_THINKING` to a level that agent offers.

@@ -8,10 +8,10 @@ Build the one program with `./install.sh`. It compiles `ticket.zhex` to `ticket`
 ./install.sh
 ```
 
-`zhex run ticket.zhex …` also works. Under `zhex run`, put an option that starts with `--` after `--`:
+`zhex run src/ticket.zhex …` also works. Under `zhex run`, put an option that starts with `--` after `--`:
 
 ```bash
-zhex run ticket.zhex change 12 -- --file findings.md
+zhex run src/ticket.zhex change 12 -- --file findings.md
 ```
 
 The ticket agent needs `gh` signed in, `rsync`, `flock` and `realpath`.

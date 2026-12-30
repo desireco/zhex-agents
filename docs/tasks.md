@@ -29,12 +29,12 @@ Add a test for the empty list to the parser tests, and fix what it finds.
 ```
 
 ```bash
-zhex run runner.zhex task.md
+zhex run src/runner.zhex task.md
 ```
 
 `status: next` is your go-ahead. The runner takes no other task, except one that an earlier run left at `building`.
 
-`runner --llm` prints one page for another agent, and `runner --llm config`, `serve`, `json` and `files` print longer pages. Under `zhex run`, write `zhex run runner.zhex llm`. It needs no task or state and changes nothing.
+`runner --llm` prints one page for another agent, and `runner --llm config`, `serve`, `json` and `files` print longer pages. Under `zhex run`, write `zhex run src/runner.zhex llm`. It needs no task or state and changes nothing.
 
 ## The task file
 
@@ -102,11 +102,11 @@ The agent is asked to end its reply with a line `done`, `blocked: <reason>` or `
 Put task files in one folder and run them together:
 
 ```bash
-zhex run many.zhex tasks
-zhex run many.zhex tasks 4
+zhex run src/many.zhex tasks
+zhex run src/many.zhex tasks 4
 ```
 
-It takes the `*.md` task files in the folder whose status is `next` or `building`, and runs at most `jobs` at a time, two by default. Each task is one ordinary run of `runner.zhex` in its own process, so one failure does not stop the others. What a run prints, on both streams, goes to `<task>.log` beside the task file (`task.md.log` for `task.md`). The command is `zhex run runner.zhex`; set `RUNNER` to replace it, split on spaces, for a compiled runner.
+It takes the `*.md` task files in the folder whose status is `next` or `building`, and runs at most `jobs` at a time, two by default. Each task is one ordinary run of `runner.zhex` in its own process, so one failure does not stop the others. What a run prints, on both streams, goes to `<task>.log` beside the task file (`task.md.log` for `task.md`). The command is `zhex run src/runner.zhex`; set `RUNNER` to replace it, split on spaces, for a compiled runner.
 
 Tasks start by `priority`, lowest number first, tasks without one last, then by file name. Two tasks with the same worktree never run at once, however the folder is spelled: the second waits, while the first waiting task whose worktree is free starts. Each task starts at most once in one call. A Markdown file that is not a task is named and skipped.
 

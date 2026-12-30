@@ -72,7 +72,7 @@ A cancelled agent gets up to 30 seconds to finish. The runner stops a silent age
 `runner usage` lists what each agent used in the last 24 hours and the last 5 hours, from the runner's own records. Every agent with a turn gets one line: how many turns it had, the dollars it spent or `cost not reported`, and the last plan it gave, with the time the window starts again when the agent gave one. A turn that failed or timed out counts too, so a line is written for every turn that began.
 
 ```bash
-zhex run runner.zhex usage
+zhex run src/runner.zhex usage
 ```
 
 The runner appends one line for each turn that begins to `~/.zhex-agents/usage.jsonl`, readable only by you. A line has the time, agent, model, dollars used that turn or `not reported`, the last plan the agent had given, and when its window starts again. It has no instruction, reply or path of the project. Set `ZHEX_USAGE_DIR` to keep the file in another folder. A task that runs on another machine leaves its usage lines on that machine.
