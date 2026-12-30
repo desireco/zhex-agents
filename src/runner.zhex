@@ -18,7 +18,7 @@ const commands = [
     guide.Command("remote-log", "remote-log", "runner remote-log", "Formats remote log lines from standard input as JSON lines."),
     guide.Command("usage", "usage", "zhex run runner.zhex usage", "Prints turns, dollars and last plan by agent for 24 hours and 5 hours."),
     guide.Command("doctor", "doctor [--machine <host>] [--request]", "zhex run runner.zhex doctor", "Prints JSON facts about this machine or another."),
-    guide.Command("machine", "machine install <host>", "./runner-native machine install sidian", "Sends the compiled runner to another machine."),
+    guide.Command("machine", "machine install <host>", "./runner-native machine install workshop", "Sends the compiled runner to another machine."),
     guide.Command("--llm", "--llm [config|serve|json|files]", "zhex run runner.zhex llm config", "Prints one guide page; under zhex run use llm.")
 ]
 
@@ -32,7 +32,7 @@ const environment = [
 
 ## The command options runner takes.
 const options = [
-    guide.Field(name: "--machine <host>", default: "none", meaning: "With doctor, show another machine's facts.", writer: "owner", example: "runner doctor --machine sidian", where: "option"),
+    guide.Field(name: "--machine <host>", default: "none", meaning: "With doctor, show another machine's facts.", writer: "owner", example: "runner doctor --machine workshop", where: "option"),
     guide.Field(name: "--request", default: "off", meaning: "With doctor, check a task's agent and worktree from one JSON line on stdin.", writer: "owner", example: "runner doctor --request", where: "option")
 ]
 

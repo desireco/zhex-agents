@@ -49,7 +49,7 @@ word write-standin(root: String, remote-home: String) -> String
         "printf '%s\\n' \"$$\" > '" + pidfile + "'",
         "for arg in \"$@\"; do printf 'arg:%s\\n' \"$arg\"; done >> '" + log + "'",
         "env >> '" + envlog + "'",
-        "if [ -f '" + offline + "' ]; then echo 'ssh: connect to host sidian port 22: Connection refused' >&2; exit 255; fi",
+        "if [ -f '" + offline + "' ]; then echo 'ssh: connect to host workshop port 22: Connection refused' >&2; exit 255; fi",
         "while [ $# -gt 0 ]; do",
         "    case \"$1\" in",
         "        -T) shift ;;",
@@ -87,7 +87,7 @@ word write-standin(root: String, remote-home: String) -> String
     path
 
 word task-text(_root: String, agent: String, workdir: String, more: String, script: String, ends: String) -> String
-    "---\ntitle: Try\nstatus: next\nmachine: sidian\nagent: " + agent + "\nworkdir: " + workdir + "\n" + more + "---\n\nscript: " + script + "\n" + ends
+    "---\ntitle: Try\nstatus: next\nmachine: workshop\nagent: " + agent + "\nworkdir: " + workdir + "\n" + more + "---\n\nscript: " + script + "\n" + ends
 
 word write-task(path: String, root: String, script: String, more: String = "", ends: String = "\n## Done when\n\n- true\n") -> String
     let agent = test-support.zhex() + " run " + root + "/agent.zhex"
@@ -147,14 +147,14 @@ word fake-runner(remote-home: String, body: String) -> Unit
     file.set-mode(path, 0o755) try
 
 word test-host-names()
-    check.true(remote.valid-host("sidian"))
-    check.true(remote.valid-host("user@sidian"))
+    check.true(remote.valid-host("workshop"))
+    check.true(remote.valid-host("user@workshop"))
     check.true(remote.valid-host("box-1.example_2"))
-    for bad in ["", "-sidian", "user@", "@sidian", "a b", "host;rm", "a@b@c", "host/name", "host:22", "user name@host", "user@-host"]
+    for bad in ["", "-workshop", "user@", "@workshop", "a b", "host;rm", "a@b@c", "host/name", "host:22", "user name@host", "user@-host"]
         check.false(remote.valid-host(bad), bad)
-    let sample = "---\nstatus: next\nmachine: sidian\nworkdir: /w\n---\n\nDo it.\n"
+    let sample = "---\nstatus: next\nmachine: workshop\nworkdir: /w\n---\n\nDo it.\n"
     let job = task.parse(sample) try
-    check.equal(job.machine, "sidian")
+    check.equal(job.machine, "workshop")
     check.equal(task.unknown-fields(sample) try, [])
     let root = test-support.scratch() try
     defer test-support.clean(root)
@@ -164,7 +164,7 @@ word test-host-names()
     copy-agent(root) try
     let path = root + "/task.md"
     let agent = test-support.zhex() + " run " + root + "/agent.zhex"
-    file.write(task-text(root, agent, root + "/work", "", "done", "\n## Done when\n\n- true\n") |> text.replace("machine: sidian", "machine: -bad"), path) try
+    file.write(task-text(root, agent, root + "/work", "", "done", "\n## Done when\n\n- true\n") |> text.replace("machine: workshop", "machine: -bad"), path) try
     let before = file.read(path) try
     let ran = run-task(root, path) try
     check.true(ran.exit-code != 0)
@@ -187,7 +187,7 @@ word test-a-task-on-a-machine-goes-to-review()
     check.equal(test-support.field(path, "status") try, "review")
     check.equal(test-support.field(path, "session") try, "scripted-1")
     check.equal(test-support.field(path, "attempts") try, "1")
-    check.equal(test-support.field(path, "machine") try, "sidian")
+    check.equal(test-support.field(path, "machine") try, "workshop")
     check.equal(test-support.field(path, "reply") try, "\"done\"")
     check.equal(test-support.field(path, "cost") try, "0.250000000")
     check.equal(test-support.field(path, "plan") try, "5h 5%, 7d 46%")
@@ -202,7 +202,7 @@ word test-a-task-on-a-machine-goes-to-review()
     check.true(text.index-of(sent, "script: usage") >= 0, sent)
     check.equal(test-support.sh(["stat", "-c", "%a", copy], ".") try, "600")
     let args = file.read(root + "/ssh-args.log") try
-    for wanted in ["-T", "BatchMode=yes", "ConnectTimeout=10", "StrictHostKeyChecking=yes", "sidian"]
+    for wanted in ["-T", "BatchMode=yes", "ConnectTimeout=10", "StrictHostKeyChecking=yes", "workshop"]
         check.true(text.index-of(args, wanted) >= 0, args)
     check.false(text.index-of(args, "script: done") >= 0, "the task text is not on a command line")
     check.false(text.index-of(args, root + "/work") >= 0, "the workdir is not on a command line")
@@ -233,10 +233,10 @@ word test-missing-pieces-leave-the-task-untouched()
     let runner = remote-home + "/.zhex-agents/bin/runner"
     let path = write-task(root + "/task.md", root, "done") try
     test-support.sh(["rm", "-f", runner], ".") try
-    expect-untouched(root, path, ["machine-missing", "runner", "runner machine install sidian"]) try
+    expect-untouched(root, path, ["machine-missing", "runner", "runner machine install workshop"]) try
     let version = int.to-string(remote.protocol)
     fake-runner(remote-home, "{\"version\":999,\"git\":true,\"bwrap\":true,\"agents\":{},\"missing\":[]}") try
-    expect-untouched(root, path, ["machine-missing", "999", "runner machine install sidian"]) try
+    expect-untouched(root, path, ["machine-missing", "999", "runner machine install workshop"]) try
     fake-runner(remote-home, "{\"version\":" + version + ",\"git\":false,\"bwrap\":true,\"agents\":{},\"missing\":[]}") try
     expect-untouched(root, path, ["machine-missing", "git"]) try
     fake-runner(remote-home, "{\"version\":" + version + ",\"git\":true,\"bwrap\":false,\"agents\":{},\"missing\":[\"bwrap is not installed\"]}") try
@@ -261,7 +261,7 @@ word test-missing-pieces-leave-the-task-untouched()
     let envlog = file.read(root + "/ssh-env.log") try
     check.false(text.index-of(envlog, "local-key-secret-298") >= 0, "the local key was not sent")
     file.write("", root + "/offline") try
-    expect-untouched(root, path, ["machine-unreachable", "sidian"]) try
+    expect-untouched(root, path, ["machine-unreachable", "workshop"]) try
     test-support.sh(["rm", "-f", root + "/offline"], ".") try
     wait-no-processes(root, 20000) try
 
@@ -281,7 +281,7 @@ word test-owner-edits-and-stops-during-a-run()
     check.equal(first.exit-code, 0, first.stderr)
     check.equal(test-support.field(path, "title") try, "Edited")
     check.equal(test-support.field(path, "status") try, "review")
-    check.equal(test-support.field(path, "machine") try, "sidian")
+    check.equal(test-support.field(path, "machine") try, "workshop")
     let agent = test-support.zhex() + " run " + root + "/agent.zhex"
     file.write(task-text(root, agent, root + "/work2", "", "owner-stops", "\n## Done when\n\n- true\n"), path) try
     let second = run-task(root, path) try
@@ -289,7 +289,7 @@ word test-owner-edits-and-stops-during-a-run()
     check.true(text.index-of(second.stderr, "taken-back") >= 0, second.stderr)
     check.equal(test-support.field(path, "status") try, "ready")
     check.equal(test-support.field(path, "attempts") try, "(missing)")
-    check.equal(test-support.field(path, "machine") try, "sidian")
+    check.equal(test-support.field(path, "machine") try, "workshop")
     wait-no-processes(root, 20000) try
 
 word test-broken-and-interrupted-runs-stop-and-continue()
@@ -377,32 +377,32 @@ word test-doctor-install-and-missing-runner()
         check.true(json.text(agents, name) try != "", name)
         check.equal(json.bool(available, name) try, true)
     let env-map: Map<String, String> = {"ZHEX_SSH": ssh}
-    let installed = process.run([binary, "machine", "install", "sidian"], process.ProcessOptions(env: env-map)) try
+    let installed = process.run([binary, "machine", "install", "workshop"], process.ProcessOptions(env: env-map)) try
     check.equal(installed.exit-code, 0, installed.stderr)
     check.true(text.index-of(installed.stdout, "installed") >= 0, installed.stdout)
-    check.true(text.index-of(installed.stdout, "sidian") >= 0, installed.stdout)
+    check.true(text.index-of(installed.stdout, "workshop") >= 0, installed.stdout)
     let runner = remote-home + "/.zhex-agents/bin/runner"
     check.true(file.exists(runner))
     check.equal(test-support.sh(["stat", "-c", "%a", runner], ".") try, "700")
     check.equal(file.size(runner) try, file.size(binary) try)
     check.false(file.exists(runner + ".next"))
-    let shown = process.run([binary, "doctor", "--machine", "sidian"], process.ProcessOptions(env: env-map)) try
+    let shown = process.run([binary, "doctor", "--machine", "workshop"], process.ProcessOptions(env: env-map)) try
     check.equal(shown.exit-code, 0, shown.stderr)
     check.equal(json.int(json.parse(text.trim(shown.stdout)) try, "version") try, remote.protocol)
-    let through = process.run([test-support.zhex(), "run", test-support.repo() try + "/src/runner.zhex", "--", "doctor", "--machine", "sidian"], process.ProcessOptions(env: env-map)) try
+    let through = process.run([test-support.zhex(), "run", test-support.repo() try + "/src/runner.zhex", "--", "doctor", "--machine", "workshop"], process.ProcessOptions(env: env-map)) try
     check.equal(through.exit-code, 0, through.stderr)
     check.equal(json.int(json.parse(text.trim(through.stdout)) try, "version") try, remote.protocol)
     let args = file.read(root + "/ssh-args.log") try
     check.true(text.index-of(args, "StrictHostKeyChecking=yes") >= 0, args)
     test-support.sh(["rm", "-f", runner], ".") try
-    let refused = process.run([test-support.zhex(), "run", test-support.repo() try + "/src/runner.zhex", "machine", "install", "sidian"], process.ProcessOptions(env: env-map)) try
+    let refused = process.run([test-support.zhex(), "run", test-support.repo() try + "/src/runner.zhex", "machine", "install", "workshop"], process.ProcessOptions(env: env-map)) try
     check.true(refused.exit-code != 0)
     check.true(text.index-of(refused.stderr, "compile") >= 0, refused.stderr)
     check.false(file.exists(runner))
-    let missing = process.run([binary, "doctor", "--machine", "sidian"], process.ProcessOptions(env: env-map)) try
+    let missing = process.run([binary, "doctor", "--machine", "workshop"], process.ProcessOptions(env: env-map)) try
     check.true(missing.exit-code != 0)
     check.true(text.index-of(missing.stderr, "runner") >= 0, missing.stderr)
-    check.true(text.index-of(missing.stderr, "runner machine install sidian") >= 0, missing.stderr)
+    check.true(text.index-of(missing.stderr, "runner machine install workshop") >= 0, missing.stderr)
     wait-no-processes(root, 20000) try
 
 word test-many-same-worktree-on-a-machine()
@@ -471,7 +471,7 @@ word test-login-shell-finds-the-agent()
     file.set-mode(login-agent, 0o755) try
     file.write("export PATH=\"" + bindir + ":$PATH\"\necho LOGIN-STDOUT-NOISE\necho LOGIN-STDERR-NOISE >&2\n", remote-home + "/.bash_profile") try
     let env-map: Map<String, String> = {"ZHEX_SSH": root + "/ssh.sh"}
-    let doctor = process.run([binary, "doctor", "--machine", "sidian"], process.ProcessOptions(env: env-map)) try
+    let doctor = process.run([binary, "doctor", "--machine", "workshop"], process.ProcessOptions(env: env-map)) try
     check.equal(doctor.exit-code, 0, doctor.stderr)
     let facts = json.parse(text.trim(doctor.stdout)) try
     check.equal(json.int(facts, "version") try, remote.protocol)
@@ -483,7 +483,7 @@ word test-login-shell-finds-the-agent()
     check.equal(test-support.field(path, "status") try, "review")
     wait-no-processes(root, 20000) try
 
-const _job-probe = "use agent\nuse job\nuse scripted\n\nword main()\n    let home = console.arg(0) catch \".\"\n    let tree = console.arg(1) catch \".\"\n    let worker = console.arg(2) catch \"\"\n    let context = agent.Context(scripted.new([], []), \"\", home)\n    let work = job.Job(name: \"build\", instruction: \"script: done\", checks: [\"true\"], workdir: tree, agent: worker, machine: \"sidian\")\n    let end = job.run(context, agent.Item(1, \"ship\"), work) catch problem\n        console.fail(error.code(problem) + \": \" + error.message(problem))\n    print(end.status)\n"
+const _job-probe = "use agent\nuse job\nuse scripted\n\nword main()\n    let home = console.arg(0) catch \".\"\n    let tree = console.arg(1) catch \".\"\n    let worker = console.arg(2) catch \"\"\n    let context = agent.Context(scripted.new([], []), \"\", home)\n    let work = job.Job(name: \"build\", instruction: \"script: done\", checks: [\"true\"], workdir: tree, agent: worker, machine: \"workshop\")\n    let end = job.run(context, agent.Item(1, \"ship\"), work) catch problem\n        console.fail(error.code(problem) + \": \" + error.message(problem))\n    print(end.status)\n"
 
 word test-a-job-on-a-machine()
     let root = test-support.scratch() try
@@ -502,7 +502,7 @@ word test-a-job-on-a-machine()
     check.equal(ran.exit-code, 0, ran.stderr)
     check.equal(text.trim(ran.stdout), "review")
     let saved = task.parse(file.read(root + "/jobs/1-build.md") try) try
-    check.equal(saved.machine, "sidian")
+    check.equal(saved.machine, "workshop")
     check.equal(saved.status, "review")
     let copies = [name for name in file.list(remote-home + "/.zhex-agents/remote") try if text.ends-with(name, ".md")]
     check.equal(list.length(copies), 1)

@@ -69,7 +69,7 @@ word fields() -> List<guide.Field>
         guide.Field(name: "model", default: "empty", meaning: "The model to use; empty lets the harness decide; zhex needs one.", writer: "you", example: "openai/test-model", where: "task file"),
         guide.Field(name: "thinking", default: "empty", meaning: "Thinking level; empty lets the harness decide; zhex takes low, medium or high.", writer: "you", example: "high", where: "task file"),
         guide.Field(name: "workdir", default: "required", meaning: "A folder in a linked git worktree; the agent works from its top folder.", writer: "you", example: "/work/app-trees/ticket-1", where: "task file"),
-        guide.Field(name: "machine", default: "empty", meaning: "Host to run on, as ssh knows it; empty runs here.", writer: "you", example: "sidian", where: "task file"),
+        guide.Field(name: "machine", default: "empty", meaning: "Host to run on, as ssh knows it; empty runs here.", writer: "you", example: "workshop", where: "task file"),
         guide.Field(name: "permissions", default: "refuse", meaning: "How to answer permission requests: refuse or allow-once.", writer: "you", example: "allow-once", where: "task file"),
         guide.Field(name: "max-cost", default: "1.00 for zhex, none for others", meaning: "Most dollars over all runs; at the limit it stops with limit-reached.", writer: "you", example: "0.50", where: "task file"),
         guide.Field(name: "max-plan", default: "none", meaning: "Whole percentage 1 to 100 of your plan; stops at limit-reached; codex is asked between turns only; not for zhex.", writer: "you", example: "80", where: "task file"),

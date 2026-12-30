@@ -1,6 +1,6 @@
 # Other machines
 
-Put `machine: sidian` in the task file. The value is a host name as `ssh` knows it: letters, digits, dots, hyphens and underscores, not starting with a hyphen, with an optional user before `@`. Without `machine`, nothing changes.
+Put `machine: workshop` in the task file. The value is a host name as `ssh` knows it: letters, digits, dots, hyphens and underscores, not starting with a hyphen, with an optional user before `@`. Without `machine`, nothing changes.
 
 The task file at home is the one that counts. Before the claim, the runner connects once and checks the machine with `runner doctor`. If the runner is missing or has a different protocol version, git, the agent's command or the worktree is missing, or the machine cannot be reached, it names what is wrong and leaves the task untouched. Then one SSH connection carries the run.
 
@@ -23,8 +23,8 @@ If the connection breaks, or you stop the run at home, the run there stops with 
 Compile the runner and send it:
 
 ```bash
-zhex compile --target=native -o runner-native runner.zhex
-./runner-native/runner-native machine install sidian
+zhex compile --target=native -o runner-native src/runner.zhex
+./runner-native/runner-native machine install workshop
 ```
 
 `runner machine install <host>` sends the running program itself when it is compiled, writes it beside `~/.zhex-agents/bin/runner`, moves it over, sets mode 700, and says what it did. Under `zhex run` it says to compile the runner first.
@@ -34,8 +34,8 @@ zhex compile --target=native -o runner-native runner.zhex
 `runner doctor` prints as JSON what this machine has: the runner's version, git, bwrap, and each known agent's command and whether it is available. `runner doctor --machine <host>` shows it for another machine.
 
 ```bash
-zhex run runner.zhex doctor
-zhex run runner.zhex -- doctor --machine sidian
+zhex run src/runner.zhex doctor
+zhex run src/runner.zhex -- doctor --machine workshop
 ```
 
 Under `zhex run`, put options that begin with two hyphens after `--`, as in the second command.

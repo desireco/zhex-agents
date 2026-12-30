@@ -55,7 +55,7 @@ Fields come first, one `key: value` on each line between two `---` lines. Everyt
 | model | you | empty | The model to use; empty lets the harness decide; zhex needs one. | openai/test-model |
 | thinking | you | empty | Thinking level; empty lets the harness decide; zhex takes low, medium or high. | high |
 | workdir | you | required | A folder in a linked git worktree; the agent works from its top folder. | /work/app-trees/ticket-1 |
-| machine | you | empty | Host to run on, as ssh knows it; empty runs here. | sidian |
+| machine | you | empty | Host to run on, as ssh knows it; empty runs here. | workshop |
 | permissions | you | refuse | How to answer permission requests: refuse or allow-once. | allow-once |
 | max-cost | you | 1.00 for zhex, none for others | Most dollars over all runs; at the limit it stops with limit-reached. | 0.50 |
 | max-plan | you | none | Whole percentage 1 to 100 of your plan; stops at limit-reached; codex is asked between turns only; not for zhex. | 80 |

@@ -6,9 +6,11 @@ You can also [write an agent of your own](docs/writing-an-agent.md), and use it 
 
 ## Install
 
-You need Zhex, `git`, and one coding agent that is signed in. Then, in this folder:
+You need [Zhex](https://desireco.github.io/zhex/docs/getting-started.html), `git`, and one coding agent that is signed in:
 
 ```bash
+git clone https://github.com/desireco/zhex-agents
+cd zhex-agents
 ./install.sh
 ```
 
@@ -150,7 +152,7 @@ Add a test for the empty list to the parser tests.
 - just test
 ```
 
-`zhex run runner.zhex task.md` prints `review` and exits 0 when the checks pass. See [docs/tasks.md](docs/tasks.md) for every field, several tasks, and exit statuses.
+`zhex run src/runner.zhex task.md` prints `review` and exits 0 when the checks pass. See [docs/tasks.md](docs/tasks.md) for every field, several tasks, and exit statuses.
 
 ## Talk with an agent
 
@@ -160,7 +162,7 @@ Add a test for the empty list to the parser tests.
 
 Every program can tell another agent how to use it. `ticket --llm` prints one page: what it is for, every way to talk to it, the commands, how to wait, exit statuses, what only you decide, what it never does, how things stand now, and the longer pages. One line in a project's `AGENTS.md` is enough: *for tickets, run `ticket --llm` first*.
 
-`--llm config`, `--llm serve`, `--llm json` and `--llm files` print one longer page at a time. `runner --llm`, `reviewer --llm`, `write --llm` and `example --llm` work the same way. Under `zhex run`, write `llm` instead of `--llm`: `zhex run ticket.zhex llm`. It needs no project, account or state file, and changes nothing. `ticket status --json` prints one JSON document (version 1) for a program that wants data.
+`--llm config`, `--llm serve`, `--llm json` and `--llm files` print one longer page at a time. `runner --llm`, `reviewer --llm`, `write --llm` and `example --llm` work the same way. Under `zhex run`, write `llm` instead of `--llm`: `zhex run src/ticket.zhex llm`. It needs no project, account or state file, and changes nothing. `ticket status --json` prints one JSON document (version 1) for a program that wants data.
 
 ## An agent in Zed
 
@@ -169,7 +171,7 @@ Zed speaks the Agent Client Protocol. Add the agent under `agent_servers` in Zed
 ```json
 {
   "agent_servers": {
-    "Zhex clerk": {"type": "custom", "command": "zhex", "args": ["run", "/full/path/to/zhex-agents/example.zhex", "serve"]}
+    "Zhex clerk": {"type": "custom", "command": "zhex", "args": ["run", "/full/path/to/zhex-agents/src/example.zhex", "serve"]}
   }
 }
 ```
@@ -177,7 +179,7 @@ Zed speaks the Agent Client Protocol. Add the agent under `agent_servers` in Zed
 ## What it cost and limits
 
 ```bash
-zhex run runner.zhex usage
+zhex run src/runner.zhex usage
 ```
 
 This lists what each agent used in the last 24 hours and the last 5 hours: turns, dollars, and the share of your plan when the agent tells it.
@@ -205,3 +207,7 @@ A task can have a limit: `max-cost: 0.50` in dollars, or `max-plan: 80` for a sh
 | [docs/serve.md](docs/serve.md) | Serving an agent over ACP, sessions, options, prompts, cancel, editors. |
 | [docs/executors.md](docs/executors.md) | The executor shape, known agents, live agents, events, the endpoint. |
 | [docs/developing.md](docs/developing.md) | Tests, modules, and how state is written. |
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). What was taken over from others is in [THIRD_PARTY.md](THIRD_PARTY.md).
