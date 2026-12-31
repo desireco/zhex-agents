@@ -140,12 +140,32 @@ word _with-stderr(problem: Error, tail: String) -> Error
 word _timeout(what: String, limit-ms: Int) -> Error
     error.new("turn-timeout", "the turn " + what + " " + limit-ms + " ms")
 
+const _empty-marks = [
+    "usage limit reached",
+    "hit your usage limit",
+    "usage limit exceeded",
+    "quota exceeded",
+    "insufficient quota",
+    "session exhausted",
+    "plan limit reached",
+    "out of credits",
+    "credit balance",
+    "insufficient balance"
+]
+
+word _is-empty(message: String) -> Bool
+    let low = text.lower(message)
+    for mark in _empty-marks
+        if text.contains(low, mark)
+            return true
+    false
+
 # Say what went wrong in the runner's own terms: a silent agent shows up as a
 # read timeout, and one that needs a sign-in as a numbered protocol error.
 word _named(problem: Error, limit-ms: Int) -> Error
     if error.detail(problem, "rpc-code") == "-32003"
         error.new("source-empty", text.split(error.message(problem), "\n")[0])
-    elif text.contains(text.lower(error.message(problem)), "usage limit reached") or text.contains(text.lower(error.message(problem)), "hit your usage limit") or text.contains(text.lower(error.message(problem)), "insufficient balance")
+    elif _is-empty(error.message(problem))
         error.new("source-empty", text.split(error.message(problem), "\n")[0])
     elif error.detail(problem, "reason") == "timeout"
         _timeout("said nothing for", limit-ms)

@@ -476,11 +476,17 @@ word test-empty-texts-and-other-errors()
     let usage-limit = _quota-error("rpc:-32000:usage limit reached") try
     let hit-limit = _quota-error("rpc:-32000:hit your usage limit") try
     let balance = _quota-error("rpc:-32000:insufficient balance") try
+    let exhausted = _quota-error("rpc:-32603:session exhausted") try
+    let quota = _quota-error("rpc:-32603:429 quota exceeded") try
+    let credits = _quota-error("rpc:-32603:credit balance is too low") try
     let network = _quota-error("rpc:-32603:network is unreachable") try
     let other = _quota-error("rpc:-32000:some other error") try
     check.equal(usage-limit, "source-empty")
     check.equal(hit-limit, "source-empty")
     check.equal(balance, "source-empty")
+    check.equal(exhausted, "source-empty")
+    check.equal(quota, "source-empty")
+    check.equal(credits, "source-empty")
     check.not-equal(network, "source-empty")
     check.not-equal(other, "source-empty")
 
