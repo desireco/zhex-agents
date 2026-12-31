@@ -9,11 +9,12 @@
 # where `====` belongs when another `>>>>` follows, are forgiven with a note;
 # a header with no edit behind it is refused. When the old text forgot the
 # file's indentation, that indentation is kept, or replaced by the new text's
-# own; a line the edit empties is taken out whole. Every text goes through a
-# temporary file beside its target and is renamed over it, so nothing is
-# written before every edit is known to fit, files already written are put
-# back when a later write fails, and a failure is said on standard output,
-# with what stayed behind, if anything did.
+# own; a line the edit empties is taken out whole. A file that exists is
+# written in place, so it keeps its mode, and its original bytes are put back
+# when a later write fails; a new file goes through a temporary file beside
+# its target that is renamed over it, so nothing is written before every edit
+# is known to fit, and a failure is said on standard output, with what stayed
+# behind, if anything did.
 
 const _form = """
     zhex-edit changes texts in files, all or none:
@@ -699,8 +700,8 @@ word _missing-folders(path: String) -> List<String>
     out
 
 # What stayed behind after a failed batch, said from the state of the files:
-# every file written before is read back and compared with what it held, and
-# every folder made is looked for.
+# every file written before, and the failing one, is read back and compared
+# with what it held, and every folder made is looked for.
 word _left-behind(batch: _Batch, written: List<String>, folders: List<String>) -> String
     let files: List<String> = []
     for path in written
@@ -726,11 +727,13 @@ word _left-behind(batch: _Batch, written: List<String>, folders: List<String>) -
         list.append(said, "these folders stayed behind: " + text.join(left, ", "))
     text.join(said, "\n")
 
-# Write a prepared batch whole: every text goes through a temporary file next
-# to its target and is renamed over it, so a failing write leaves the target
-# with its own bytes. When something fails, every file written before is put
-# back, the folders made for created files are removed deepest first, and the
-# message says what the files are now, decided from their state.
+# Write a prepared batch whole: a file that exists is written in place, so it
+# keeps its mode, and its original bytes are put back when a later write
+# fails; a new file goes through a temporary file next to its target that is
+# renamed over it, so a failing write leaves no partial file there. When
+# something fails, every file written before is put back, the folders made
+# for created files are removed deepest first, and the message says what the
+# files are now, decided from their state.
 word _write-batch(batch: _Batch) -> List<String>
     let written: List<String> = []
     let folders: List<String> = []
@@ -748,26 +751,32 @@ word _write-batch(batch: _Batch) -> List<String>
                     failed-path = path
                     failed-reason = error.message(problem)
             if failed-path == ""
-                let temp = path + ".zhex-edit-part"
-                file.write(map.get(batch.files, path, ""), temp) catch problem
-                    failed-path = path
-                    failed-reason = error.message(problem)
-                if failed-path == ""
-                    file.move(temp, path, overwrite: true) catch problem
+                if map.get(batch.existed, path, false)
+                    file.write(map.get(batch.files, path, ""), path) catch problem
                         failed-path = path
                         failed-reason = error.message(problem)
-                if failed-path != ""
-                    file.delete(temp) catch
-                        pass
+                else
+                    let temp = path + ".zhex-edit-part"
+                    file.write(map.get(batch.files, path, ""), temp) catch problem
+                        failed-path = path
+                        failed-reason = error.message(problem)
+                    if failed-path == ""
+                        file.move(temp, path, overwrite: true) catch problem
+                            failed-path = path
+                            failed-reason = error.message(problem)
+                    if failed-path != ""
+                        file.delete(temp) catch
+                            pass
                 if failed-path == ""
                     list.append(written, path)
     if failed-path != ""
-        for path in written
+        let checked = list.concat([written, [failed-path]])
+        for path in checked
             _put-back(path, map.get(batch.originals, path, ""), map.get(batch.existed, path, false))
         for folder in folders
             file.delete(folder) catch
                 pass
-        let message = _at-line(failed-path, map.get(batch.lines, failed-path, 0)) + ": " + failed-reason + "\n" + _left-behind(batch, written, folders)
+        let message = _at-line(failed-path, map.get(batch.lines, failed-path, 0)) + ": " + failed-reason + "\n" + _left-behind(batch, checked, folders)
         return err(error.new("edit", message))
     batch.summaries
 

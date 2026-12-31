@@ -839,6 +839,32 @@ word test-a-write-that-fails-halfway-leaves-the-target()
     check.equal(file.read(root + "/b") try, "two\n")
     check.false(file.exists(root + "/b.zhex-edit-part"), ran.stdout)
 
+# An edited file keeps its own mode: an executable script stays executable.
+word test-an-edited-script-keeps-its-mode()
+    let made = process.run(["mktemp", "-d"]) try
+    let root = text.trim(made.stdout)
+    defer file.delete-tree(root) catch
+        pass
+    file.write("#!/bin/sh\necho one\n", root + "/run.sh") try
+    process.run(["chmod", "755", root + "/run.sh"], process.ProcessOptions()) try
+    let ran = _ran([], "=== " + root + "/run.sh\n<<<<\necho one\n====\necho two\n>>>>\n") try
+    check.equal(ran.exit-code, 0, ran.stdout + ran.stderr)
+    check.equal(file.read(root + "/run.sh") try, "#!/bin/sh\necho two\n")
+    let mode = process.run(["stat", "-c", "%a", root + "/run.sh"], process.ProcessOptions()) try
+    check.equal(text.trim(mode.stdout), "755", mode.stdout + mode.stderr)
+
+# A new file gets the usual mode of a file just written.
+word test-a-new-file-gets-the-usual-mode()
+    let made = process.run(["mktemp", "-d"]) try
+    let root = text.trim(made.stdout)
+    defer file.delete-tree(root) catch
+        pass
+    let ran = _ran([], "=== new " + root + "/fresh.txt\ncontent\n>>>>\n") try
+    check.equal(ran.exit-code, 0, ran.stdout + ran.stderr)
+    check.equal(file.read(root + "/fresh.txt") try, "content\n")
+    let mode = process.run(["stat", "-c", "%a", root + "/fresh.txt"], process.ProcessOptions()) try
+    check.equal(text.trim(mode.stdout), "644", mode.stdout + mode.stderr)
+
 word _tool() -> String
     if file.exists("edit.zhex") then "edit.zhex" else "tools/edit.zhex"
 
