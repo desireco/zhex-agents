@@ -401,7 +401,7 @@ word test-a-read-that-fails-writes-nothing()
 word test-the-form-is-shorter-and-says-whose-new-text-is-open()
     let ran = _ran(["--help"], "") try
     check.equal(ran.exit-code, 0, ran.stdout + ran.stderr)
-    check.true(text.length(ran.stdout) < 875, int.to-string(text.length(ran.stdout)))
+    check.true(text.length(ran.stdout) < 1000, int.to-string(text.length(ran.stdout)))
     check.true(text.contains(ran.stdout, "whose new text is open"), ran.stdout)
     check.false(text.contains(ran.stdout, "whose `>>>>` is missing"), ran.stdout)
     check.true(text.contains(ran.stdout, "--check"), ran.stdout)
@@ -477,7 +477,7 @@ word test-the-success-line-says-the-size-of-each-change()
     file.write("one\ntwo\nthree\n", root + "/a") try
     let ran = _ran([], "=== " + root + "/a\n<<<<\none\n====\n1\n1\n1\n>>>>\n<<<<\nthree\n====\n>>>>\n") try
     check.equal(ran.exit-code, 0, ran.stdout + ran.stderr)
-    check.equal(ran.stdout, "edited " + root + "/a: lines 1, 5 (+3 -2)\n", ran.stdout)
+    check.equal(ran.stdout, "note: " + root + "/a: the empty line at line 5 was removed\nedited " + root + "/a: lines 1, 5 (+3 -2)\n", ran.stdout)
     let created = _ran([], "=== " + root + "/new.txt\n<<<< new\nfirst\nsecond\n>>>>\n") try
     check.equal(created.exit-code, 0, created.stdout + created.stderr)
     check.true(text.contains(created.stdout, root + "/new.txt: new file, 2 lines"), created.stdout)
@@ -491,8 +491,8 @@ word test-old-text-that-fits-only-with-other-indentation()
     file.write("one\n  two\nthree\n", root + "/a") try
     let ran = _ran([], "=== " + root + "/a\n<<<<\n    one\ntwo\nthree\n====\nONE\nTWO\nTHREE\n>>>>\n") try
     check.equal(ran.exit-code, 0, ran.stdout + ran.stderr)
-    check.equal(file.read(root + "/a") try, "ONE\nTWO\nTHREE\n")
-    check.true(text.contains(ran.stdout, "note: " + root + "/a: the old text fits only with other indentation, at line 1"), ran.stdout)
+    check.equal(file.read(root + "/a") try, "ONE\n  TWO\nTHREE\n")
+    check.true(text.contains(ran.stdout, "note: " + root + "/a: the old text fits only with other indentation, at line 1; the indentation of the file was taken"), ran.stdout)
     file.write("  one\n  two\n  one\n  two\n", root + "/a") try
     let twice = _ran([], "=== " + root + "/a\n<<<<\none\ntwo\n====\nONE\nTWO\n>>>>\n") try
     check.equal(twice.exit-code, 1, twice.stdout + twice.stderr)
@@ -537,6 +537,126 @@ word test-the-flags-join-in-the-other-order()
     let second = _ran([], "=== " + root + "/a\n<<<< new\n<<<< all\none\n====\n1\n>>>>\n") try
     check.equal(second.exit-code, 0, second.stdout + second.stderr)
     check.equal(file.read(root + "/a") try, "1\n1\n")
+
+# The old text of the real requests stood behind the file's indentation. The
+# new text's own indentation replaces the file's, not doubles it (R1).
+word test-old-text-behind-indentation-is-not-doubled()
+    let made = process.run(["mktemp", "-d"]) try
+    let root = text.trim(made.stdout)
+    defer file.delete-tree(root) catch
+        pass
+    file.write("word go()\n    let found = Stand(one)\n    return found\n", root + "/a") try
+    let ran = _ran([], "=== " + root + "/a\n<<<<\nlet found = Stand(one)\n====\n    let root-language = one\n    let found = Stand(root-language)\n>>>>\n") try
+    check.equal(ran.exit-code, 0, ran.stdout + ran.stderr)
+    check.equal(file.read(root + "/a") try, "word go()\n    let root-language = one\n    let found = Stand(root-language)\n    return found\n")
+    check.true(text.contains(ran.stdout, "note: " + root + "/a: the old text stood indented at line 2; the indentation of the file was taken"), ran.stdout)
+    file.write("    b\n", root + "/c") try
+    let same = _ran([], "=== " + root + "/c\n<<<<\nb\n====\n    d\n>>>>\n") try
+    check.equal(same.exit-code, 0, same.stdout + same.stderr)
+    check.equal(file.read(root + "/c") try, "    d\n")
+
+# An old text whose lines are gone takes the whitespace on its ends and the
+# line breaks with it, so that no empty line stays behind (R3).
+word test-deleting-an-indented-line-leaves-no-empty-line()
+    let made = process.run(["mktemp", "-d"]) try
+    let root = text.trim(made.stdout)
+    defer file.delete-tree(root) catch
+        pass
+    file.write("word go()\n    let found = Stand(one)\n    return found\n", root + "/a") try
+    let ran = _ran([], "=== " + root + "/a\n<<<<\nlet found = Stand(one)\n====\n>>>>\n") try
+    check.equal(ran.exit-code, 0, ran.stdout + ran.stderr)
+    check.equal(file.read(root + "/a") try, "word go()\n    return found\n")
+    check.true(text.contains(ran.stdout, "note: " + root + "/a: the empty line at line 2 was removed"), ran.stdout)
+    file.write("one\ntwo\nthree\n", root + "/b") try
+    let whole = _ran([], "=== " + root + "/b\n<<<<\ntwo\n====\n>>>>\n") try
+    check.equal(whole.exit-code, 0, whole.stdout + whole.stderr)
+    check.equal(file.read(root + "/b") try, "one\nthree\n")
+    check.true(text.contains(whole.stdout, "note: " + root + "/b: the empty line at line 2 was removed"), whole.stdout)
+    file.write("a\n  b\n  c\nd\n", root + "/e") try
+    let many = _ran([], "=== " + root + "/e\n<<<<\nb\n  c\n====\n>>>>\n") try
+    check.equal(many.exit-code, 0, many.stdout + many.stderr)
+    check.equal(file.read(root + "/e") try, "a\nd\n")
+    check.true(text.contains(many.stdout, "note: " + root + "/e: the empty line at line 2 was removed"), many.stdout)
+
+# An other-indentation match keeps the file's indentation on every line the
+# request brings without its own (R2), and says so in its note.
+word test-an-other-indentation-match-keeps-the-file-indentation()
+    let made = process.run(["mktemp", "-d"]) try
+    let root = text.trim(made.stdout)
+    defer file.delete-tree(root) catch
+        pass
+    file.write("one\n  two\n  three\n", root + "/a") try
+    let ran = _ran([], "=== " + root + "/a\n<<<<\ntwo\nthree\n====\nTWO\nTHREE\n>>>>\n") try
+    check.equal(ran.exit-code, 0, ran.stdout + ran.stderr)
+    check.equal(file.read(root + "/a") try, "one\n  TWO\n  THREE\n")
+    check.true(text.contains(ran.stdout, "note: " + root + "/a: the old text fits only with other indentation, at line 2; the indentation of the file was taken"), ran.stdout)
+    file.write("one\n  two\n  three\n", root + "/a") try
+    let mixed = _ran([], "=== " + root + "/a\n<<<<\ntwo\nthree\n====\n    TWO\nTHREE\n>>>>\n") try
+    check.equal(mixed.exit-code, 0, mixed.stdout + mixed.stderr)
+    check.equal(file.read(root + "/a") try, "one\n    TWO\n  THREE\n")
+
+# Lines the request adds, and a request that brings its own indentation in the
+# old text and the new, are taken as they are written (R4).
+word test-added-lines-and-own-indentation-are-as-written()
+    let made = process.run(["mktemp", "-d"]) try
+    let root = text.trim(made.stdout)
+    defer file.delete-tree(root) catch
+        pass
+    file.write("a\n    b\nc\n", root + "/a") try
+    let ran = _ran([], "=== " + root + "/a\n<<<<\n    b\n====\n    x\n    y\n    z\n>>>>\n") try
+    check.equal(ran.exit-code, 0, ran.stdout + ran.stderr)
+    check.equal(file.read(root + "/a") try, "a\n    x\n    y\n    z\nc\n")
+    check.false(text.contains(ran.stdout, "note:"), ran.stdout)
+    file.write("      b\n", root + "/c") try
+    let deeper = _ran([], "=== " + root + "/c\n<<<<\n    b\n====\n    x\n>>>>\n") try
+    check.equal(deeper.exit-code, 0, deeper.stdout + deeper.stderr)
+    check.equal(file.read(root + "/c") try, "      x\n")
+    check.false(text.contains(deeper.stdout, "note:"), deeper.stdout)
+    file.write("  one\n", root + "/e") try
+    let added = _ran([], "=== " + root + "/e\n<<<<\none\n====\none\ntwo\n>>>>\n") try
+    check.equal(added.exit-code, 0, added.stdout + added.stderr)
+    check.equal(file.read(root + "/e") try, "  one\ntwo\n")
+
+# A piece in the middle of a line, behind or followed by something other than
+# whitespace, stays only itself, with no note (R5).
+word test-a-piece-in-the-middle-of-a-line-is-only-that()
+    let made = process.run(["mktemp", "-d"]) try
+    let root = text.trim(made.stdout)
+    defer file.delete-tree(root) catch
+        pass
+    file.write("a = b + c\n  d = b\ne\n", root + "/a") try
+    let ran = _ran([], "=== " + root + "/a\n<<<< all\nb\n====\nx\n>>>>\n") try
+    check.equal(ran.exit-code, 0, ran.stdout + ran.stderr)
+    check.equal(file.read(root + "/a") try, "a = x + c\n  d = x\ne\n")
+    check.false(text.contains(ran.stdout, "note:"), ran.stdout)
+    file.write("a = b + c\n", root + "/b") try
+    let gone = _ran([], "=== " + root + "/b\n<<<<\nb\n====\n>>>>\n") try
+    check.equal(gone.exit-code, 0, gone.stdout + gone.stderr)
+    check.equal(file.read(root + "/b") try, "a =  + c\n")
+    check.false(text.contains(gone.stdout, "note:"), gone.stdout)
+    file.write("    b; c\n", root + "/d") try
+    let kept = _ran([], "=== " + root + "/d\n<<<<\nb\n====\n    d\n>>>>\n") try
+    check.equal(kept.exit-code, 0, kept.stdout + kept.stderr)
+    check.equal(file.read(root + "/d") try, "        d; c\n")
+    check.false(text.contains(kept.stdout, "note:"), kept.stdout)
+
+# `--check` says the same notes and writes nothing.
+word test-check-reports-the-same-notes()
+    let made = process.run(["mktemp", "-d"]) try
+    let root = text.trim(made.stdout)
+    defer file.delete-tree(root) catch
+        pass
+    file.write("word go()\n    let found = Stand(one)\n    return found\n", root + "/a") try
+    let indented = _ran(["--check"], "=== " + root + "/a\n<<<<\nlet found = Stand(one)\n====\n    let root-language = one\n>>>>\n") try
+    check.equal(indented.exit-code, 0, indented.stdout + indented.stderr)
+    check.true(text.contains(indented.stdout, "note: " + root + "/a: the old text stood indented at line 2; the indentation of the file was taken"), indented.stdout)
+    check.true(text.contains(indented.stdout, "would edit " + root + "/a"), indented.stdout)
+    check.equal(file.read(root + "/a") try, "word go()\n    let found = Stand(one)\n    return found\n")
+    file.write("one\ntwo\nthree\n", root + "/b") try
+    let gone = _ran(["--check"], "=== " + root + "/b\n<<<<\ntwo\n====\n>>>>\n") try
+    check.equal(gone.exit-code, 0, gone.stdout + gone.stderr)
+    check.true(text.contains(gone.stdout, "note: " + root + "/b: the empty line at line 2 was removed"), gone.stdout)
+    check.equal(file.read(root + "/b") try, "one\ntwo\nthree\n")
 
 word _tool() -> String
     if file.exists("edit.zhex") then "edit.zhex" else "tools/edit.zhex"

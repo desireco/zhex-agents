@@ -7,9 +7,11 @@
 # content may follow straight away. A doubled opener with no old text yet, an
 # opener or file line that ends an edit whose new text is open, and a `>>>>`
 # where `====` belongs when another `>>>>` follows, are forgiven with a note.
-# Nothing is escaped, nothing is written before every edit is known to fit,
-# files already written are put back when a later write fails, and a failure
-# is said on standard output, with nothing written.
+# When the old text forgot the file's indentation, that indentation is kept,
+# or replaced by the new text's own; a line the edit empties is taken out
+# whole. Nothing is escaped, nothing is written before every edit is known to
+# fit, files already written are put back when a later write fails, and a
+# failure is said on standard output, with nothing written.
 
 const _form = """
     zhex-edit changes texts in files, all of the edits or none:
@@ -26,7 +28,7 @@ const _form = """
     E
 
     Use `<<<< all` for every place, `<<<< new` ... `>>>>` for a new or empty file, or `=== new path` followed directly by the content, up to `>>>>`, the next `===` line, or the end.
-    Edits follow each other; whole lines or parts of one are compared, nothing is escaped.
+    Edits follow each other; whole lines or parts of one are compared, nothing is escaped. When the old text forgot the file's indentation, it is kept or replaced by the new text's own; an emptied line is taken out whole; a note says so.
     A second `<<<<` straight after the first is one opener, and a new `<<<<` or `===` line ends an edit whose new text is open, with a note.
     A `>>>>` where `====` belongs is taken as `====` when another `>>>>` follows, with a note. Make yours longer for texts holding marks: <<<<<<, ======, >>>>>>.
     """
@@ -394,16 +396,117 @@ word _trim-places(raw: String, old: String) -> List<Int>
             list.append(out, start + 1)
     out
 
+# The offset of every line's first letter, to find where a place begins.
+word _line-starts(raw: String) -> List<Int>
+    let out: List<Int> = []
+    var at = 0
+    for line in text.split(raw, "\n")
+        list.append(out, at)
+        at += text.length(line) + 1
+    out
+
+# The line an offset stands on.
+word _line-of(starts: List<Int>, at: Int) -> Int
+    var i = list.length(starts) - 1
+    while starts[i] > at
+        i -= 1
+    i
+
+# The spaces and tabs a line begins with.
+word _indent(line: String) -> String
+    var n = 0
+    while n < text.length(line) and (text.slice(line, n, n + 1) == " " or text.slice(line, n, n + 1) == "\t")
+        n += 1
+    text.slice(line, 0, n)
+
+# Whether a text's first line brings its own indentation.
+word _brings-indent(one: String) -> Bool
+    text.starts-with(one, " ") or text.starts-with(one, "\t")
+
+# One exact place, with the help around it. When it stands behind only
+# whitespace and reaches the end of its line, the file's indentation is
+# replaced by the new text's own instead of doubled; an empty new text takes
+# the whitespace on its ends and the line breaks with it, so that no empty
+# line stays behind. A piece with something else on its line keeps only
+# itself. A note is returned when the place was helped.
+word _one-exact(raw: String, old: String, new: String, pos: Int, starts: List<Int>) -> (begin: Int, stop: Int, instead: String, note: String)
+    let end = pos + text.length(old)
+    let line-a = _line-of(starts, pos)
+    let line-b = _line-of(starts, end - 1)
+    let prefix = text.slice(raw, starts[line-a], pos)
+    let break-after = if line-b + 1 < list.length(starts) then starts[line-b + 1] - 1 else text.length(raw)
+    let suffix = text.slice(raw, end, break-after)
+    if text.trim(prefix) != "" or text.trim(suffix) != ""
+        return (begin: pos, stop: end, instead: new, note: "")
+    if new != ""
+        if _brings-indent(new) and not _brings-indent(text.split(old, "\n")[0]) and starts[line-a] < pos
+            return (begin: starts[line-a], stop: end, instead: new, note: $"the old text stood indented at line {line-a + 1}; the indentation of the file was taken")
+        return (begin: pos, stop: end, instead: new, note: "")
+    let stop = if line-b + 1 < list.length(starts) then starts[line-b + 1] else text.length(raw)
+    if starts[line-a] < pos or stop > end
+        return (begin: starts[line-a], stop: stop, instead: "", note: $"the empty line at line {line-a + 1} was removed")
+    (begin: pos, stop: end, instead: "", note: "")
+
+# The text with every exact place made, the notes the help earned, and the
+# lines the places begin on.
+word _exact(raw: String, one: Edit, parts: List<String>) -> (out: String, note: String, at: List<Int>)
+    let starts = _line-starts(raw)
+    let pieces: List<String> = []
+    let notes: List<String> = []
+    var taken = 0
+    var pos = text.length(parts[0])
+    for i in range(0, list.length(parts) - 1)
+        if pos >= taken
+            let got = _one-exact(raw, one.old, one.new, pos, starts)
+            list.append(pieces, text.slice(raw, taken, got.begin))
+            list.append(pieces, got.instead)
+            taken = got.stop
+            if got.note != ""
+                list.append(notes, $"note: {one.path}: {got.note}")
+        pos = pos + text.length(one.old) + text.length(parts[i + 1])
+    list.append(pieces, text.slice(raw, taken, text.length(raw)))
+    (out: text.join(pieces, ""), note: text.join(notes, "\n"), at: _places(raw, one.old))
+
+# The other-indentation match made: every replaced line that brought no
+# indentation of its own, in the old text and in the new, takes in front of
+# it the indentation of the file line it replaces; a line the request adds is
+# written as it stands. The note says when a line was helped.
+word _trim(raw: String, path: String, starts: List<Int>, old: String, new: String) -> (out: String, note: String)
+    let old-lines = text.split(old, "\n")
+    let new-lines = _new-lines(new)
+    let lines = text.split(raw, "\n")
+    let notes: List<String> = []
+    let replacements: List<List<String>> = []
+    for start in starts
+        let window: List<String> = []
+        var helped = false
+        for k in range(0, list.length(new-lines))
+            let line = new-lines[k]
+            var taken = line
+            if k < list.length(old-lines) and line != "" and not _brings-indent(line) and not _brings-indent(old-lines[k])
+                let at = start - 1 + k
+                if at < list.length(lines)
+                    let lead = _indent(lines[at])
+                    if lead != ""
+                        taken = lead + line
+                        helped = true
+            list.append(window, taken)
+        list.append(replacements, window)
+        list.append(notes, $"note: {path}: the old text fits only with other indentation, at line {start}" + (if helped then "; the indentation of the file was taken" else ""))
+    (out: _replace-windows(raw, starts, list.length(old-lines), replacements), note: text.join(notes, "\n"))
+
 # The text with whole lines from `count` on at each of `starts` (1-based)
-# replaced by `replacement`, as written.
-word _replace-windows(raw: String, starts: List<Int>, count: Int, replacement: List<String>) -> String
+# replaced by the replacement that belongs to it, as written.
+word _replace-windows(raw: String, starts: List<Int>, count: Int, replacements: List<List<String>>) -> String
     let lines = text.split(raw, "\n")
     let out: List<String> = []
     var i = 0
+    var at = 0
     while i < list.length(lines)
-        if list.contains(starts, i + 1)
-            for line in replacement
+        if at < list.length(starts) and starts[at] == i + 1
+            for line in replacements[at]
                 list.append(out, line)
+            at += 1
             i += count
         else
             list.append(out, lines[i])
@@ -429,14 +532,15 @@ word _made(raw: String, one: Edit) -> (out: String, note: String, at: List<Int>)
         let at = text.join([int.to-string(line) for line in _places(raw, one.old)], ", ")
         return err(error.new("edit", $"{_where(one)}: this text is there {found} times, at the lines {at}:\n{one.old}\nPut `all` behind `<<<<` to change every place, or take more of the text so that it is there once."))
     if found >= 1
-        return (out: text.join(parts, one.new), note: "", at: _places(raw, one.old))
+        let done = _exact(raw, one, parts)
+        return (out: done.out, note: done.note, at: done.at)
     let starts = _trim-places(raw, one.old)
     if list.length(starts) > 1 and not one.all
         let at = text.join([int.to-string(line) for line in starts], ", ")
         return err(error.new("edit", $"{_where(one)}: this text is there {list.length(starts)} times, at the lines {at}, but they differ only in whitespace from the text in the file:\n{one.old}\nTake more of the text so that it fits in one place only, or fix the spaces."))
     if list.length(starts) > 0
-        let notes = [$"note: {one.path}: the old text fits only with other indentation, at line {start}" for start in starts]
-        return (out: _replace-windows(raw, starts, _count-lines(one.old), _new-lines(one.new)), note: text.join(notes, "\n"), at: starts)
+        let made-out = _trim(raw, one.path, starts, one.old, one.new)
+        return (out: made-out.out, note: made-out.note, at: starts)
     let near = _near(raw, one.old)
     if near == ""
         return err(error.new("edit", _where(one) + ": this text is not there:\n" + one.old))
