@@ -46,7 +46,7 @@ word test-what-is-nearly-there-is-said()
 # behind every mistake in it. A failure is on standard output, not also on
 # standard error.
 word test-the-form-is-shown()
-    for args in [["--help"], ["notes.txt"], []]
+    for args in [["--help"], ["--bogus"], []]
         let ran = _ran(args, "") try
         check.equal(ran.exit-code, if args == ["--help"] then 0 else 1)
         check.true(text.contains(ran.stdout, "<<<<\nthe text as it is"), ran.stdout + ran.stderr)
@@ -87,7 +87,7 @@ word test-it-says-where-it-changed()
     let root = text.trim(made.stdout)
     file.write("one\ntwo\nthree\n", root + "/a") try
     let ran = _ran([], "=== " + root + "/a\n<<<<\none\n====\n1\n1\n>>>>\n<<<<\nthree\n====\n3\n>>>>\n") try
-    check.equal(ran.stdout, "edited " + root + "/a: lines 1, 4\n", ran.stderr)
+    check.equal(ran.stdout, "edited " + root + "/a: lines 1, 4 (+3 -2)\n", ran.stderr)
     check.equal(file.read(root + "/a") try, "1\n1\ntwo\n3\n")
     file.delete(root + "/a") try
     file.delete(root) try
@@ -294,12 +294,12 @@ word test-unreadable-stdin-says-nothing-was-written-and-shows-the-form()
     check.true(text.contains(ran.stdout, "<<<<\nthe text as it is"), ran.stdout + ran.stderr)
 
 word test-the-hint-shows-the-first-differing-line-with-whitespace-made-visible()
-    let tabbed = _why("a\n\tone\nthree\n", "a\n    one\nthree")
+    let tabbed = _why("a\n\tone\nthree\n", "a\n    one\nfour")
     check.false(text.contains(tabbed, "and not:"), tabbed)
     check.true(text.contains(tabbed, "line 2 of the text to look for and line 2 in the file"), tabbed)
     check.true(text.contains(tabbed, "\\t"), tabbed)
     check.false(text.contains(tabbed, "\tone"), tabbed)
-    let spaced = _why("one\ntwo \nthree\n", "one\ntwo\nthree")
+    let spaced = _why("one\ntwo \nthree\n", "one\ntwo\nfour")
     check.true(text.contains(spaced, "line 2 of the text to look for and line 2 in the file"), spaced)
     check.true(text.contains(spaced, "two·"), spaced)
 
@@ -331,6 +331,212 @@ word test-the-help-shows-the-three-forms()
     check.true(text.contains(ran.stdout, "<<<< new"), ran.stdout)
     check.true(text.contains(ran.stdout, "=== new path"), ran.stdout)
     check.true(text.contains(ran.stdout, "followed directly by the content"), ran.stdout)
+
+# A `>>>>` where `====` belongs is the separator when another `>>>>` follows.
+word test-a-close-where-the-separator-belongs-is-the-separator()
+    let made = process.run(["mktemp", "-d"]) try
+    let root = text.trim(made.stdout)
+    defer file.delete-tree(root) catch
+        pass
+    file.write("one\n", root + "/a") try
+    let ran = _ran([], "=== " + root + "/a\n<<<<\none\n>>>>\n1\n>>>>\n") try
+    check.equal(ran.exit-code, 0, ran.stdout + ran.stderr)
+    check.equal(file.read(root + "/a") try, "1\n")
+    check.true(text.contains(ran.stdout, "`>>>>` where `====` belongs"), ran.stdout)
+    file.write("one\n", root + "/a") try
+    let refused = _ran([], "=== " + root + "/a\n<<<<\none\n>>>>\n") try
+    check.equal(refused.exit-code, 1, refused.stdout + refused.stderr)
+    check.true(text.contains(refused.stdout, "nothing was written"), refused.stdout)
+    check.equal(file.read(root + "/a") try, "one\n")
+
+# A word behind `====` or `>>>>` is refused: only `<<<<` takes `all` or `new`.
+word test-a-word-behind-a-separator-or-close-is-refused()
+    let made = process.run(["mktemp", "-d"]) try
+    let root = text.trim(made.stdout)
+    defer file.delete-tree(root) catch
+        pass
+    file.write("one\n", root + "/a") try
+    let closed = _ran([], "=== " + root + "/a\n<<<<\none\n====\n1\n>>>> all\n") try
+    check.equal(closed.exit-code, 1, closed.stdout + closed.stderr)
+    check.true(text.contains(closed.stdout, "line 6"), closed.stdout)
+    check.true(text.contains(closed.stdout, "only `<<<<` takes `all` or `new`"), closed.stdout)
+    check.true(text.contains(closed.stdout, "nothing was written"), closed.stdout)
+    check.equal(file.read(root + "/a") try, "one\n")
+    let separated = _ran([], "=== " + root + "/a\n<<<<\none\n==== all\n1\n>>>>\n") try
+    check.equal(separated.exit-code, 1, separated.stdout + separated.stderr)
+    check.true(text.contains(separated.stdout, "line 4"), separated.stdout)
+    check.true(text.contains(separated.stdout, "only `<<<<` takes `all` or `new`"), separated.stdout)
+    check.equal(file.read(root + "/a") try, "one\n")
+
+# A failing write puts back every file already written in the run. The second
+# target stands under a plain file, so writing it fails.
+word test-a-write-that-fails-puts-back-what-was-written()
+    let made = process.run(["mktemp", "-d"]) try
+    let root = text.trim(made.stdout)
+    defer file.delete-tree(root) catch
+        pass
+    file.write("one\n", root + "/a") try
+    file.write("block\n", root + "/blocker") try
+    let ran = _ran([], "=== " + root + "/a\n<<<<\none\n====\n1\n>>>>\n=== new " + root + "/blocker/b\ncontent\n>>>>\n") try
+    check.equal(ran.exit-code, 1, ran.stdout + ran.stderr)
+    check.equal(file.read(root + "/a") try, "one\n")
+    check.true(text.contains(ran.stdout, root + "/blocker/b"), ran.stdout)
+    check.true(text.contains(ran.stdout, "nothing was written"), ran.stdout)
+    check.equal(ran.stderr, "", ran.stdout)
+
+# A failing read is found before anything is written.
+word test-a-read-that-fails-writes-nothing()
+    let made = process.run(["mktemp", "-d"]) try
+    let root = text.trim(made.stdout)
+    defer file.delete-tree(root) catch
+        pass
+    file.write("one\n", root + "/a") try
+    file.make-folder(root + "/dir", parents: true) try
+    let ran = _ran([], "=== " + root + "/a\n<<<<\none\n====\n1\n>>>>\n=== " + root + "/dir\n<<<<\ncontent\n====\nx\n>>>>\n") try
+    check.equal(ran.exit-code, 1, ran.stdout + ran.stderr)
+    check.equal(file.read(root + "/a") try, "one\n")
+    check.true(text.contains(ran.stdout, root + "/dir"), ran.stdout)
+    check.true(text.contains(ran.stdout, "nothing was written"), ran.stdout)
+
+word test-the-form-is-shorter-and-says-whose-new-text-is-open()
+    let ran = _ran(["--help"], "") try
+    check.equal(ran.exit-code, 0, ran.stdout + ran.stderr)
+    check.true(text.length(ran.stdout) < 875, int.to-string(text.length(ran.stdout)))
+    check.true(text.contains(ran.stdout, "whose new text is open"), ran.stdout)
+    check.false(text.contains(ran.stdout, "whose `>>>>` is missing"), ran.stdout)
+    check.true(text.contains(ran.stdout, "--check"), ran.stdout)
+
+# `=== new a.txt` followed by another header creates a.txt empty.
+word test-new-path-then-another-header-creates-the-first-empty()
+    let made = process.run(["mktemp", "-d"]) try
+    let root = text.trim(made.stdout)
+    defer file.delete-tree(root) catch
+        pass
+    let ran = _ran([], "=== new " + root + "/a.txt\n=== new " + root + "/b.txt\nhello\n>>>>\n") try
+    check.equal(ran.exit-code, 0, ran.stdout + ran.stderr)
+    check.equal(file.read(root + "/a.txt") try, "")
+    check.equal(file.read(root + "/b.txt") try, "hello\n")
+    check.true(text.contains(ran.stdout, root + "/a.txt: new file, 0 lines"), ran.stdout)
+
+word test-a-new-path-on-a-full-file-names-new-path-in-the-hint()
+    let made = process.run(["mktemp", "-d"]) try
+    let root = text.trim(made.stdout)
+    defer file.delete-tree(root) catch
+        pass
+    file.write("old\n", root + "/a") try
+    let ran = _ran([], "=== new " + root + "/a\nnew\n>>>>\n") try
+    check.equal(ran.exit-code, 1, ran.stdout + ran.stderr)
+    check.true(text.contains(ran.stdout, "`=== new path` is for a file that is not there or is empty"), ran.stdout)
+    check.true(text.contains(ran.stdout, "nothing was written"), ran.stdout)
+    check.equal(file.read(root + "/a") try, "old\n")
+
+# The only plain argument is a request file; other arguments are refused.
+word test-the-request-comes-from-the-file-behind-the-command()
+    let made = process.run(["mktemp", "-d"]) try
+    let root = text.trim(made.stdout)
+    defer file.delete-tree(root) catch
+        pass
+    file.write("one\n", root + "/a") try
+    file.write("=== " + root + "/a\n<<<<\none\n====\n1\n>>>>\n", root + "/request.txt") try
+    let ran = _ran([root + "/request.txt"], "") try
+    check.equal(ran.exit-code, 0, ran.stdout + ran.stderr)
+    check.equal(file.read(root + "/a") try, "1\n")
+    file.write("one\n", root + "/a") try
+    let refused = _ran([root + "/request.txt", root + "/a"], "") try
+    check.equal(refused.exit-code, 1, refused.stdout + refused.stderr)
+    check.true(text.contains(refused.stdout, "nothing was written"), refused.stdout)
+    check.equal(file.read(root + "/a") try, "one\n")
+
+word test-check-would-edit-and-writes-nothing()
+    let made = process.run(["mktemp", "-d"]) try
+    let root = text.trim(made.stdout)
+    defer file.delete-tree(root) catch
+        pass
+    file.write("one\ntwo\n", root + "/a") try
+    let request = "=== " + root + "/a\n<<<<\none\n====\n1\n>>>>\n"
+    let ran = _ran(["--check"], request) try
+    check.equal(ran.exit-code, 0, ran.stdout + ran.stderr)
+    check.true(text.starts-with(ran.stdout, "would edit " + root + "/a: line 1 (+1 -1)"), ran.stdout)
+    check.equal(file.read(root + "/a") try, "one\ntwo\n")
+    file.write(request, root + "/request.txt") try
+    let from-file = _ran(["--check", root + "/request.txt"], "") try
+    check.equal(from-file.exit-code, 0, from-file.stdout + from-file.stderr)
+    check.true(text.starts-with(from-file.stdout, "would edit "), from-file.stdout)
+    check.equal(file.read(root + "/a") try, "one\ntwo\n")
+    let failed = _ran(["--check"], "=== " + root + "/a\n<<<<\nmissing\n====\nx\n>>>>\n") try
+    check.equal(failed.exit-code, 1, failed.stdout + failed.stderr)
+    check.true(text.contains(failed.stdout, "is not there"), failed.stdout)
+    check.true(text.contains(failed.stdout, "nothing was written"), failed.stdout)
+    check.equal(file.read(root + "/a") try, "one\ntwo\n")
+
+word test-the-success-line-says-the-size-of-each-change()
+    let made = process.run(["mktemp", "-d"]) try
+    let root = text.trim(made.stdout)
+    defer file.delete-tree(root) catch
+        pass
+    file.write("one\ntwo\nthree\n", root + "/a") try
+    let ran = _ran([], "=== " + root + "/a\n<<<<\none\n====\n1\n1\n1\n>>>>\n<<<<\nthree\n====\n>>>>\n") try
+    check.equal(ran.exit-code, 0, ran.stdout + ran.stderr)
+    check.equal(ran.stdout, "edited " + root + "/a: lines 1, 5 (+3 -2)\n", ran.stdout)
+    let created = _ran([], "=== " + root + "/new.txt\n<<<< new\nfirst\nsecond\n>>>>\n") try
+    check.equal(created.exit-code, 0, created.stdout + created.stderr)
+    check.true(text.contains(created.stdout, root + "/new.txt: new file, 2 lines"), created.stdout)
+
+# Old text that fits only with other indentation is matched once, with a note.
+word test-old-text-that-fits-only-with-other-indentation()
+    let made = process.run(["mktemp", "-d"]) try
+    let root = text.trim(made.stdout)
+    defer file.delete-tree(root) catch
+        pass
+    file.write("one\n  two\nthree\n", root + "/a") try
+    let ran = _ran([], "=== " + root + "/a\n<<<<\n    one\ntwo\nthree\n====\nONE\nTWO\nTHREE\n>>>>\n") try
+    check.equal(ran.exit-code, 0, ran.stdout + ran.stderr)
+    check.equal(file.read(root + "/a") try, "ONE\nTWO\nTHREE\n")
+    check.true(text.contains(ran.stdout, "note: " + root + "/a: the old text fits only with other indentation, at line 1"), ran.stdout)
+    file.write("  one\n  two\n  one\n  two\n", root + "/a") try
+    let twice = _ran([], "=== " + root + "/a\n<<<<\none\ntwo\n====\nONE\nTWO\n>>>>\n") try
+    check.equal(twice.exit-code, 1, twice.stdout + twice.stderr)
+    check.true(text.contains(twice.stdout, "there 2 times"), twice.stdout)
+    check.true(text.contains(twice.stdout, "differ only in whitespace"), twice.stdout)
+    check.true(text.contains(twice.stdout, "nothing was written"), twice.stdout)
+    check.equal(file.read(root + "/a") try, "  one\n  two\n  one\n  two\n")
+
+word test-crlf-marker-lines-are-markers()
+    let made = process.run(["mktemp", "-d"]) try
+    let root = text.trim(made.stdout)
+    defer file.delete-tree(root) catch
+        pass
+    file.write("one\ntwo\n", root + "/a") try
+    let ran = _ran([], "=== " + root + "/a\r\n<<<<\r\none\n==== \r\n1\n>>>>\r\n") try
+    check.equal(ran.exit-code, 0, ran.stdout + ran.stderr)
+    check.equal(file.read(root + "/a") try, "1\ntwo\n")
+    file.write("one\r\n", root + "/b") try
+    let kept = _ran([], "=== " + root + "/b\r\n<<<<\r\none\r\n====\r\n1\r\n>>>>\r\n") try
+    check.equal(kept.exit-code, 0, kept.stdout + kept.stderr)
+    check.equal(file.read(root + "/b") try, "1\r\n")
+
+word test-nothing-was-written-on-the-no-edit-and-refused-argument-paths()
+    let no-edit = _ran([], "") try
+    check.equal(no-edit.exit-code, 1, no-edit.stdout + no-edit.stderr)
+    check.true(text.contains(no-edit.stdout, "nothing was written"), no-edit.stdout)
+    let refused = _ran(["--bogus"], "") try
+    check.equal(refused.exit-code, 1, refused.stdout + refused.stderr)
+    check.true(text.contains(refused.stdout, "nothing was written"), refused.stdout)
+
+# `all` and `new` join on a doubled opener in either order.
+word test-the-flags-join-in-the-other-order()
+    let made = process.run(["mktemp", "-d"]) try
+    let root = text.trim(made.stdout)
+    defer file.delete-tree(root) catch
+        pass
+    file.write("one\none\n", root + "/a") try
+    let first = _ran([], "=== " + root + "/a\n<<<< all\n<<<< new\none\n====\n1\n>>>>\n") try
+    check.equal(first.exit-code, 0, first.stdout + first.stderr)
+    check.equal(file.read(root + "/a") try, "1\n1\n")
+    file.write("one\none\n", root + "/a") try
+    let second = _ran([], "=== " + root + "/a\n<<<< new\n<<<< all\none\n====\n1\n>>>>\n") try
+    check.equal(second.exit-code, 0, second.stdout + second.stderr)
+    check.equal(file.read(root + "/a") try, "1\n1\n")
 
 word _tool() -> String
     if file.exists("edit.zhex") then "edit.zhex" else "tools/edit.zhex"
