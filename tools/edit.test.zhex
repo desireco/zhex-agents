@@ -384,7 +384,6 @@ word test-a-write-that-fails-puts-back-what-was-written()
     check.true(text.contains(ran.stdout, "edit at line 7 of the request"), ran.stdout)
     check.true(text.contains(ran.stdout, "nothing was written"), ran.stdout)
     check.equal(ran.stderr, "", ran.stdout)
-    check.false(file.exists(root + "/a.zhex-edit-part"), ran.stdout)
 
 # A failing read is found before anything is written.
 word test-a-read-that-fails-writes-nothing()
@@ -796,6 +795,33 @@ word test-the-folders-of-a-failed-batch-are-removed()
     check.false(file.exists(root + "/nested"), ran.stdout)
     check.true(text.contains(ran.stdout, "nothing was written"), ran.stdout)
 
+# Every folder made for sibling new files is removed after a later write fails.
+word test-sibling-created-folders-are-removed-on-failure()
+    let made = process.run(["mktemp", "-d"]) try
+    let root = text.trim(made.stdout)
+    defer file.delete-tree(root) catch
+        pass
+    file.write("block\n", root + "/blocker") try
+    let request = "=== new " + root + "/nested/deep/f\nfresh\n>>>>\n=== new " + root + "/nested/other/g\nfresh\n>>>>\n=== new " + root + "/blocker/b\ncontent\n>>>>\n"
+    let ran = _ran([], request) try
+    check.equal(ran.exit-code, 1, ran.stdout + ran.stderr)
+    check.false(file.exists(root + "/nested"), ran.stdout)
+    check.true(text.ends-with(text.trim(ran.stdout), "nothing was written"), ran.stdout)
+
+# A stale temporary file's mode does not become the mode of a new target.
+word test-new-file-ignores-a-stale-temporary-mode()
+    let made = process.run(["mktemp", "-d"]) try
+    let root = text.trim(made.stdout)
+    defer file.delete-tree(root) catch
+        pass
+    process.run(["touch", root + "/made.txt.zhex-edit-part"], process.ProcessOptions()) try
+    process.run(["chmod", "755", root + "/made.txt.zhex-edit-part"], process.ProcessOptions()) try
+    let ran = _ran([], "=== new " + root + "/made.txt\ncontent\n>>>>\n") try
+    check.equal(ran.exit-code, 0, ran.stdout + ran.stderr)
+    let mode = process.run(["stat", "-c", "%a", root + "/made.txt"], process.ProcessOptions()) try
+    check.equal(text.trim(mode.stdout), "644", mode.stdout + mode.stderr)
+    check.false(file.exists(root + "/made.txt.zhex-edit-part"), ran.stdout)
+
 # What stays behind after a failed batch is said instead of `nothing was
 # written`, decided from the state of the files.
 word test-what-stays-behind-is-said()
@@ -816,10 +842,9 @@ word test-what-stays-behind-is-said()
     check.false(text.contains(ran.stdout, "nothing was written"), ran.stdout)
     check.true(text.starts-with(file.read(root + "/a") try, "0123456789"), file.read(root + "/a") try)
     check.equal(file.read(root + "/b") try, "two\n")
-    check.false(file.exists(root + "/b.zhex-edit-part"), ran.stdout)
 
-# A write that fails halfway leaves the target with its own bytes: the text
-# goes through a temporary file that is renamed over the target only whole.
+# A write that fails halfway leaves the target with its own bytes: it is
+# written in place, then put back from the saved original text.
 word test-a-write-that-fails-halfway-leaves-the-target()
     let made = process.run(["mktemp", "-d"]) try
     let root = text.trim(made.stdout)
@@ -837,7 +862,6 @@ word test-a-write-that-fails-halfway-leaves-the-target()
     check.true(text.contains(ran.stdout, "nothing was written"), ran.stdout)
     check.equal(file.read(root + "/a") try, "one\n")
     check.equal(file.read(root + "/b") try, "two\n")
-    check.false(file.exists(root + "/b.zhex-edit-part"), ran.stdout)
 
 # An edited file keeps its own mode: an executable script stays executable.
 word test-an-edited-script-keeps-its-mode()

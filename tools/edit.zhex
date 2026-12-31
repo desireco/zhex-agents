@@ -757,6 +757,8 @@ word _write-batch(batch: _Batch) -> List<String>
                         failed-reason = error.message(problem)
                 else
                     let temp = path + ".zhex-edit-part"
+                    file.delete(temp) catch
+                        pass
                     file.write(map.get(batch.files, path, ""), temp) catch problem
                         failed-path = path
                         failed-reason = error.message(problem)
@@ -773,9 +775,10 @@ word _write-batch(batch: _Batch) -> List<String>
         let checked = list.concat([written, [failed-path]])
         for path in checked
             _put-back(path, map.get(batch.originals, path, ""), map.get(batch.existed, path, false))
-        for folder in folders
-            file.delete(folder) catch
-                pass
+        for _ in range(0, list.length(folders))
+            for folder in folders
+                file.delete(folder) catch
+                    pass
         let message = _at-line(failed-path, map.get(batch.lines, failed-path, 0)) + ": " + failed-reason + "\n" + _left-behind(batch, checked, folders)
         return err(error.new("edit", message))
     batch.summaries
