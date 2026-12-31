@@ -6,30 +6,32 @@
 # (or empty ones) are written behind `<<<< new` or `=== new path`, whose
 # content may follow straight away. A doubled opener with no old text yet, an
 # opener or file line that ends an edit whose new text is open, and a `>>>>`
-# where `====` belongs when another `>>>>` follows, are forgiven with a note.
-# When the old text forgot the file's indentation, that indentation is kept,
-# or replaced by the new text's own; a line the edit empties is taken out
-# whole. Nothing is escaped, nothing is written before every edit is known to
-# fit, files already written are put back when a later write fails, and a
-# failure is said on standard output, with nothing written.
+# where `====` belongs when another `>>>>` follows, are forgiven with a note;
+# a header with no edit behind it is refused. When the old text forgot the
+# file's indentation, that indentation is kept, or replaced by the new text's
+# own; a line the edit empties is taken out whole. Every text goes through a
+# temporary file beside its target and is renamed over it, so nothing is
+# written before every edit is known to fit, files already written are put
+# back when a later write fails, and a failure is said on standard output,
+# with what stayed behind, if anything did.
 
 const _form = """
-    zhex-edit changes texts in files, all of the edits or none:
+    zhex-edit changes texts in files, all or none:
 
     zhex-edit [--check] [request-file]
 
     zhex-edit <<'E'
     === path/of/the/file
     <<<<
-    the text as it is, any number of lines, with its spaces
+    the text as it is, any lines, with its spaces
     ====
     the text as it should be, or nothing
     >>>>
     E
 
-    Use `<<<< all` for every place, `<<<< new` ... `>>>>` for a new or empty file, or `=== new path` followed directly by the content, up to `>>>>`, the next `===` line, or the end.
-    Edits follow each other; whole lines or parts of one are compared, nothing is escaped. When the old text forgot the file's indentation, it is kept or replaced by the new text's own; an emptied line is taken out whole; a note says so.
-    A second `<<<<` straight after the first is one opener, and a new `<<<<` or `===` line ends an edit whose new text is open, with a note.
+    Use `<<<< all` for every place, `<<<< new` ... `>>>>` for a new or empty file, or `=== new path` followed directly by the content, up to `>>>>`, a `===` line, or the end.
+    Edits follow each other; whole lines or parts of one are compared, nothing is escaped. The file's indentation is kept when the old text forgot it; an emptied line goes whole; notes say so.
+    A second `<<<<` right after the first is one opener; a new `<<<<` or `===` line ends an edit whose new text is open, with a note.
     A `>>>>` where `====` belongs is taken as `====` when another `>>>>` follows, with a note. Make yours longer for texts holding marks: <<<<<<, ======, >>>>>>.
     """
 
@@ -88,14 +90,13 @@ word _word-after(line: String, mark: String) -> Int
     n
 
 # Whether a `>>>>` of the same size stands in `lines` from `start` on, before
-# the next `===` header, the next opener of that size, or the end.
+# the next `===` header, the next opener of any size, or the end.
 word _another-close(lines: List<String>, start: Int, size: Int) -> Bool
     for j in range(start, list.length(lines))
         let cand = lines[j]
         if text.starts-with(cand, "=== ")
             return false
-        let opened = _open-marks(_bare(cand))
-        if opened.size > 0 and opened.size == size
+        if _open-marks(_bare(cand)).size > 0
             return false
         if _marks(_bare(cand), ">") == size
             return true
@@ -119,6 +120,7 @@ word _parse(raw: String) -> (edits: List<Edit>, notes: List<String>)
     var create = false
     var started-new = false
     var edit-line = 0
+    var header-used = false
     var old: List<String> = []
     var new: List<String> = []
     var number = 0
@@ -164,17 +166,22 @@ word _parse(raw: String) -> (edits: List<Edit>, notes: List<String>)
             if after-new and path != "" and (fresh or header)
                 list.append(out, Edit(path, "", "", false, true, header-line, true))
                 after-new = false
+                header-used = true
+            if path != "" and not after-new and not header-used and (fresh or header)
+                return err(_bad(header-line, $"{path} is named here but has no edit behind it; an edit needs `<<<<`, its text, `====`, the new text and `>>>>`"))
             if fresh
                 path = text.trim(text.slice(line, 8))
                 header-new = true
                 after-new = true
                 header-line = number
+                header-used = false
                 continue
             if header
                 path = text.trim(text.slice(line, 4))
                 header-new = false
                 after-new = false
                 header-line = number
+                header-used = false
                 continue
             if opened.size > 0
                 if path == ""
@@ -185,6 +192,7 @@ word _parse(raw: String) -> (edits: List<Edit>, notes: List<String>)
                 started-new = header-new
                 edit-line = number
                 after-new = false
+                header-used = true
                 old = []
                 new = []
                 part = if create then "pending" else "old"
@@ -194,8 +202,9 @@ word _parse(raw: String) -> (edits: List<Edit>, notes: List<String>)
                     return err(_bad(number, "say which file first, as in `=== new notes.txt`"))
                 list.append(out, Edit(path, "", "", false, true, header-line, true))
                 after-new = false
+                header-used = true
                 continue
-            if after-new and text.trim(line) != ""
+            if after-new
                 if path == ""
                     return err(_bad(number, "say which file first, as in `=== new notes.txt`"))
                 part = "direct"
@@ -207,6 +216,7 @@ word _parse(raw: String) -> (edits: List<Edit>, notes: List<String>)
                 old = []
                 new = [line]
                 after-new = false
+                header-used = true
                 continue
             if text.trim(line) == ""
                 continue
@@ -263,6 +273,8 @@ word _parse(raw: String) -> (edits: List<Edit>, notes: List<String>)
         list.append(out, Edit(path, "", text.join(new, "\n"), false, true, edit-line, true))
     elif after-new and path != ""
         list.append(out, Edit(path, "", "", false, true, header-line, true))
+    elif path != "" and not header-used
+        return err(_bad(header-line, $"{path} is named here but has no edit behind it; an edit needs `<<<<`, its text, `====`, the new text and `>>>>`"))
     elif part != ""
         return err(_bad(number, $"{path}: edit at line {edit-line} of the request reaches the end of the request without `>>>>`"))
     (edits: out, notes: notes)
@@ -428,31 +440,39 @@ word _brings-indent(one: String) -> Bool
 # replaced by the new text's own instead of doubled; an empty new text takes
 # the whitespace on its ends and the line breaks with it, so that no empty
 # line stays behind. A piece with something else on its line keeps only
-# itself. A note is returned when the place was helped.
-word _one-exact(raw: String, old: String, new: String, pos: Int, starts: List<Int>) -> (begin: Int, stop: Int, instead: String, note: String)
+# itself. A note is returned when the place was helped, and `step` is by how
+# many lines the place moves what stands below it.
+word _one-exact(raw: String, old: String, new: String, pos: Int, starts: List<Int>) -> (begin: Int, stop: Int, instead: String, note: String, step: Int)
     let end = pos + text.length(old)
     let line-a = _line-of(starts, pos)
     let line-b = _line-of(starts, end - 1)
+    let span = line-b - line-a + 1
     let prefix = text.slice(raw, starts[line-a], pos)
     let break-after = if line-b + 1 < list.length(starts) then starts[line-b + 1] - 1 else text.length(raw)
     let suffix = text.slice(raw, end, break-after)
     if text.trim(prefix) != "" or text.trim(suffix) != ""
-        return (begin: pos, stop: end, instead: new, note: "")
+        var kept = 0
+        if new != "" or prefix != "" or suffix != ""
+            kept = 1
+        return (begin: pos, stop: end, instead: new, note: "", step: (if new != "" then _count-lines(new) else kept) - span)
     if new != ""
         if _brings-indent(new) and not _brings-indent(text.split(old, "\n")[0]) and starts[line-a] < pos
-            return (begin: starts[line-a], stop: end, instead: new, note: $"the old text stood indented at line {line-a + 1}; the indentation of the file was taken")
-        return (begin: pos, stop: end, instead: new, note: "")
+            return (begin: starts[line-a], stop: end, instead: new, note: $"line {line-a + 1} was rewritten with the new text's own indentation", step: _count-lines(new) - span)
+        return (begin: pos, stop: end, instead: new, note: "", step: _count-lines(new) - span)
     let stop = if line-b + 1 < list.length(starts) then starts[line-b + 1] else text.length(raw)
     if starts[line-a] < pos or stop > end
-        return (begin: starts[line-a], stop: stop, instead: "", note: $"the empty line at line {line-a + 1} was removed")
-    (begin: pos, stop: end, instead: "", note: "")
+        return (begin: starts[line-a], stop: stop, instead: "", note: $"line {line-a + 1} was left empty and was taken out", step: -span)
+    (begin: pos, stop: end, instead: "", note: "", step: -span)
 
-# The text with every exact place made, the notes the help earned, and the
-# lines the places begin on.
-word _exact(raw: String, one: Edit, parts: List<String>) -> (out: String, note: String, at: List<Int>)
+# The text with every exact place made, the notes the help earned, the lines
+# the places begin on, and by how many lines each place moves what stands
+# below it.
+word _exact(raw: String, one: Edit, parts: List<String>) -> (out: String, note: String, at: List<Int>, steps: List<Int>)
     let starts = _line-starts(raw)
     let pieces: List<String> = []
     let notes: List<String> = []
+    let at: List<Int> = []
+    let steps: List<Int> = []
     var taken = 0
     var pos = text.length(parts[0])
     for i in range(0, list.length(parts) - 1)
@@ -461,11 +481,13 @@ word _exact(raw: String, one: Edit, parts: List<String>) -> (out: String, note: 
             list.append(pieces, text.slice(raw, taken, got.begin))
             list.append(pieces, got.instead)
             taken = got.stop
+            list.append(at, _line-of(starts, got.begin) + 1)
+            list.append(steps, got.step)
             if got.note != ""
                 list.append(notes, $"note: {one.path}: {got.note}")
         pos = pos + text.length(one.old) + text.length(parts[i + 1])
     list.append(pieces, text.slice(raw, taken, text.length(raw)))
-    (out: text.join(pieces, ""), note: text.join(notes, "\n"), at: _places(raw, one.old))
+    (out: text.join(pieces, ""), note: text.join(notes, "\n"), at: at, steps: steps)
 
 # The other-indentation match made: every replaced line that brought no
 # indentation of its own, in the old text and in the new, takes in front of
@@ -513,19 +535,25 @@ word _replace-windows(raw: String, starts: List<Int>, count: Int, replacements: 
             i += 1
     text.join(out, "\n")
 
-# Where an edit stands: its file, and its line in the request when it is known.
-word _where(one: Edit) -> String
-    if one.line > 0 then $"{one.path} (edit at line {one.line} of the request)" else one.path
+# The lines of the places that do not overlap, from the left: a place whose
+# lines another place already replaces is left out.
+word _without-overlap(starts: List<Int>, count: Int) -> List<Int>
+    let out: List<Int> = []
+    for start in starts
+        if list.length(out) == 0 or start >= out[list.length(out) - 1] + count
+            list.append(out, start)
+    out
 
 # The text with one edit made, the note it earned ("" when it earned none),
-# and the lines of the file, before the edit, at which it was made.
-word _made(raw: String, one: Edit) -> (out: String, note: String, at: List<Int>)
+# the lines of the file, before the edit, at which it was made, and by how
+# many lines each place moves what stands below it.
+word _made(raw: String, one: Edit) -> (out: String, note: String, at: List<Int>, steps: List<Int>)
     if one.old == ""
         if raw != ""
             let hint = if one.new-path then "`=== new path` is for a file that is not there or is empty" else "`<<<< new` is for a file that is not there or is empty"
             return err(error.new("edit", _where(one) + ": the file already exists and is not empty, and the text to look for is empty. " + hint + ", and an edit needs the exact text to replace"))
         let made-text = if one.new == "" then "" else (if text.ends-with(one.new, "\n") then one.new else one.new + "\n")
-        return (out: made-text, note: "", at: [])
+        return (out: made-text, note: "", at: [], steps: [])
     let parts = text.split(raw, one.old)
     let found = list.length(parts) - 1
     if found > 1 and not one.all
@@ -533,14 +561,17 @@ word _made(raw: String, one: Edit) -> (out: String, note: String, at: List<Int>)
         return err(error.new("edit", $"{_where(one)}: this text is there {found} times, at the lines {at}:\n{one.old}\nPut `all` behind `<<<<` to change every place, or take more of the text so that it is there once."))
     if found >= 1
         let done = _exact(raw, one, parts)
-        return (out: done.out, note: done.note, at: done.at)
-    let starts = _trim-places(raw, one.old)
+        return (out: done.out, note: done.note, at: done.at, steps: done.steps)
+    let starts = _without-overlap(_trim-places(raw, one.old), _count-lines(one.old))
     if list.length(starts) > 1 and not one.all
         let at = text.join([int.to-string(line) for line in starts], ", ")
         return err(error.new("edit", $"{_where(one)}: this text is there {list.length(starts)} times, at the lines {at}, but they differ only in whitespace from the text in the file:\n{one.old}\nTake more of the text so that it fits in one place only, or fix the spaces."))
     if list.length(starts) > 0
         let made-out = _trim(raw, one.path, starts, one.old, one.new)
-        return (out: made-out.out, note: made-out.note, at: starts)
+        let steps: List<Int> = []
+        for _ in starts
+            list.append(steps, _count-lines(one.new) - _count-lines(one.old))
+        return (out: made-out.out, note: made-out.note, at: starts, steps: steps)
     let near = _near(raw, one.old)
     if near == ""
         return err(error.new("edit", _where(one) + ": this text is not there:\n" + one.old))
@@ -565,6 +596,17 @@ type _Batch = record
     created: Map<String, Bool>
     summaries: List<String>
     notes: List<String>
+    lines: Map<String, Int>
+
+# A path with the edit of the request that reached it, for messages.
+word _at-line(path: String, line: Int) -> String
+    if line > 0
+        return $"{path} (edit at line {line} of the request)"
+    path
+
+# Where an edit stands: its file, and its line in the request when it is known.
+word _where(one: Edit) -> String
+    _at-line(one.path, one.line)
 
 # Whether a path is there; a path under a plain file cannot be there, and
 # asking after it fails rather than saying no.
@@ -574,11 +616,11 @@ word _there(path: String) -> Bool
     yes
 
 # What a file held before the edits, and whether it was there.
-word _original(path: String) -> (body: String, existed: Bool)
+word _original(path: String, line: Int) -> (body: String, existed: Bool)
     if not _there(path)
         return (body: "", existed: false)
     let raw = file.read(path) catch problem
-        return err(error.new("edit", path + ": cannot read it: " + error.message(problem)))
+        return err(error.new("edit", _at-line(path, line) + ": cannot read it: " + error.message(problem)))
     (body: raw, existed: true)
 
 # Make every edit in memory; read and match everything before any write.
@@ -590,14 +632,16 @@ word _prepare(edits: List<Edit>) -> _Batch
     let created: Map<String, Bool> = {}
     let adds: Map<String, Int> = {}
     let removes: Map<String, Int> = {}
+    let lines: Map<String, Int> = {}
     let notes: List<String> = []
     let order: List<String> = []
     for one in edits
         if not list.contains(order, one.path)
             list.append(order, one.path)
-            let first = _original(one.path) try
+            let first = _original(one.path, one.line) try
             originals[one.path] = first.body
             existed[one.path] = first.existed
+            lines[one.path] = one.line
         let raw = match files[one.path]
             case Option.Some(known)
                 known
@@ -609,29 +653,30 @@ word _prepare(edits: List<Edit>) -> _Batch
             list.append(notes, done.note)
         if one.old == "" and raw == ""
             created[one.path] = true
-        adds[one.path] = map.get(adds, one.path, 0) + _count-lines(one.new)
-        removes[one.path] = map.get(removes, one.path, 0) + _count-lines(one.old)
+        adds[one.path] = map.get(adds, one.path, 0) + _count-lines(one.new) * list.length(done.at)
+        removes[one.path] = map.get(removes, one.path, 0) + _count-lines(one.old) * list.length(done.at)
         if one.old != ""
-            # What stands below moves by the lines that came or went.
-            let more = _count-lines(one.new) - _count-lines(one.old)
-            let known: List<Int> = map.get(places, one.path, [])
+            # What stands below moves by the lines each place came or went by.
             var gone = 0
-            for line in done.at
-                let at = line + gone
-                places[one.path] = list.concat([[if past > at then past + more else past for past in map.get(places, one.path, known)], [at]])
-                gone += more
+            for i in range(0, list.length(done.at))
+                let at = done.at[i] + gone
+                let known: List<Int> = map.get(places, one.path, [])
+                places[one.path] = list.concat([[if past > at then past + done.steps[i] else past for past in known], [at]])
+                gone = gone + done.steps[i]
     let summaries: List<String> = []
     for path in order
-        let lines = map.get(places, path, [])
-        if map.get(created, path, false) and list.length(lines) == 0
+        if map.get(created, path, false)
             let n = _file-lines(map.get(files, path, ""))
             list.append(summaries, path + ": new file, " + int.to-string(n) + (if n == 1 then " line" else " lines"))
         else
-            let shown = [int.to-string(line) for line in list.sort(lines)]
+            let shown: List<String> = []
+            for line in list.sort(map.get(places, path, []))
+                if line > 0 and not list.contains(shown, int.to-string(line))
+                    list.append(shown, int.to-string(line))
             let plus = map.get(adds, path, 0)
             let minus = map.get(removes, path, 0)
             list.append(summaries, path + (if list.length(shown) == 1 then ": line " else ": lines ") + text.join(shown, ", ") + $" (+{plus} -{minus})")
-    _Batch(files, order, originals, existed, created, summaries, notes)
+    _Batch(files, order, originals, existed, created, summaries, notes, lines)
 
 # Put one written file back as it was: its old text, or gone when it was not
 # there. False when that does not stand.
@@ -644,8 +689,48 @@ word _put-back(path: String, original: String, existed: Bool) -> Bool
         return false
     true
 
-# Write a prepared batch whole; when a write fails, put back every file
-# already written in this run.
+# The folders of a path that are not there, deepest first.
+word _missing-folders(path: String) -> List<String>
+    let out: List<String> = []
+    var dir = file.directory-of(path)
+    while dir != "" and dir != "." and not _there(dir)
+        list.append(out, dir)
+        dir = file.directory-of(dir)
+    out
+
+# What stayed behind after a failed batch, said from the state of the files:
+# every file written before is read back and compared with what it held, and
+# every folder made is looked for.
+word _left-behind(batch: _Batch, written: List<String>, folders: List<String>) -> String
+    let files: List<String> = []
+    for path in written
+        var same = false
+        if map.get(batch.existed, path, false)
+            let now = file.read(path) catch
+                ""
+            same = _there(path) and now == map.get(batch.originals, path, "")
+        else
+            same = not _there(path)
+        if not same
+            list.append(files, path)
+    let left: List<String> = []
+    for folder in folders
+        if _there(folder)
+            list.append(left, folder)
+    if list.length(files) == 0 and list.length(left) == 0
+        return "nothing was written"
+    let said: List<String> = []
+    if list.length(files) > 0
+        list.append(said, "could not be put back: " + text.join(files, ", "))
+    if list.length(left) > 0
+        list.append(said, "these folders stayed behind: " + text.join(left, ", "))
+    text.join(said, "\n")
+
+# Write a prepared batch whole: every text goes through a temporary file next
+# to its target and is renamed over it, so a failing write leaves the target
+# with its own bytes. When something fails, every file written before is put
+# back, the folders made for created files are removed deepest first, and the
+# message says what the files are now, decided from their state.
 word _write-batch(batch: _Batch) -> List<String>
     let written: List<String> = []
     let folders: List<String> = []
@@ -656,46 +741,43 @@ word _write-batch(batch: _Batch) -> List<String>
             let created-file = map.get(batch.created, path, false)
             let dir = file.directory-of(path)
             if created-file and dir != "" and dir != "." and not _there(dir)
+                for missing in _missing-folders(path)
+                    if not list.contains(folders, missing)
+                        list.append(folders, missing)
                 file.make-folder(dir, parents: true) catch problem
                     failed-path = path
                     failed-reason = error.message(problem)
-                if failed-path == ""
-                    list.append(folders, dir)
             if failed-path == ""
-                file.write(map.get(batch.files, path, ""), path) catch problem
+                let temp = path + ".zhex-edit-part"
+                file.write(map.get(batch.files, path, ""), temp) catch problem
                     failed-path = path
                     failed-reason = error.message(problem)
                 if failed-path == ""
+                    file.move(temp, path, overwrite: true) catch problem
+                        failed-path = path
+                        failed-reason = error.message(problem)
+                if failed-path != ""
+                    file.delete(temp) catch
+                        pass
+                if failed-path == ""
                     list.append(written, path)
     if failed-path != ""
-        let not-back: List<String> = []
         for path in written
-            let put = _put-back(path, map.get(batch.originals, path, ""), map.get(batch.existed, path, false))
-            if not put
-                list.append(not-back, path)
+            _put-back(path, map.get(batch.originals, path, ""), map.get(batch.existed, path, false))
         for folder in folders
             file.delete(folder) catch
                 pass
-        if list.length(not-back) == 0
-            return err(error.new("edit", failed-path + ": " + failed-reason + "\nnothing was written"))
-        return err(error.new("edit", failed-path + ": " + failed-reason + "\ncould not be put back: " + text.join(not-back, ", ")))
+        let message = _at-line(failed-path, map.get(batch.lines, failed-path, 0)) + ": " + failed-reason + "\n" + _left-behind(batch, written, folders)
+        return err(error.new("edit", message))
     batch.summaries
 
 ## Make the edits; for each file, where it changed.
 word apply(edits: List<Edit>) -> List<String>
-    let batch = _prepare(edits) try
+    let batch = _prepare(edits) catch problem
+        return err(error.new("edit", error.message(problem) + "\nnothing was written"))
     for note in batch.notes
         print(note)
     _write-batch(batch) try
-
-# How a failure of making the edits is said: with `nothing was written` when
-# that is true, and without it when files could not be put back.
-word _failure-text(problem: Error) -> String
-    let msg = error.message(problem)
-    if text.contains(msg, "nothing was written") or text.contains(msg, "could not be put back")
-        msg
-    else
-        msg + "\nnothing was written"
 
 ## Change the files the edits name, from standard input or the request file
 ## behind the command; `--check` only says what would change, and `--help`
@@ -737,7 +819,7 @@ word main()
         console.exit(1)
     if check
         let batch = _prepare(got.edits) catch problem
-            print(_failure-text(problem))
+            print(error.message(problem) + "\nnothing was written")
             console.exit(1)
         for note in got.notes
             print(note)
@@ -746,7 +828,7 @@ word main()
         print("would edit " + text.join(batch.summaries, "\nwould edit "))
         return
     let changed = apply(got.edits) catch problem
-        print(_failure-text(problem))
+        print(error.message(problem))
         console.exit(1)
     for note in got.notes
         print(note)
