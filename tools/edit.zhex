@@ -1,8 +1,11 @@
 # Change texts in files, all of them or none. `_form` shows how the edits are
 # written; they come on standard input. They are made in order. Every text has
 # to be in its file exactly once, or stands behind `<<<< all`. New files (or
-# empty ones) are written behind `<<<< new` or `=== new path`. Nothing is
-# escaped, and nothing is written before every edit is known to fit.
+# empty ones) are written behind `<<<< new` or `=== new path`, whose content
+# may follow straight away. A doubled opener with no old text yet, and an
+# opener or file line that ends an edit early, are forgiven with a note.
+# Nothing is escaped, nothing is written before every edit is known to fit,
+# and a failure is said on standard output, with nothing written.
 
 const _form = """
     zhex-edit changes texts in files, all of the edits or none:
@@ -19,21 +22,32 @@ const _form = """
     More edits follow each other, for the same file or behind another `===` line.
     Whole lines are compared or parts of one: nothing is escaped and nothing is a pattern.
     The text has to be in the file once; `<<<< all` changes every place it is at.
-    To create a new file (or write an empty one), use `<<<< new` ... `>>>>` (or `=== new path`).
+    To create a new file (or write an empty one), use `<<<< new` ... `>>>>`, or `=== new path`, which may be followed directly by the content, up to `>>>>`, the next `===` line, or the end.
+    A second `<<<<` straight after the first is taken as the same opener, and a new `<<<<` or `===` line ends an edit whose `>>>>` is missing; a note says so.
     When the text itself holds such marks, make yours longer: <<<<<<, ======, >>>>>>.
     """
 
-## One change of one file, as it was read; `all` changes every place, and
-## `create` writes a new (or empty) file.
+## One change of one file, as it was read; `all` changes every place, `create`
+## writes a new (or empty) file, and `line` is where the edit begins in the
+## request (0 when the edit was made by hand, as in tests).
 type Edit = record
     path: String
     old: String = ""
     new: String = ""
     all: Bool = false
     create: Bool = false
+    line: Int = 0
 
 word _bad(line: Int, what: String) -> Error
     error.new("edit", "line " + line + ": " + what)
+
+# A line with trailing spaces, tabs and a carriage return taken off, for
+# seeing whether it is a mark; the line itself is kept as it is.
+word _bare(line: String) -> String
+    var out = line
+    while text.ends-with(out, " ") or text.ends-with(out, "\t") or text.ends-with(out, "\r")
+        out = text.slice(out, 0, text.length(out) - 1)
+    out
 
 # How many of the mark a line is made of, 0 when there is something else.
 word _marks(line: String, mark: String) -> Int
@@ -49,53 +63,162 @@ word _open-marks(line: String) -> (size: Int, mode: String)
         return (size: n, mode: if n > 0 then "new" else "")
     (size: _marks(line, "<"), mode: "")
 
-## Read the edits out of the text above.
-word parse(raw: String) -> List<Edit>
+# Read the edits and the notes about forgiven mistakes out of the text above.
+# Parts are "" (between edits), "old" and "new" around `====`, "pending"
+# behind `<<<< new` before it is known whether a `====` follows (the lines so
+# far are kept in `old` until then), and "direct" behind `=== new path` when
+# the content follows with no opener.
+word _parse(raw: String) -> (edits: List<Edit>, notes: List<String>)
     let out: List<Edit> = []
+    let notes: List<String> = []
     var path = ""
     var header-new = false
+    var after-new = false
+    var header-line = 0
     var part = ""
     var size = 0
     var all = false
     var create = false
+    var started-new = false
+    var edit-line = 0
     var old: List<String> = []
     var new: List<String> = []
     var number = 0
     for line in text.split(raw, "\n")
         number = number + 1
-        let opened = _open-marks(line)
-        if part == "" and text.starts-with(line, "=== new ")
-            path = text.trim(text.slice(line, 8))
-            header-new = true
-        elif part == "" and text.starts-with(line, "=== ")
-            path = text.trim(text.slice(line, 4))
-            header-new = false
-        elif part == "" and opened.size > 0
-            if path == ""
-                return err(_bad(number, "say which file first, as in `=== notes.txt`"))
-            size = opened.size
-            all = opened.mode == "all"
-            create = opened.mode == "new"
-            part = if create then "new" else "old"
+        let bare = _bare(line)
+        let opened = _open-marks(bare)
+        let header = text.starts-with(line, "=== ")
+        let fresh = text.starts-with(line, "=== new ")
+        if part == "direct" and _marks(bare, ">") >= 4
+            list.append(out, Edit(path, "", text.join(new, "\n"), false, true, edit-line))
+            part = ""
+            new = []
+            continue
+        if part == "direct" and not header
+            list.append(new, line)
+            continue
+        if part == "direct" and header
+            list.append(out, Edit(path, "", text.join(new, "\n"), false, true, edit-line))
+            part = ""
+            new = []
+        if part == "new" and (header or (opened.size > 0 and opened.size == size))
+            let is-create = create or (started-new and list.length(old) == 0 and not all)
+            list.append(out, Edit(path, text.join(old, "\n"), text.join(new, "\n"), all, is-create, edit-line))
+            list.append(notes, $"note: the edit at line {edit-line} of the request for {path} ends at line {number}, before the next edit or file, as if `>>>>` stood there")
+            part = ""
             old = []
             new = []
-        elif part == "old" and _marks(line, "=") == size
-            part = "new"
-        elif part == "new" and create and list.length(new) == 0 and _marks(line, "=") == size
-            pass
-        elif part == "new" and _marks(line, ">") == size
-            let is-create = create or (header-new and list.length(old) == 0 and not all)
-            list.append(out, Edit(path, text.join(old, "\n"), text.join(new, "\n"), all, is-create))
+        if part == "pending" and (header or (opened.size > 0 and opened.size == size and list.length(old) > 0))
+            list.append(out, Edit(path, "", text.join(old, "\n"), all, true, edit-line))
+            list.append(notes, $"note: the edit at line {edit-line} of the request for {path} ends at line {number}, before the next edit or file, as if `>>>>` stood there")
             part = ""
-        elif part == "old"
-            list.append(old, line)
+            old = []
+            new = []
+        if part == ""
+            if fresh
+                path = text.trim(text.slice(line, 8))
+                header-new = true
+                after-new = true
+                header-line = number
+                continue
+            if header
+                path = text.trim(text.slice(line, 4))
+                header-new = false
+                after-new = false
+                header-line = number
+                continue
+            if opened.size > 0
+                if path == ""
+                    return err(_bad(number, "say which file first, as in `=== notes.txt`"))
+                size = opened.size
+                all = opened.mode == "all"
+                create = opened.mode == "new"
+                started-new = header-new
+                edit-line = number
+                after-new = false
+                old = []
+                new = []
+                part = if create then "pending" else "old"
+                continue
+            if after-new and _marks(bare, ">") >= 4
+                if path == ""
+                    return err(_bad(number, "say which file first, as in `=== new notes.txt`"))
+                list.append(out, Edit(path, "", "", false, true, header-line))
+                after-new = false
+                continue
+            if after-new and text.trim(line) != ""
+                if path == ""
+                    return err(_bad(number, "say which file first, as in `=== new notes.txt`"))
+                part = "direct"
+                edit-line = header-line
+                size = 0
+                all = false
+                create = true
+                started-new = true
+                old = []
+                new = [line]
+                after-new = false
+                continue
+            if text.trim(line) == ""
+                continue
+            return err(_bad(number, if path == "" then "this is in no edit: " + line else "this is in no edit in " + path + ": " + line))
+        if part == "old"
+            if _marks(bare, "=") == size
+                part = "new"
+            elif _marks(bare, ">") == size
+                return err(_bad(number, $"{path}: edit at line {edit-line} of the request ends here with `>>>>`, but its `====` line and its new text are missing"))
+            elif opened.size > 0 and opened.size == size
+                if list.length(old) > 0
+                    return err(_bad(number, $"{path}: a second `<<<<` here, but the edit at line {edit-line} of the request already has the text to look for; a second opener can only stand straight after the first, before any of that text"))
+                if opened.mode == "all"
+                    all = true
+                if opened.mode == "new"
+                    create = true
+                    part = "pending"
+                list.append(notes, $"note: lines {edit-line} and {number} both open the edit for {path}; taken as one opener")
+            else
+                list.append(old, line)
+        elif part == "pending"
+            if _marks(bare, "=") == size
+                part = "new"
+                if list.length(old) > 0
+                    create = false
+                    list.append(notes, $"note: the edit at line {edit-line} of the request for {path} says `<<<< new` but has a text to look for, so it is taken as a normal edit")
+            elif _marks(bare, ">") == size
+                list.append(out, Edit(path, "", text.join(old, "\n"), all, true, edit-line))
+                part = ""
+                old = []
+                new = []
+            elif opened.size > 0 and opened.size == size
+                if opened.mode == "all"
+                    all = true
+                list.append(notes, $"note: lines {edit-line} and {number} both open the edit for {path}; taken as one opener")
+            else
+                list.append(old, line)
         elif part == "new"
+            if _marks(bare, ">") == size
+                let is-create = create or (started-new and list.length(old) == 0 and not all)
+                list.append(out, Edit(path, text.join(old, "\n"), text.join(new, "\n"), all, is-create, edit-line))
+                part = ""
+                old = []
+                new = []
+            elif create and list.length(new) == 0 and _marks(bare, "=") == size
+                pass
+            else
+                list.append(new, line)
+        elif part == "direct"
             list.append(new, line)
-        elif text.trim(line) != ""
-            return err(_bad(number, "this is in no edit: " + line))
-    if part != ""
-        return err(_bad(number, "the last edit has no end, `" + text.repeat(">", size) + "`"))
-    out
+    if part == "direct"
+        list.append(out, Edit(path, "", text.join(new, "\n"), false, true, edit-line))
+    elif part != ""
+        return err(_bad(number, $"{path}: edit at line {edit-line} of the request reaches the end of the request without `>>>>`"))
+    (edits: out, notes: notes)
+
+## Read the edits out of the text above.
+word parse(raw: String) -> List<Edit>
+    let got = _parse(raw) try
+    got.edits
 
 word _window-score(lines: List<String>, wanted: List<String>, start: Int, counts: Map<String, Int>) -> Int
     var score = 0
@@ -119,6 +242,15 @@ word _window-score(lines: List<String>, wanted: List<String>, start: Int, counts
     if start >= 0 and start < list.length(lines) and text.trim(wanted[0]) != "" and text.trim(lines[start]) == text.trim(wanted[0])
         score += 5
     score
+
+# A line with its tabs and trailing spaces made visible: a tab stands as the
+# two letters `\t` and each trailing space as `·`.
+word _shown(line: String) -> String
+    var end = text.length(line)
+    while end > 0 and text.slice(line, end - 1, end) == " "
+        end = end - 1
+    let main = text.slice(line, 0, end)
+    text.replace(text.replace(main, "\t", "\\t"), "\r", "\\r") + text.repeat("·", text.length(line) - end)
 
 # What the file has where the text was looked for: scores candidate windows
 # across all non-empty lines of `old` (so common repeated first lines like
@@ -162,8 +294,11 @@ word _near(raw: String, old: String) -> String
     else
         let spaces-only = best-start + diff-k < list.length(lines) and text.trim(lines[best-start + diff-k]) == text.trim(wanted[diff-k])
         $"; closest match at line {best-start + 1}, first difference at line {best-start + diff-k + 1}" + (if spaces-only then " (spaces differ)" else "")
-    let there = [lines[k] for k in range(best-start, best-start + list.length(wanted)) if k < list.length(lines)]
-    why + ". The file has there:\n" + text.join(there, "\n") + "\nand not"
+    let file-line = best-start + diff-k
+    let wanted-text = if diff-k < list.length(wanted) then wanted[diff-k] else "<no such line>"
+    let file-text = if file-line < list.length(lines) then lines[file-line] else "<no such line>"
+    let there = [_shown(lines[k]) for k in range(best-start, best-start + list.length(wanted)) if k < list.length(lines)]
+    why + ". The file has there:\n" + text.join(there, "\n") + $"\nThe first line that differs is line {diff-k + 1} of the text to look for and line {file-line + 1} in the file:\n  text to look for: \"{_shown(wanted-text)}\"\n  in the file: \"{_shown(file-text)}\""
 
 # The lines at which the text begins.
 word _places(raw: String, old: String) -> List<Int>
@@ -176,23 +311,28 @@ word _places(raw: String, old: String) -> List<Int>
         line += list.length(text.split(old, "\n")) - 1
     out
 
+# Where an edit stands: its file, and its line in the request when it is known.
+word _where(one: Edit) -> String
+    if one.line > 0 then $"{one.path} (edit at line {one.line} of the request)" else one.path
+
 ## The text with one edit made.
 ## > made("a b c", Edit("x", "b", "d")) try
 ## a d c
 word made(raw: String, one: Edit) -> String
-    if one.create
-        if raw != ""
-            return err(error.new("edit", one.path + ": file already exists and is not empty"))
-        return if one.new == "" then "" else (if text.ends-with(one.new, "\n") then one.new else one.new + "\n")
     if one.old == ""
-        return err(error.new("edit", one.path + ": the text to look for is empty"))
+        if raw != ""
+            return err(error.new("edit", _where(one) + ": the file already exists and is not empty, and the text to look for is empty. `<<<< new` is for a file that is not there or is empty, and an edit needs the exact text to replace"))
+        return if one.new == "" then "" else (if text.ends-with(one.new, "\n") then one.new else one.new + "\n")
     let parts = text.split(raw, one.old)
     let found = list.length(parts) - 1
     if found == 0
-        return err(error.new("edit", one.path + ": this text is not there" + _near(raw, one.old) + ":\n" + one.old))
+        let near = _near(raw, one.old)
+        if near == ""
+            return err(error.new("edit", _where(one) + ": this text is not there:\n" + one.old))
+        return err(error.new("edit", _where(one) + ": this text is not there" + near))
     if found > 1 and not one.all
         let at = text.join([int.to-string(line) for line in _places(raw, one.old)], ", ")
-        return err(error.new("edit", $"{one.path}: this text is there {found} times, at the lines {at}. Take more of the lines around it, or `<<<< all` for every place:\n{one.old}"))
+        return err(error.new("edit", $"{_where(one)}: this text is there {found} times, at the lines {at}:\n{one.old}\nPut `all` behind `<<<<` to change every place, or take more of the text so that it is there once."))
     text.join(parts, one.new)
 
 ## Make the edits; for each file, where it changed.
@@ -204,20 +344,16 @@ word apply(edits: List<Edit>) -> List<String>
     for one in edits
         if not list.contains(order, one.path)
             list.append(order, one.path)
-        if one.create
-            let raw = match files[one.path]
-                case Option.Some(known)
-                    known
-                case Option.None
-                    if file.exists(one.path) then (file.read(one.path) try) else ""
-            files[one.path] = made(raw, one) try
-            created[one.path] = true
-            continue
         let raw = match files[one.path]
             case Option.Some(known)
                 known
             case Option.None
-                file.read(one.path) try
+                if file.exists(one.path) then (file.read(one.path) try) else ""
+        if one.old == ""
+            files[one.path] = made(raw, one) try
+            if raw == ""
+                created[one.path] = true
+            continue
         files[one.path] = made(raw, one) try
         # What stands below moves by the lines that came or went.
         let more = list.length(text.split(one.new, "\n")) - list.length(text.split(one.old, "\n"))
@@ -249,13 +385,20 @@ word main()
         print(text.trim(_form))
         return
     if list.length(args) > 0
-        console.fail("the edits come on standard input, and no file is named behind the command\n\n" + text.trim(_form))
+        print("the edits come on standard input, and no file is named behind the command\nnothing was written\n\n" + text.trim(_form))
+        console.exit(1)
     let raw = file.read("/dev/stdin") catch problem
-        console.fail(error.message(problem))
-    let edits = parse(raw) catch problem
-        console.fail(error.message(problem) + "; nothing was written\n\n" + text.trim(_form))
-    if list.length(edits) == 0
-        console.fail("there is no edit\n\n" + text.trim(_form))
-    let changed = apply(edits) catch problem
-        console.fail(error.message(problem) + "\nnothing was written")
+        print(error.message(problem) + "\nnothing was written\n\n" + text.trim(_form))
+        console.exit(1)
+    let got = _parse(raw) catch problem
+        print(error.message(problem) + "\nnothing was written\n\n" + text.trim(_form))
+        console.exit(1)
+    if list.length(got.edits) == 0
+        print("there is no edit\nnothing was written\n\n" + text.trim(_form))
+        console.exit(1)
+    let changed = apply(got.edits) catch problem
+        print(error.message(problem) + "\nnothing was written")
+        console.exit(1)
+    for note in got.notes
+        print(note)
     print("edited " + text.join(changed, "\nedited "))
