@@ -610,7 +610,7 @@ word test-codex-plan-under-the-limit()
     let lines = text.split(text.trim(file.read(usage-dir + "/usage.jsonl") try), "\n")
     let doc = json.parse(lines[0]) try
     check.equal(json.text(doc, "plan") try, "5h 0%, 7d 31%")
-    check.equal(json.text(doc, "resets") try, "2026-12-30T16:55:12Z")
+    check.equal(json.text(doc, "resets") try, "2099-12-30T16:55:12Z")
 
 ## A limit the ask answers before the first turn does not begin the task, and
 ## says when the window starts again.
@@ -626,7 +626,7 @@ word test-codex-plan-over-before-the-first-turn()
         loop.Outcome("")
     check.equal(code, "limit-reached")
     check.true(text.contains(said, "plan limit 80%"), said)
-    check.true(text.contains(said, "resets 2026-12-30T16:55:12Z"), said)
+    check.true(text.contains(said, "resets 2099-12-30T16:55:12Z"), said)
     check.equal(test-support.field(path, "status") try, "building")
     check.equal(test-support.field(path, "session") try, "quota-1")
     check.equal(test-support.field(path, "attempts") try, "(missing)")

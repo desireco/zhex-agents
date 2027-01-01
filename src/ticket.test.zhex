@@ -1983,7 +1983,7 @@ word test-review-limits()
     check.equal(item.status, "next")
     let status = _call(root, ["status"]) try
     check.true(text.contains(status, "stopped at a limit"), status)
-    check.true(text.contains(status, "resets 2026-12-30T16:55:12Z"), status)
+    check.true(text.contains(status, "resets 2099-12-30T16:55:12Z"), status)
     let progress = _read-doc(root + "/home/tickets/1/progress.json") try
     check.equal(json.text(progress, "phase") try, "review")
     check.true(text.contains(json.text(progress, "reason") try, "plan limit 80%"), json.text(progress, "reason") try)

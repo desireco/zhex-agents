@@ -95,12 +95,12 @@ word _meters-of(spec: String, taken: Int) -> Map<String, Json>
     var out: Map<String, Json> = {}
     for token in text.split(spec, ";")
         if text.starts-with(token, "5h=")
-            map.put(out, "primary", _meter("primary", "5h limit", text.slice(token, 3), "PT5H", "2026-12-25T06:12:17.000Z"))
+            map.put(out, "primary", _meter("primary", "5h limit", text.slice(token, 3), "PT5H", "2099-12-25T06:12:17.000Z"))
         elif text.starts-with(token, "7d=")
-            map.put(out, "secondary", _meter("secondary", "Weekly limit", text.slice(token, 3), "P7D", "2026-12-30T16:55:12.000Z"))
+            map.put(out, "secondary", _meter("secondary", "Weekly limit", text.slice(token, 3), "P7D", "2099-12-30T16:55:12.000Z"))
         elif text.starts-with(token, "rise:")
             let risen = (text.to-int(text.slice(token, 5)) catch 0) + 50 * taken
-            map.put(out, "secondary", _meter("secondary", "Weekly limit", int.to-string(risen), "P7D", "2026-12-30T16:55:12.000Z"))
+            map.put(out, "secondary", _meter("secondary", "Weekly limit", int.to-string(risen), "P7D", "2099-12-30T16:55:12.000Z"))
     out
 
 # Answer an ask between turns. The spec of `empty` names no meter, so the

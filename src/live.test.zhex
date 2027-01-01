@@ -438,7 +438,7 @@ word test-quota-ask-reports-pools()
     let talk = executor.open(who, "", root) try
     defer executor.close(talk)
     executor.ask-plan(talk)
-    check.equal(seen, ["plan:5h 0%, 7d 31%:31:2026-12-30T16:55:12Z"])
+    check.equal(seen, ["plan:5h 0%, 7d 31%:31:2099-12-30T16:55:12Z"])
     let before = list.length(seen)
     let plain = executor.open(live.new("scripted", scripted-argv() try, 10_000, "", "", sink), "", root) try
     defer executor.close(plain)
